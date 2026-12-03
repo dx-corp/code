@@ -31,7 +31,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: maestro-ci-${{ github.event.pull_request.number || github.ref }}
+  group: maestro-ci-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
