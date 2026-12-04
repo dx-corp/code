@@ -711,6 +711,14 @@ fn select_models<'a>(
 }
 
 fn catalog_cache_path() -> Option<PathBuf> {
+    // Test builds (this crate's tests, and dependents that enable
+    // `test-support`) use the bundled snapshot only. Reading or refreshing the
+    // real `~/.composer` cache made results depend on whatever models.dev
+    // served on the machine that ran them, and the background refresh wrote
+    // that data back for the next run on a shared CI drone.
+    if cfg!(any(test, feature = "test-support")) {
+        return None;
+    }
     crate::path_utils::legacy_composer_home_dir().map(|dir| dir.join("models-catalog.json"))
 }
 

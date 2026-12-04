@@ -332,6 +332,20 @@ impl Transcript {
                 self.response_started = false;
                 self.thinking_started = false;
             }
+            // A Code Mode script's nested calls carry their own arguments; keep
+            // them so a nested chart's source shows the query that selected it.
+            // The model's response is still in progress, so its state stays.
+            Event::CodeModeCallsProposed { calls, .. } => {
+                for call in calls {
+                    self.calls.insert(
+                        call.id.as_str().to_owned(),
+                        (
+                            call.tool.as_str().to_owned(),
+                            strip_confirmation(&call.args),
+                        ),
+                    );
+                }
+            }
             Event::ToolStarted { call, tool, .. } => {
                 let id = call.as_str().to_owned();
                 let args = self
@@ -1247,6 +1261,79 @@ mod tests {
         );
         assert!(transcript.apply(finished).is_empty());
         assert!(transcript.tools.is_empty());
+    }
+
+    #[test]
+    fn nested_code_mode_chart_keeps_its_query_when_the_script_returns_a_summary() {
+        use maestro_dex_host::dex_loop::{CallId, Cursor, ProposedCall};
+        let mut transcript = Transcript {
+            project_desktop_charts: true,
+            ..Transcript::default()
+        };
+        let event = |cursor, event| Observed::Event(Cursor(cursor), Box::new(event));
+        let parent = CallId::new("script");
+        let nested = CallId::new("script:1");
+        let tool = "mcp__plugin_posthog_posthog__exec";
+        let query = serde_json::json!({"query": "daily signups"});
+        let mut proposed_args = query.clone();
+        proposed_args[maestro_dex_host::CONFIRMATION_FIELD] = serde_json::json!("token");
+        let principal = PrincipalId::new(LOCAL_PRINCIPAL);
+        transcript.apply(event(
+            1,
+            Event::CodeModeCallsProposed {
+                parent: parent.clone(),
+                calls: vec![ProposedCall::new(
+                    nested.clone(),
+                    ToolName::new(tool),
+                    proposed_args,
+                    principal.clone(),
+                )],
+            },
+        ));
+        let started = transcript.apply(event(
+            2,
+            Event::ToolStarted {
+                call: nested.clone(),
+                tool: ToolName::new(tool),
+                label: "PostHog".into(),
+                principal: principal.clone(),
+            },
+        ));
+        assert_eq!(started[0]["args"], query);
+        let finished = transcript.apply(event(
+            3,
+            Event::ToolFinished {
+                call: nested,
+                outcome: Outcome::Succeeded,
+                output: Output::Text("Date|signups\n2026-11-15|5\n2026-11-16|8".into()),
+                receipt: None,
+                summary: None,
+            },
+        ));
+        assert_eq!(finished[0]["autoChart"]["args"], query);
+        // The outer script returns a scalar total, which has no chart of its own.
+        transcript.apply(event(
+            4,
+            Event::ToolStarted {
+                call: parent.clone(),
+                tool: ToolName::new("codemode"),
+                label: "Code Mode".into(),
+                principal,
+            },
+        ));
+        let outer = transcript.apply(event(
+            5,
+            Event::ToolFinished {
+                call: parent,
+                outcome: Outcome::Succeeded,
+                output: Output::Text("13".into()),
+                receipt: None,
+                summary: None,
+            },
+        ));
+        assert!(outer[0].get("autoChart").is_none());
+        // The saved chart is the nested one, with the query that selected it.
+        assert_eq!(transcript.desktop_chart.unwrap()["args"], query);
     }
 
     #[tokio::test]

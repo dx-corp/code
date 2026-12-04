@@ -177,6 +177,7 @@ impl Turn {
             context_window_tokens: None,
             voice: None,
             page: None,
+            specialist_profile: None,
             asker: None,
             principal: alice(),
             text: "make the marker".into(),

@@ -22,7 +22,6 @@ pub(crate) const PRELUDE: &str = r#"
   const copied = value => JSON.parse(JSON.stringify(value));
   const pending = new Map();
   const tools = Object.create(null);
-  const identifiers = new Set();
   const metadataValues = new WeakMap();
   const metadataGetters = ["description","schema","output_schema","namespace","model_operation","model_binding"].map(field => [field,function() {
     let values = metadataValues.get(this);
@@ -30,12 +29,36 @@ pub(crate) const PRELUDE: &str = r#"
     if (!Object.prototype.hasOwnProperty.call(values,field)) values[field] = JSON.parse(metadata(this.name,field));
     return values[field];
   }]);
+  const identifierOf = name => {
+    let identifier = name.replace(/[^a-zA-Z0-9_$]/gu, "_");
+    if (!/^[a-zA-Z_$]/.test(identifier)) identifier = "_" + identifier;
+    return identifier;
+  };
+  // An exact name owns its key. A JS identifier made from a name (dots to
+  // underscores) is an alias only when no exact name and no other tool's
+  // alias is the same: two admitted tools can share one (google.drive.files.get
+  // and google_drive.files.get), and a collision must not stop every script
+  // in the conversation, only a script that uses the shared alias.
+  const exactNames = new Set();
+  const aliasOwners = new Map();
+  for (const tool of catalog) {
+    if (exactNames.has(tool.name)) throw new Error("duplicate tool name: " + tool.name);
+    exactNames.add(tool.name);
+  }
+  for (const tool of catalog) {
+    const identifier = identifierOf(tool.name);
+    if (identifier === tool.name || exactNames.has(identifier)) continue;
+    aliasOwners.set(identifier, [...(aliasOwners.get(identifier) ?? []), tool.name]);
+  }
+  for (const [identifier, owners] of aliasOwners) {
+    if (owners.length < 2) continue;
+    const named = owners.map(name => "tools[" + JSON.stringify(name) + "]").join(" or ");
+    Object.defineProperty(tools, identifier, { get() { throw new Error("ambiguous tool identifier: " + identifier + " names more than one tool; call " + named); } });
+  }
   for (const tool of catalog) {
     delete tool.namespace_instructions;
-    let identifier = tool.name.replace(/[^a-zA-Z0-9_$]/gu, "_");
-    if (!/^[a-zA-Z_$]/.test(identifier)) identifier = "_" + identifier;
-    if (identifiers.has(identifier)) throw new Error("ambiguous tool identifier: " + identifier);
-    identifiers.add(identifier);
+    const alias = identifierOf(tool.name);
+    const identifier = alias !== tool.name && aliasOwners.get(alias)?.length === 1 ? alias : tool.name;
     const invoke = args => new Promise((resolve, reject) => {
       const index = call(tool.name, JSON.stringify(args));
       pending.set(index, { resolve, reject });
@@ -45,6 +68,24 @@ pub(crate) const PRELUDE: &str = r#"
     for (const [field,get] of metadataGetters) Object.defineProperty(tool,field,{enumerable:true,get});
     tool.identifier = identifier;
     Object.freeze(tool);
+  }
+  // Models often write a script call as tools.call({name, arguments}), the
+  // shape of their own top-level call. Dispatch it to the same admitted
+  // function tools.<name> is, so it keeps that tool's policy and receipts.
+  // A catalog tool named "call" keeps the name.
+  if (!Object.prototype.hasOwnProperty.call(tools, "call")) {
+    // A shared alias is a throwing getter, never a function: read only values.
+    const own = name => typeof name === "string" ? Object.getOwnPropertyDescriptor(tools, name)?.value : undefined;
+    Object.defineProperty(tools, "call", { value: (request, args) => {
+      const named = typeof request === "string" ? request : request?.name ?? request?.tool;
+      // An explicit null is an argument, as it is for tools.<name>(null);
+      // only a missing one defaults to {}.
+      const key = typeof request === "object" && request !== null ? ["arguments", "args", "input"].find(field => Object.prototype.hasOwnProperty.call(request, field)) : undefined;
+      const input = typeof request === "string" ? args : key === undefined ? undefined : request[key];
+      const invoke = own(named) ?? (typeof named === "string" ? own(named.replace(/[^a-zA-Z0-9_$]/gu, "_")) : undefined);
+      if (!invoke) return Promise.reject(new TypeError("tools.call: no admitted tool named " + JSON.stringify(named) + "; call tools.<identifier>(args) with an identifier from ALL_TOOLS (searchTools(query) finds one)"));
+      return invoke(input === undefined ? {} : input);
+    } });
   }
   const text = value => emit(typeof value === "string" ? value : (JSON.stringify(value) ?? String(value)));
   Object.defineProperty(globalThis, "tools", { value: Object.freeze(tools) });

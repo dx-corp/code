@@ -1203,7 +1203,7 @@ impl App {
         }
         if std::env::var("MAESTRO_SHARED_MEMORY_BASE").is_ok() {
             msg.push_str(
-                self.state.locale.translate("\n**Shared memory sync:** configured (`MAESTRO_SHARED_MEMORY_BASE`). The account-memory commands use EvalOps instead.\n"),
+                self.state.locale.translate("\n**Shared memory sync:** configured (`MAESTRO_SHARED_MEMORY_BASE`). The account-memory commands use Deixic instead.\n"),
             );
         } else {
             msg.push_str(

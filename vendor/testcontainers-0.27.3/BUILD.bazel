@@ -35,7 +35,7 @@ rust_library(
         "@crates__log-0.4.33//:log",
         "@crates__memchr-2.8.2//:memchr",
         "@crates__parse-display-0.9.1//:parse_display",
-        "@crates__pin-project-lite-0.2.17//:pin_project_lite",
+        "@crates__pin-project-lite-0.2.19//:pin_project_lite",
         "@crates__serde-1.0.228//:serde",
         "@crates__serde_json-1.0.150//:serde_json",
         "@crates__serde_with-3.21.0//:serde_with",
@@ -44,7 +44,7 @@ rust_library(
         "@crates__tokio-1.53.3//:tokio",
         "@crates__tokio-stream-0.1.18//:tokio_stream",
         "@crates__tokio-util-0.7.18//:tokio_util",
-        "@crates__url-2.5.8//:url",
+        "@crates__url-2.5.9//:url",
     ],
     proc_macro_deps = [
         "@crates__async-trait-0.1.89//:async_trait",

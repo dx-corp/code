@@ -123,7 +123,7 @@ pub(super) async fn handle(
     let Some(source) = store.sessions.get(id) else {
         return json_response(404, &serde_json::json!({"error":"Session not found"}));
     };
-    let target = match prepare(source, auth, &request) {
+    let mut target = match prepare(source, auth, &request) {
         Ok(target) => target,
         Err((status, message)) => {
             return json_response(status, &serde_json::json!({"error":message}));
@@ -136,6 +136,12 @@ pub(super) async fn handle(
             409,
             &serde_json::json!({"error":"Source turn is still active"}),
         );
+    }
+    if state.config.live_workspace {
+        target.id = match live_session_id() {
+            Ok(id) => id,
+            Err(response) => return response,
+        };
     }
     let mut value = match session_page_value(&target, &HashMap::new()) {
         Ok(value) => value,

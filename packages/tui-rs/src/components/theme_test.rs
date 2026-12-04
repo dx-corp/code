@@ -29,6 +29,13 @@ pub(crate) fn assert_palette(buffer: &Buffer, theme: UiTheme) {
         theme.success,
         theme.attention,
         theme.error,
+        // Dex's signal dot keeps the sprite's own violet on every theme.
+        maestro_presentation::components::deixic_logo::pixel_palette(
+            Some(theme),
+            maestro_presentation::components::deixic_logo::terminal_depth(),
+        )
+        .color(maestro_ui::pixel_art::Tone::Signal)
+        .unwrap_or(theme.text),
     ];
     let mut painted = 0;
     for cell in &buffer.content {

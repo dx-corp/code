@@ -635,7 +635,7 @@ impl UnifiedClient {
                     .map(String::as_str)
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
-                    .context("EvalOps managed provider requires MAESTRO_EVALOPS_ORG_ID")?;
+                    .context("Deixic managed provider requires MAESTRO_EVALOPS_ORG_ID")?;
                 let workspace_id = ["MAESTRO_EVALOPS_WORKSPACE_ID"]
                     .iter()
                     .find_map(|name| {
@@ -644,7 +644,7 @@ impl UnifiedClient {
                             .map(str::trim)
                             .filter(|value| !value.is_empty())
                     })
-                    .context("EvalOps managed provider requires MAESTRO_EVALOPS_WORKSPACE_ID")?;
+                    .context("Deixic managed provider requires MAESTRO_EVALOPS_WORKSPACE_ID")?;
                 let provider = env
                     .get("MAESTRO_EVALOPS_PROVIDER")
                     .map(String::as_str)

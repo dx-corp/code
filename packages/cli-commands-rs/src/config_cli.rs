@@ -1971,21 +1971,21 @@ fn provider_presets() -> Vec<ProviderPreset> {
     for (id, name, api, default_model, note) in [
         (
             "evalops",
-            "EvalOps Managed Gateway (OpenAI Responses)",
+            "Deixic Managed Gateway (OpenAI Responses)",
             "openai-responses",
             "gpt-4o-mini",
             "Requires /login evalops and routes managed OpenAI responses through the gateway",
         ),
         (
             "evalops-anthropic",
-            "EvalOps Managed Gateway (Anthropic Messages)",
+            "Deixic Managed Gateway (Anthropic Messages)",
             "anthropic-messages",
             "claude-sonnet-4-5",
             "Requires /login evalops and routes managed Anthropic messages through the gateway",
         ),
         (
             "evalops-google",
-            "EvalOps Managed Gateway (Google Gemini)",
+            "Deixic Managed Gateway (Google Gemini)",
             "openai-completions",
             "gemini-2.5-pro",
             "Requires /login evalops and routes managed Google Gemini chat completions through the gateway",

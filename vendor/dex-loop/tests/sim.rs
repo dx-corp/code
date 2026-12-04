@@ -200,6 +200,7 @@ fn stale_control_kinds_would_release_a_lease_with_unprocessed_control_event() {
                 voice: None,
                 approval_mode: dex_loop::ApprovalMode::Interactive,
                 page: None,
+                specialist_profile: None,
                 asker: None,
             },
         ),
@@ -318,6 +319,7 @@ async fn dst_two_replicas_racing_the_same_generation_dispatch_once() {
         voice: None,
         approval_mode: dex_loop::ApprovalMode::Interactive,
         page: None,
+        specialist_profile: None,
         asker: None,
     });
 
@@ -383,6 +385,7 @@ async fn dst_two_replica_lease_fencing() {
         voice: None,
         approval_mode: dex_loop::ApprovalMode::Interactive,
         page: None,
+        specialist_profile: None,
         asker: None,
     });
 
@@ -417,6 +420,7 @@ async fn dst_two_replica_lease_fencing() {
     let stray_append = log_a
         .append(&[Event::Interrupt {
             principal: PrincipalId::new("alice"),
+            turn: None,
         }])
         .await;
     assert!(

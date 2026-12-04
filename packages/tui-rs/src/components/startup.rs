@@ -1,5 +1,7 @@
 //! First-launch identity. Artwork is presentation only; no progress is inferred from time.
+use maestro_presentation::components::deixic_logo::shows_mark;
 use maestro_ui::UiTheme;
+use maestro_ui::pixel_art::{DexScene, PixelCanvas, Tone};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -8,64 +10,31 @@ use ratatui::{
     widgets::{Block, Clear, Paragraph},
 };
 
-// Frames are authored offline; startup only selects an embedded string.
-macro_rules! frames_for {
-    ($size:literal) => {
-        [
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_01.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_02.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_03.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_04.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_05.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_06.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_07.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_08.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_09.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_10.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_11.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_12.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_13.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_14.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_15.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_16.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_17.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_18.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_19.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_20.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_21.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_22.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_23.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_24.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_25.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_26.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_27.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_28.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_29.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_30.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_31.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_32.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_33.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_34.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_35.txt")),
-            include_str!(concat!("../../frames/deixic/", $size, "/frame_36.txt")),
-        ]
-    };
-}
-const FRAMES: [&str; 36] = frames_for!("normal");
-const COMPACT_FRAMES: [&str; 36] = frames_for!("compact");
-
-/// Embedded, shaded Deixic aperture; one frame per 80 ms. `None` is still artwork.
-pub fn render_aperture(frame: &mut Frame, area: Rect, theme: UiTheme, tick: Option<u64>) {
-    let (frames, width, height) = if area.width >= 48 && area.height >= 18 {
-        (&FRAMES, 48, 18)
-    } else if area.width >= 40 && area.height >= 12 {
-        (&COMPACT_FRAMES, 40, 12)
+/// Dex, drawn from the shared sprite: doubled when the slot holds 16 rows.
+/// `tick` is one step per 80 ms and only blinks the signal dot; `None` is still.
+/// Terminals under the art width get no sprite.
+pub fn render_dex(frame: &mut Frame, area: Rect, theme: UiTheme, tick: Option<u64>) {
+    let terminal_width = frame.area().width;
+    let scale = if area.width >= 32 && area.height >= 16 {
+        2
+    } else if area.width >= 16 && area.height >= 8 {
+        1
     } else {
         return;
     };
-    let index = tick.map_or(0, |t| (t % frames.len() as u64) as usize);
+    if !shows_mark(terminal_width) {
+        return;
+    }
+    // Lit almost always; the dot goes dark for half a second every four.
+    let scene = if tick.is_some_and(|tick| tick / 6 % 8 == 1) {
+        DexScene::Blink
+    } else {
+        DexScene::Idle
+    };
+    let canvas = scene.canvas(scale);
+    let (width, height) = (canvas.columns() as u16, canvas.rows() as u16);
     frame.render_widget(
-        Paragraph::new(frames[index]).style(Style::default().fg(theme.focus)),
+        Paragraph::new(canvas.lines(&palette(theme))),
         Rect::new(
             area.x + (area.width - width) / 2,
             area.y + (area.height - height) / 2,
@@ -74,6 +43,15 @@ pub fn render_aperture(frame: &mut Frame, area: Rect, theme: UiTheme, tick: Opti
         ),
     );
 }
+
+fn palette(theme: UiTheme) -> maestro_ui::pixel_art::PixelPalette {
+    maestro_presentation::components::deixic_logo::pixel_palette(
+        Some(theme),
+        maestro_presentation::components::deixic_logo::terminal_depth(),
+    )
+}
+
+const WORDMARK: &str = "DEIXIC";
 
 /// Paint the first-run preparation screen without claiming account or model readiness.
 pub fn render_startup(frame: &mut Frame, area: Rect, theme: UiTheme, tick: Option<u64>) {
@@ -98,14 +76,23 @@ pub fn render_startup(frame: &mut Frame, area: Rect, theme: UiTheme, tick: Optio
             Style::default().fg(theme.muted),
         ),
     ];
-    let label_y = if area.height >= 22 && width >= 40 {
-        let art_height = if area.height >= 28 && width >= 48 {
-            18
-        } else {
-            12
-        };
-        render_aperture(frame, Rect::new(x, top, width, art_height), theme, tick);
-        top + art_height + 1
+    let label_y = if area.height >= 22 && shows_mark(area.width) {
+        let art_height = if area.height >= 28 { 16 } else { 8 };
+        render_dex(frame, Rect::new(x, top, width, art_height), theme, tick);
+        // The wordmark in the sprite's own letters replaces the text one.
+        let wordmark = PixelCanvas::caption(WORDMARK, Tone::Ink);
+        let (mark_width, mark_height) = (wordmark.columns() as u16, wordmark.rows() as u16);
+        frame.render_widget(
+            Paragraph::new(wordmark.lines(&palette(theme))),
+            Rect::new(
+                area.x + (area.width - mark_width) / 2,
+                top + art_height + 2,
+                mark_width,
+                mark_height,
+            ),
+        );
+        lines.drain(..2);
+        top + art_height + 2 + mark_height + 1
     } else {
         lines.remove(1);
         area.y
@@ -127,15 +114,27 @@ mod tests {
             .unwrap();
         terminal.backend().buffer().clone()
     }
+    fn text(buffer: &ratatui::buffer::Buffer) -> String {
+        buffer.content.iter().map(|c| c.symbol()).collect()
+    }
+
     #[test]
-    fn embedded_frames_have_fixed_ascii_footprints() {
-        for (frames, width, height) in [(&FRAMES, 48, 18), (&COMPACT_FRAMES, 40, 12)] {
-            for frame in frames {
-                assert!(frame.is_ascii());
-                assert_eq!(frame.lines().count(), height);
-                assert!(frame.lines().all(|line| line.len() <= width));
-            }
-            assert!(frames.windows(2).any(|pair| pair[0] != pair[1]));
+    fn startup_draws_dex_doubled_on_tall_terminals_and_plain_text_on_narrow_ones() {
+        let rows = |buffer: &ratatui::buffer::Buffer| {
+            (0..buffer.area.height)
+                .filter(|y| {
+                    (0..buffer.area.width).any(|x| "▀▄█".contains(buffer[(x, *y)].symbol()))
+                })
+                .count()
+        };
+        // Sixteen sprite rows and four wordmark rows; eight and four when shorter.
+        assert_eq!(rows(&render(None, 80, 30)), 20);
+        assert_eq!(rows(&render(None, 80, 24)), 12);
+        for (width, height) in [(59, 30), (80, 21), (40, 12)] {
+            let plain = render(None, width, height);
+            assert_eq!(rows(&plain), 0, "{width}x{height}");
+            assert!(text(&plain).contains("D E I X I C"));
+            assert!(text(&plain).contains("Ctrl+C"));
         }
     }
 
@@ -144,11 +143,11 @@ mod tests {
         assert_ne!(render(Some(0), 80, 30), render(Some(8), 80, 30));
         assert_eq!(render(None, 80, 30), render(None, 80, 30));
         let still = render(None, 80, 30);
-        let text: String = still.content.iter().map(|c| c.symbol()).collect();
+        let text = text(&still);
         assert!(text.contains("Preparing workspace search"));
         assert!(text.contains("Ctrl+C"));
         assert!(!text.contains("Ready"));
-        for (w, h) in [(1, 1), (24, 8), (60, 20), (120, 40)] {
+        for (w, h) in [(1, 1), (24, 8), (60, 20), (60, 22), (120, 40)] {
             render(Some(3), w, h);
         }
     }

@@ -1,7 +1,7 @@
 //! Bounded chart presentation for native desktop tool results.
 
 use maestro_dex_host::dex_loop::{Output, OutputBlock};
-use maestro_local_host::tool_chart::ToolChart;
+use maestro_local_host::tool_chart::{ToolChart, mcp_chart_source};
 use serde_json::{Value, json};
 
 const MAX_CHART_BYTES: usize = 12 * 1024;
@@ -13,23 +13,25 @@ pub(super) fn project(
     output: &Output,
 ) -> Option<Value> {
     let code_mode = tool_name == "codemode";
-    if !code_mode && !is_posthog_mcp(tool_name) {
-        return None;
-    }
+    let source = if code_mode {
+        "codemode"
+    } else {
+        mcp_chart_source(tool_name)?
+    };
     let raw = match output {
         Output::Text(text) => text,
         Output::Blocks(blocks) if code_mode => {
             return blocks.iter().rev().find_map(|block| match block {
-                OutputBlock::Text { text } => project_text(call_id, code_mode, args, text.as_str()),
+                OutputBlock::Text { text } => project_text(call_id, source, args, text.as_str()),
                 OutputBlock::Image { .. } => None,
             });
         }
         _ => return None,
     };
-    project_text(call_id, code_mode, args, raw)
+    project_text(call_id, source, args, raw)
 }
 
-fn project_text(call_id: &str, code_mode: bool, args: Option<&Value>, raw: &str) -> Option<Value> {
+fn project_text(call_id: &str, source: &str, args: Option<&Value>, raw: &str) -> Option<Value> {
     if raw.len() > MAX_CHART_BYTES {
         return None;
     }
@@ -60,7 +62,7 @@ fn project_text(call_id: &str, code_mode: bool, args: Option<&Value>, raw: &str)
         .collect();
     let projection = json!({
         "callId": call_id,
-        "source": if code_mode { "codemode" } else { "posthog" },
+        "source": source,
         "axis": axis,
         "dateOnly": date_only,
         "utcAxis": chart.utc_axis,
@@ -71,17 +73,6 @@ fn project_text(call_id: &str, code_mode: bool, args: Option<&Value>, raw: &str)
         "raw": raw,
     });
     (projection.to_string().len() <= MAX_CHART_BYTES).then_some(projection)
-}
-
-fn is_posthog_mcp(tool_name: &str) -> bool {
-    tool_name
-        .strip_prefix("mcp__")
-        .and_then(|name| name.split_once("__"))
-        .is_some_and(|(server, _)| {
-            server
-                .split(['_', '-', ':'])
-                .any(|segment| segment.eq_ignore_ascii_case("posthog"))
-        })
 }
 
 #[cfg(test)]
@@ -107,6 +98,21 @@ mod tests {
             assert_eq!(chart["omittedOpenBuckets"], 1);
             assert_eq!(chart["args"], args);
             assert_eq!(chart["raw"], TRENDS);
+        }
+    }
+
+    #[test]
+    fn chart_sources_come_from_the_declared_formats() {
+        let table = Output::Text(TRENDS.to_owned());
+        for tool in ["mcp__posthog__exec", "mcp__plugin_PostHog-eu__query"] {
+            let source = mcp_chart_source(tool).unwrap();
+            let chart = project("a", tool, None, &table).unwrap();
+            assert_eq!(chart["source"], source);
+        }
+        // A segment must match whole, and only MCP tools are sources.
+        for tool in ["mcp__posthogx__exec", "posthog", "mcp__github__list"] {
+            assert!(mcp_chart_source(tool).is_none());
+            assert!(project("a", tool, None, &table).is_none());
         }
     }
 

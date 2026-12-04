@@ -16,12 +16,23 @@
 //! of running them again.
 
 mod act;
+mod posthog_pageviews;
+use posthog_pageviews::posthog_pageviews_question;
 mod codemode;
+mod final_reply;
+mod policy_gate;
+mod progress;
+mod question_choices;
+mod transitions;
 pub use codemode::{IDLE_SCRIPTS_NOTICE, RUN_REFERENCE, run_reference};
+pub use transitions::TurnPhase;
 mod validation;
 mod wrappers;
 
 pub use act::{ACT, plan_digest};
+pub use final_reply::{
+    ANSWER_UNSUPPORTED_LINE, CUT_OFF_NOTICE, FinalCheck, FinalReply, Reflection, rejection_code,
+};
 pub use validation::validate_args;
 #[cfg(test)]
 use validation::{argument_schema_cache, compiled_validator};
@@ -86,7 +97,6 @@ const NOT_RUN_WALL: &str = "not executed: the time limit was reached before this
 const UNKNOWN_NO_RETRY: &str = "outcome unknown: this call already started; do not retry it without first checking whether it took effect";
 const UNCERTAIN_REPEAT: &str = "not run: the same operation has an unknown outcome in this turn; check whether it took effect before trying again";
 const APPROVER_DECLINED: &str = "denied: the approver declined this call";
-const STALLED_ANSWER_ONLY: &str = "tool calls withheld: the turn's calls stopped making progress, and the answer-only step proposed another tool call instead of reporting the blocker";
 const APPROVAL_MISMATCH: &str = "denied: the approval does not match this call's arguments";
 const MISSING_QUESTION: &str = "invalid call: args.question must be a non-empty string";
 const MISSING_QUERY: &str = "invalid call: args.query must be a non-empty string";
@@ -346,41 +356,8 @@ pub struct Engine<L, M, T, E, S, C = NoCompaction> {
     client_timeout: Duration,
     tool_call_deadline: Duration,
     final_check: Option<Arc<dyn FinalCheck>>,
-}
-
-/// A last deterministic stage over the reply, given what the person asked
-/// this turn (`asked`: their message and any steer, in their words) and what
-/// the turn's tools returned. It returns the reply to record; it runs no
-/// model and cannot fail the turn.
-pub trait FinalCheck: Send + Sync {
-    fn check<'a>(
-        &'a self,
-        thread: &'a crate::ThreadId,
-        asked: &'a str,
-        reply: String,
-        outputs: &'a [crate::TurnOutput],
-        held: &'a [crate::ToolName],
-    ) -> futures_util::future::BoxFuture<'a, FinalReply>;
-}
-
-/// What a [`FinalCheck`] makes of a reply: the text the turn's `Final`
-/// records, and the claims of that text the turn's tool results verified.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FinalReply {
-    pub text: String,
-    pub claims: Vec<crate::AnswerClaim>,
-    /// What a surface shows with the text, from this turn's own results.
-    pub rich: Option<crate::RichBlocks>,
-}
-
-impl From<String> for FinalReply {
-    fn from(text: String) -> Self {
-        Self {
-            text,
-            claims: Vec::new(),
-            rich: None,
-        }
-    }
+    /// Observability only; never read for a decision.
+    clock: transitions::PhaseClock,
 }
 
 impl<L, M, T, E, S> Engine<L, M, T, E, S, NoCompaction>
@@ -405,6 +382,7 @@ where
             client_timeout: DEFAULT_CLIENT_TIMEOUT,
             tool_call_deadline: DEFAULT_TOOL_CALL_DEADLINE,
             final_check: None,
+            clock: transitions::PhaseClock::default(),
         }
     }
 }
@@ -432,62 +410,13 @@ where
             client_timeout: self.client_timeout,
             tool_call_deadline: self.tool_call_deadline,
             final_check: self.final_check,
+            clock: self.clock,
         }
     }
 
-    /// Run `check` over each reply before it becomes the turn's `Final`.
     pub fn with_final_check(mut self, check: Arc<dyn FinalCheck>) -> Self {
         self.final_check = Some(check);
         self
-    }
-
-    async fn checked_final(&self, ctx: &Context, reply: String) -> Event {
-        let FinalReply { text, claims, rich } = match &self.final_check {
-            Some(check) => {
-                let asked = ctx.asked_this_turn();
-                check
-                    .check(
-                        ctx.thread(),
-                        &asked,
-                        reply,
-                        ctx.turn_outputs(),
-                        ctx.authorized_tools(),
-                    )
-                    .await
-            }
-            None => reply.into(),
-        };
-        self.grade_voice(ctx, &text);
-        Event::Final { text, claims, rich }
-    }
-
-    /// Every reply, for every host and surface, is graded against Dex's
-    /// voice standard here, where it becomes the turn's `Final`. The loop
-    /// does not know who asked, so it holds the reply to what no question
-    /// excuses ([`crate::voice_check::Occasion::Reply`]) and reports the
-    /// defects by code, including completion claims unsupported by this
-    /// turn's successful owner receipts; the text is recorded as written. A
-    /// surface that knows Dex started the turn applies the stricter standard
-    /// and its rewrite when it delivers.
-    fn grade_voice(&self, ctx: &Context, text: &str) {
-        let defects = crate::voice_check::standard_for_turn(
-            crate::voice_check::Occasion::Reply,
-            text,
-            ctx.turn_outputs(),
-        );
-        if defects.is_empty() {
-            return;
-        }
-        let thread = ctx.thread();
-        let codes: Vec<&'static str> = defects.iter().map(|defect| defect.code()).collect();
-        tracing::warn!(
-            event = "dex_final_voice_defect",
-            organization_id = %thread.org,
-            workspace_id = %thread.workspace,
-            thread_id = %thread.thread,
-            defects = ?codes,
-            "the turn's final reply has voice defects"
-        );
     }
 
     /// How long a `Client`-executor call waits for `Event::ClientToolResult`
@@ -534,13 +463,8 @@ where
         now + self.tool_call_deadline.min(remaining_wall)
     }
 
-    /// Runs the current turn from wherever `ctx` stands until it finishes,
-    /// parks, or is interrupted. `ctx` is usually fresh from `rehydrate`; the
-    /// same call resumes after a restart, an approval, or an answer.
-    ///
-    /// The host appends `Interrupt` and then cancels `cancel`. `Err(Fenced)`
-    /// means a write was refused and nothing more was appended.
-    pub async fn run<'e>(
+    /// The turn's steps, from wherever `ctx` stands (see [`Self::run`]).
+    async fn run_steps<'e>(
         &'e self,
         ctx: &mut Context,
         cancel: &'e CancellationToken,
@@ -575,7 +499,21 @@ where
                     })
                     .collect();
                 events.push(Event::ModelAttemptAbandoned { step });
+                let dispatch_unknown =
+                    ctx.attempt_dispatch_unknown() || !self.model.can_replay_open_attempt();
+                if dispatch_unknown {
+                    events.push(Event::Error {
+                        class: Some(crate::ErrorClass::DispatchUnknown),
+                        code: ErrorCode::ModelFailed,
+                        message:
+                            "The model request may have run. Its result could not be confirmed."
+                                .into(),
+                    });
+                }
                 self.emit(ctx, events).await?;
+                if dispatch_unknown {
+                    return Ok(Exit::Failed);
+                }
             }
             if ctx.interrupt_requested() || cancel.is_cancelled() {
                 return self.interrupt(ctx, &prefetch).await;
@@ -600,6 +538,19 @@ where
                 return Ok(Exit::Failed);
             }
             if ctx.interrupted_answer().is_some() && !ctx.has_queued_steers() {
+                if self.host_authors_reply() {
+                    let Some((event, exit)) =
+                        self.publishable_final(ctx, String::new(), cancel).await?
+                    else {
+                        return self.interrupt(ctx, &prefetch).await;
+                    };
+                    self.emit(ctx, vec![event]).await?;
+                    return Ok(exit);
+                }
+                if let Some(event) = self.unverifiable_interrupted_draft() {
+                    self.emit(ctx, vec![event]).await?;
+                    return Ok(Exit::Failed);
+                }
                 if ctx.answer_continuation_used() {
                     // A restart after the continuation's StepStarted must not
                     // spend another model call. The abandoned suffix is gone;
@@ -866,6 +817,7 @@ where
     async fn read_control(&self, ctx: &mut Context) -> Result<(), Fenced> {
         for (cursor, event) in self.log.control_since(ctx.control_cursor()).await? {
             ctx.observe(cursor, &event);
+            self.note_transition(ctx, &event);
         }
         Ok(())
     }
@@ -902,15 +854,26 @@ where
         let mut filter = self.sanitizer.filter();
         let mut thinking = Thinking::new(self.sanitizer.filter());
         let mut text = String::new();
+        let host_authors_reply = self.host_authors_reply();
         let content_policy = ctx
             .voice()
             .and_then(|voice| voice.policy.as_ref())
-            .filter(|policy| policy.has_deterministic_controls())
+            .filter(|policy| !host_authors_reply && policy.has_deterministic_controls())
             .cloned();
+        let reply_check = self
+            .final_check
+            .as_deref()
+            .filter(|check| check.buffers_reply());
+        let defer_publication = self
+            .final_check
+            .as_deref()
+            .is_some_and(FinalCheck::defers_publication);
+        let buffered = content_policy.is_some() || reply_check.is_some() || defer_publication;
         let mut visible_thinking = Vec::new();
         let mut controlled_bytes = 0usize;
         let mut calls = Vec::new();
         let mut failure = None;
+        let mut rejected_by_check = false; // Dex's checks, not the provider
         let mut wall_exceeded = false;
         let mut policy_feedback = None;
         // Usage arrives mid-stream but is never written on its own: it is
@@ -963,13 +926,14 @@ where
                         None => StreamStep::Ended,
                     },
                 };
-                if content_policy.is_some()
+                if buffered
                     && let StreamStep::Chunk(Ok(
                         ModelChunk::Text(delta) | ModelChunk::Thinking(delta),
                     )) = &outcome
                 {
                     controlled_bytes = controlled_bytes.saturating_add(delta.len());
                     if controlled_bytes > MAX_CONTROLLED_PROSE_BYTES {
+                        rejected_by_check = true;
                         failure = Some(ModelError {
                             class: crate::ErrorClass::Rejected,
                             message: "content_policy_output_too_large: Controlled prose exceeds the validation buffer limit.".into(),
@@ -978,9 +942,16 @@ where
                     }
                 }
                 match outcome {
+                    StreamStep::Chunk(Ok(ModelChunk::Text(_) | ModelChunk::Thinking(_)))
+                        if host_authors_reply => {}
+                    StreamStep::Chunk(Ok(ModelChunk::Thinking(_)))
+                        if reply_check.is_some() || defer_publication => {}
+                    StreamStep::Chunk(Ok(ModelChunk::Text(delta))) if reply_check.is_some() => {
+                        text.push_str(&delta);
+                    }
                     StreamStep::Chunk(Ok(ModelChunk::Thinking(delta))) => {
                         if let Some(summary) = thinking.push(&delta, !text.is_empty()) {
-                            if content_policy.is_some() {
+                            if buffered {
                                 visible_thinking.push(summary);
                             } else {
                                 pending_thinking.push(Event::ThinkingDelta { text: summary });
@@ -989,7 +960,7 @@ where
                     }
                     StreamStep::Chunk(Ok(ModelChunk::Text(delta))) => {
                         if let Some(summary) = thinking.flush() {
-                            if content_policy.is_some() {
+                            if buffered {
                                 visible_thinking.push(summary);
                             } else {
                                 pending_thinking.push(Event::ThinkingDelta { text: summary });
@@ -998,7 +969,7 @@ where
                         let safe = filter.push(&delta);
                         if !safe.is_empty() {
                             text.push_str(&safe);
-                            if content_policy.is_none() {
+                            if !buffered {
                                 // Thinking precedes answer text in the log;
                                 // write it first, in one append.
                                 if !pending_thinking.is_empty() {
@@ -1049,6 +1020,7 @@ where
                         code,
                         elapsed_ms,
                         then,
+                        gateway,
                     })) => {
                         let event = [Event::ModelAttemptFailed {
                             step,
@@ -1057,6 +1029,7 @@ where
                             code,
                             elapsed_ms,
                             then,
+                            gateway,
                         }];
                         prefetch.reads.drive(self.log.append(&event)).await?;
                     }
@@ -1073,7 +1046,7 @@ where
             }
             if failure.is_none() && !wall_exceeded {
                 if let Some(summary) = thinking.flush() {
-                    if content_policy.is_some() {
+                    if buffered {
                         visible_thinking.push(summary);
                     } else {
                         pending_thinking.push(Event::ThinkingDelta { text: summary });
@@ -1086,7 +1059,7 @@ where
                 let tail = filter.finish();
                 if !tail.is_empty() {
                     text.push_str(&tail);
-                    if content_policy.is_none() {
+                    if !buffered {
                         prefetch.reads.drive(self.log.append_text(tail)).await?;
                     }
                 }
@@ -1102,10 +1075,43 @@ where
         if answer_continuation && !calls.is_empty() && failure.is_none() {
             // Offering no tools is not sufficient enforcement: even a model
             // which emits a call anyway cannot repeat an earlier operation.
+            rejected_by_check = true;
             failure = Some(ModelError {
                 class: crate::ErrorClass::Rejected,
                 message: "answer_continuation_tool_call: interrupted-answer continuation cannot execute tools".into(),
             });
+        }
+
+        // A stalled answer-only call's text is checked like any answer. With
+        // no text, the plain line is the answer, chosen before the checks so
+        // the workspace's writing rules judge the text that is published.
+        let ends =
+            progress::drop_withheld_calls(ctx, tools_withheld && failure.is_none(), &mut calls);
+        let canned = ends && text.trim().is_empty();
+        if canned {
+            progress::what_it_has(&mut text);
+        }
+        let reply_check = reply_check.filter(|_| !canned);
+        if let Some(check) = reply_check {
+            if failure.is_none() && !wall_exceeded && !cancel.is_cancelled() && calls.is_empty() {
+                match final_reply::prepare_candidate(check, ctx, step, std::mem::take(&mut text)) {
+                    Ok(rendered) => text = rendered,
+                    Err(feedback) => {
+                        rejected_by_check = true;
+                        policy_feedback = Some(feedback.clone());
+                        failure = Some(ModelError {
+                            class: crate::ErrorClass::Rejected,
+                            message: feedback,
+                        });
+                    }
+                }
+            } else {
+                // Intermediate and interrupted candidates have no publishable text.
+                text.clear();
+            }
+        }
+        if defer_publication && !calls.is_empty() {
+            text.clear();
         }
 
         if failure.is_none()
@@ -1134,6 +1140,8 @@ where
                     "{} at {} ({}): {}",
                     violation.rule_id, violation.field_path, violation.code, violation.message
                 );
+                final_reply::log_policy_rejection(ctx, step, violation);
+                rejected_by_check = true;
                 policy_feedback = Some(feedback.clone());
                 failure = Some(ModelError {
                     class: crate::ErrorClass::Rejected,
@@ -1162,7 +1170,7 @@ where
             self.emit(ctx, events).await?;
             return Ok(Some(Exit::Failed));
         }
-        if content_policy.is_none()
+        if !buffered
             && let Some(error) = failure.as_ref()
             && (!text.is_empty() || ctx.interrupted_answer().is_some())
             && !cancel.is_cancelled()
@@ -1212,15 +1220,23 @@ where
                 served: served.clone(),
                 timing: timing.take(),
             });
-            if !continues {
-                events.push(self.checked_final(ctx, final_text).await);
-            }
+            let exit = if continues {
+                None
+            } else {
+                let Some((event, exit)) = self.publishable_final(ctx, final_text, cancel).await?
+                else {
+                    self.emit(ctx, events).await?;
+                    return self.interrupt(ctx, prefetch).await.map(Some);
+                };
+                events.push(event);
+                Some(exit)
+            };
             self.emit(ctx, events).await?;
-            return Ok((!continues).then_some(Exit::Done));
+            return Ok(exit);
         }
         if let Some(error) = failure {
             if let Some(feedback) = policy_feedback
-                && ctx.content_policy_repairs() < 2
+                && ctx.content_policy_repairs() < final_reply::MAX_CONTENT_POLICY_REPAIRS
                 && !cancel.is_cancelled()
             {
                 let mut events = pending_usage;
@@ -1247,14 +1263,18 @@ where
             }
             events.push(Event::Error {
                 class: Some(error.class()),
-                code: ErrorCode::ModelFailed,
-                message: error.message,
+                code: final_reply::failure_code(rejected_by_check),
+                message: if host_authors_reply || reply_check.is_some() {
+                    "This request could not finish.".into()
+                } else {
+                    error.message
+                },
             });
             self.emit(ctx, events).await?;
             return Ok(Some(Exit::Failed));
         }
         if cancel.is_cancelled() {
-            if content_policy.is_some() {
+            if buffered {
                 text.clear();
             }
             // Keep what the customer saw; calls from a cut stream never run,
@@ -1272,7 +1292,7 @@ where
             self.emit(ctx, events).await?;
             return self.interrupt(ctx, prefetch).await.map(Some);
         }
-        if content_policy.is_some() {
+        if buffered {
             let events: Vec<_> = visible_thinking
                 .into_iter()
                 .map(|text| Event::ThinkingDelta { text })
@@ -1280,7 +1300,7 @@ where
             if !events.is_empty() {
                 prefetch.reads.drive(self.log.append(&events)).await?;
             }
-            if !text.is_empty() {
+            if !text.is_empty() && !calls.is_empty() {
                 prefetch
                     .reads
                     .drive(self.log.append_text(text.clone()))
@@ -1292,7 +1312,7 @@ where
             // it, so the turn ends here instead of looping. (Nothing was
             // prefetched: the answer-only call offers no tools.)
             let message = if stalled && !self.budget.answer_only(step.saturating_sub(1)) {
-                STALLED_ANSWER_ONLY.to_owned()
+                progress::STALLED_ANSWER_ONLY.to_owned()
             } else {
                 self.budget_message(ctx, BudgetAxis::Steps)
             };
@@ -1309,8 +1329,43 @@ where
         if calls.is_empty() {
             // A steer that arrived during the answer continues the turn.
             self.read_control(ctx).await?;
-            let continues = ctx.has_queued_steers() && !ctx.interrupt_requested();
             let final_text = ctx.final_answer(&text);
+            if final_text == text
+                && let Some(event) = self
+                    .review_candidate(ctx, &final_text, &mut pending_usage, cancel, started)
+                    .await?
+            {
+                let failed = matches!(event, Event::Error { .. });
+                pending_usage.extend([Event::ModelAttemptAbandoned { step }, event]);
+                self.emit(ctx, pending_usage).await?;
+                *capacity_recovery = CapacityRecovery::Available;
+                return Ok(failed.then_some(Exit::Failed));
+            }
+            let interrupted = ctx.interrupt_requested() || cancel.is_cancelled();
+            let continues = ctx.has_queued_steers() && !interrupted;
+            if defer_publication && continues {
+                pending_usage.push(Event::ModelAttemptAbandoned { step });
+                self.emit(ctx, pending_usage).await?;
+                return Ok(None);
+            }
+            // formal: begin dex_turn_state/TurnStateMachine.Publish
+            // The final check awaits record reads; a Stop that arrives
+            // meanwhile wins as one during the answer does.
+            let checked = if interrupted || continues {
+                None
+            } else {
+                self.publishable_final(ctx, final_text, cancel).await?
+            };
+            let interrupted = interrupted || (!continues && checked.is_none());
+            if buffered && interrupted {
+                text.clear();
+            }
+            if buffered && !text.is_empty() && !interrupted {
+                prefetch
+                    .reads
+                    .drive(self.log.append_text(text.clone()))
+                    .await?;
+            }
             let mut events = pending_usage;
             events.push(Event::ModelStepCompleted {
                 interruption: None,
@@ -1321,12 +1376,20 @@ where
                 served,
                 timing,
             });
-            if !continues {
-                events.push(self.checked_final(ctx, final_text).await);
+            // An interrupt that arrived during the answer wins: the text is
+            // kept as the step's, and no `Final` is published.
+            if interrupted {
+                self.emit(ctx, events).await?;
+                return self.interrupt(ctx, prefetch).await.map(Some);
             }
+            let exit = checked.map(|(event, exit)| {
+                events.push(event);
+                exit
+            });
+            // formal: end dex_turn_state/TurnStateMachine.Publish
             self.emit(ctx, events).await?;
             *capacity_recovery = CapacityRecovery::Available;
-            return Ok((!continues).then_some(Exit::Done));
+            return Ok(exit);
         }
         let mut events = pending_usage;
         events.push(Event::ModelStepCompleted {
@@ -1382,7 +1445,8 @@ where
             && !matches!(spec.executor, ExecutorKind::User | ExecutorKind::Client)
             && validate_args(&spec, &call.args).is_ok()
             && !ctx.has_uncertain_call(call)
-            && !ctx.has_stalled_call(call);
+            && !ctx.has_stalled_call(call)
+            && !ctx.policy_blocked(call);
         if !eligible {
             return Ok(());
         }
@@ -1600,9 +1664,9 @@ where
             }
             // A historical Started mutation must settle through the ledger
             // above. This guard applies only before a fresh call can run.
-            if !already_started && let Some(refusal) = ctx.stalled_call_refusal(call) {
+            if !already_started && let Some(result) = self.stalled_or_repeated(ctx, call) {
                 prefetch.reads.discard(index);
-                self.finish(ctx, call, ToolResult::error(refusal)).await?;
+                self.finish(ctx, call, result).await?;
                 continue;
             }
             if call.tool.as_str() == TOOLS_SEARCH {
@@ -1706,7 +1770,28 @@ where
                     }
                 } => verdict,
             };
+            let current_policy = match current_policy {
+                Verdict::Unavailable { .. } => {
+                    match self.recheck_policy(ctx, call, cancel, run_started).await {
+                        Some(verdict) => verdict,
+                        None => break,
+                    }
+                }
+                verdict => verdict,
+            };
             let verdict = match current_policy {
+                Verdict::Unavailable { check } => {
+                    tracing::warn!(
+                        event = "dex_turn_policy_blocked",
+                        tool = %call.tool,
+                        check = %check,
+                        "policy check stayed unavailable after a retry; call blocked for the turn"
+                    );
+                    prefetch.reads.discard(index);
+                    self.finish(ctx, call, ToolResult::error(crate::context::POLICY_BLOCKED))
+                        .await?;
+                    continue;
+                }
                 Verdict::Deny(reason) => {
                     prefetch.reads.discard(index);
                     self.finish(ctx, call, ToolResult::error(format!("denied: {reason}")))
@@ -1771,12 +1856,21 @@ where
                 {
                     break;
                 }
+                if spec.name.as_str() == crate::POSTHOG_PAGEVIEWS_TOOL {
+                    if let Some(question) = posthog_pageviews_question(call) {
+                        self.emit(ctx, vec![question]).await?;
+                        return Ok(Some(Exit::Asked(call.id.clone())));
+                    }
+                    self.finish(ctx, call, ToolResult::error("Choose a positive PostHog project ID and a UTC range of at most 31 days.")).await?;
+                    continue;
+                }
                 if let Some(purpose) = crate::QuestionPurpose::for_tool(spec.name.as_str()) {
                     self.emit(
                         ctx,
                         vec![Event::Question {
                             call: call.id.clone(),
                             text: purpose.question().into(),
+                            choices: Vec::new(),
                             confirmation: None,
                             purpose: Some(purpose),
                         }],
@@ -1789,27 +1883,29 @@ where
                         .await?;
                     continue;
                 };
+                let text = call
+                    .args
+                    .get("confirmation")
+                    .and_then(|value| value.get("proposal_call_id"))
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|id| {
+                        ctx.action_preview(&CallId::new(id)).and_then(|proposal| {
+                            self.tools
+                                .catalog()
+                                .iter()
+                                .find(|spec| spec.name == proposal.tool)
+                                .and_then(|spec| {
+                                    ctx.action_question_text(&proposal.id, &spec.label)
+                                })
+                        })
+                    })
+                    .unwrap_or_else(|| question.to_owned());
                 self.emit(
                     ctx,
                     vec![Event::Question {
                         call: call.id.clone(),
-                        text: call
-                            .args
-                            .get("confirmation")
-                            .and_then(|value| value.get("proposal_call_id"))
-                            .and_then(serde_json::Value::as_str)
-                            .and_then(|id| {
-                                ctx.action_preview(&CallId::new(id)).and_then(|proposal| {
-                                    self.tools
-                                        .catalog()
-                                        .iter()
-                                        .find(|spec| spec.name == proposal.tool)
-                                        .and_then(|spec| {
-                                            ctx.action_question_text(&proposal.id, &spec.label)
-                                        })
-                                })
-                            })
-                            .unwrap_or_else(|| question.to_owned()),
+                        text,
+                        choices: question_choices::from_args(&call.args),
                         purpose: None,
                         confirmation: call
                             .args
@@ -2162,6 +2258,7 @@ where
                     .await
             };
         }
+        // formal: begin dex_turn_state/TurnStateMachine.ResumeClaimed
         match self.effects.claim(call).await? {
             Claim::Existing(result) => {
                 let result = self.settle_claim(&call.id, result).await?;
@@ -2175,6 +2272,7 @@ where
                     self.effects.record(&call.id, &result).await?;
                     return self.finish(ctx, call, result).await;
                 }
+                // formal: end dex_turn_state/TurnStateMachine.ResumeClaimed
 
                 // Claim persistence can consume the remaining wall. A fresh
                 // claim is known not executed; a historical Started call may
@@ -2303,41 +2401,6 @@ where
         }
         events.push(finished(call, ToolResult::text(listing)));
         self.emit(ctx, events).await
-    }
-
-    /// Every call without a result gets one, then `Interrupted`.
-    async fn interrupt(&self, ctx: &mut Context, prefetch: &Prefetch<'_>) -> Result<Exit, Fenced> {
-        let mut events: Vec<Event> = ctx
-            .open_step()
-            .map(|step| {
-                step.calls
-                    .iter()
-                    .zip(&step.states)
-                    .enumerate()
-                    .filter_map(|(index, (call, state))| match state {
-                        CallState::Done(_) => None,
-                        // Only this attempt's admitted local reads enter prefetch.
-                        // Do not reinterpret an older started call using a changed catalog.
-                        CallState::Started if prefetch.started.contains(&index) => {
-                            Some(finished(call, ToolResult::error(READ_INTERRUPTED)))
-                        }
-                        CallState::Started => {
-                            Some(finished(call, ToolResult::unknown(UNKNOWN_INTERRUPTED)))
-                        }
-                        _ => Some(finished(call, ToolResult::error(NOT_RUN_INTERRUPTED))),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        events.push(Event::Interrupted);
-        prefetch.reads.drive(self.emit(ctx, events)).await?;
-        Ok(Exit::Interrupted)
-    }
-
-    /// The step budget is spent, or the stall guard already refused the
-    /// identical call: step `step` offers no tools and must answer.
-    fn tools_withheld(&self, ctx: &Context, step: u32) -> bool {
-        self.budget.answer_only(step.saturating_sub(1)) || ctx.stalled_call_refused()
     }
 
     /// What step `step` sends the model: the context as the model sees it
@@ -2488,9 +2551,51 @@ where
         match self.tools.catalog().iter().find(|spec| {
             spec.name.as_str() == inner || model_tool_name(spec.name.as_str()) == inner
         }) {
-            Some(spec) if !self.redirects_to_act(spec) => (spec.name.clone(), arguments.clone()),
-            _ => (name, args),
+            // formal: begin dex_act_protocol/ActProtocol.RunsDirectly
+            // A catalog tool named through `call` runs as that tool, a change
+            // as much as a read, declared or found through search: Dex makes
+            // changes itself, under the change's own policy. `act`'s preview
+            // is optional, never a gate.
+            Some(spec) => (spec.name.clone(), arguments.clone()),
+            // formal: end dex_act_protocol/ActProtocol.RunsDirectly
+            _ => match self.declared_by_alias(ctx, inner) {
+                // One of Dex's own tools named through `call` runs as that
+                // tool, exactly as if requested directly. Refusing it told the
+                // model to "use search", which it did through `call` again
+                // (production, 7 days to 2026-11-21: 38 of 38 such calls
+                // failed: dex_search, tools_search, search, run, call).
+                Some(declared) => self.unwrap_tool_call(ctx, declared, arguments.clone()),
+                None => (name, args),
+            },
         }
+    }
+
+    /// The declared tool `inner` names, by its registry name, its model name,
+    /// or that name behind a `dex_` or `tools_` prefix. Every name for
+    /// finding tools (`tools.search`, `tools_search`, `dex_search`, `search`)
+    /// is the searcher, so the search wrapper routes its arguments.
+    fn declared_by_alias(&self, ctx: &Context, inner: &str) -> Option<ToolName> {
+        let bare = inner
+            .strip_prefix("dex_")
+            .or_else(|| inner.strip_prefix("tools_"))
+            .unwrap_or(inner);
+        let names = |spec: &ToolSpec| {
+            let model = model_tool_name(spec.name.as_str());
+            spec.name.as_str() == inner || model == inner || model == bare
+        };
+        if [TOOLS_SEARCH, "tools_search", "dex_search", "search"].contains(&inner)
+            || names(&self.search)
+        {
+            return Some(ToolName::new(self.searcher()));
+        }
+        self.offered(ctx)
+            .into_iter()
+            .find(|spec| spec.name.as_str() != TOOLS_CALL && names(spec))
+            .map(|spec| spec.name)
+            .or_else(|| {
+                (inner == TOOLS_CALL || bare == model_tool_name(TOOLS_CALL))
+                    .then(|| ToolName::new(TOOLS_CALL))
+            })
     }
 
     /// Why a `tools.call` could not be made into the call it names: the
@@ -2509,9 +2614,6 @@ where
                 model_tool_name(wrapper.spec.name.as_str()),
                 fields.join(", ")
             ));
-            return self.finish(ctx, call, result).await;
-        }
-        if let Some(result) = self.act_redirect(call) {
             return self.finish(ctx, call, result).await;
         }
         let result = match validate_args(&self.call_spec(), &call.args) {
@@ -2567,6 +2669,7 @@ where
         let result = with_interpreted(call, result);
         let result = crate::grc_context::finish(ctx, call, result);
         let result = crate::context_pocket::finish(ctx, call, result);
+        let result = self.same_result_as_before(ctx, call, result).await;
         let mut events = Vec::new();
         match self.tools.model_usage(ctx, call, &result).await {
             Ok(Some(usage)) => {
@@ -2729,24 +2832,6 @@ where
             args_digest: call.args_digest.clone(),
         })
     }
-
-    async fn emit(&self, ctx: &mut Context, events: Vec<Event>) -> Result<(), Fenced> {
-        if events.is_empty() {
-            return Ok(());
-        }
-        let cursors = self.log.append(&events).await?;
-        if cursors.len() != events.len() {
-            return Err(Fenced::new(format!(
-                "log returned {} cursors for {} events",
-                cursors.len(),
-                events.len()
-            )));
-        }
-        for (cursor, event) in cursors.into_iter().zip(&events) {
-            ctx.observe(cursor, event);
-        }
-        Ok(())
-    }
 }
 
 fn search_spec() -> ToolSpec {
@@ -2773,9 +2858,9 @@ fn search_spec() -> ToolSpec {
 
 /// `tools.call`: see [`TOOLS_CALL`]. Not read-only: the call it names may
 /// be a mutation, and that call's own spec decides how it runs.
-fn call_spec(searcher: &str, act: bool) -> ToolSpec {
+fn call_spec(searcher: &str) -> ToolSpec {
     ToolSpec {
-        description: wrappers::call_description(searcher, act),
+        description: wrappers::call_description(searcher),
         name: ToolName::new(TOOLS_CALL),
         label: "Using a found tool".into(),
         schema: serde_json::json!({
@@ -2850,10 +2935,6 @@ impl<F: DeltaFilter> Thinking<F> {
     }
 }
 
-/// Appended to an answer whose model stream failed after text was shown.
-pub const CUT_OFF_NOTICE: &str =
-    "\n\n_This answer was cut off before it finished. Ask me to continue from here._";
-
 fn call_id(turn: &TurnId, step: u32, index: usize) -> CallId {
     CallId(format!("{turn}-{step}-{index}"))
 }
@@ -2896,73 +2977,4 @@ fn finished(call: &ProposedCall, result: ToolResult) -> Event {
 }
 
 #[cfg(test)]
-mod search_spec_tests {
-    use super::*;
-
-    #[test]
-    fn the_always_on_search_description_is_task_scoped_and_small() {
-        let spec = search_spec();
-        assert!(
-            spec.description
-                .contains("operation needed for the person's task"),
-            "{}",
-            spec.description
-        );
-        assert!(
-            spec.description
-                .contains("Reuse a tool whose description and schema are already available"),
-            "{}",
-            spec.description
-        );
-        assert!(
-            !spec.description.contains("CC6"),
-            "no catalog content in the always-on text"
-        );
-        // Sent on every step: keep the whole description small.
-        assert!(spec.description.len() / 4 <= 70, "{}", spec.description);
-    }
-}
-
-#[cfg(test)]
-mod argument_schema_cache_tests {
-    use super::*;
-
-    #[test]
-    fn argument_schema_compiles_once_per_document() {
-        let schema = serde_json::json!({
-            "type": "object",
-            "properties": { "q": { "type": "string" } },
-            "required": ["q"]
-        });
-        let first = compiled_validator(&schema).expect("schema");
-        let second = compiled_validator(&schema).expect("same schema");
-        assert!(Arc::ptr_eq(&first, &second));
-        assert!(
-            first
-                .iter_errors(&serde_json::json!({"q": "one"}))
-                .next()
-                .is_none()
-        );
-        assert!(
-            first
-                .iter_errors(&serde_json::json!({"q": "two"}))
-                .next()
-                .is_none()
-        );
-        assert!(first.iter_errors(&serde_json::json!({})).next().is_some());
-        let other = compiled_validator(&serde_json::json!({"type": "object"})).expect("object");
-        assert!(!Arc::ptr_eq(&first, &other));
-
-        let invalid = serde_json::json!({"type": 1});
-        let before = argument_schema_cache()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len();
-        assert!(compiled_validator(&invalid).is_err());
-        let after = argument_schema_cache()
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len();
-        assert_eq!(before, after);
-    }
-}
+mod tests;

@@ -462,7 +462,7 @@ fn credential_mode_check(readiness: &Result<crate::credential_mode::DetectedMode
                 "credential_mode",
                 CheckStatus::Pass,
                 format!(
-                    "platform: org {} via EvalOps identity",
+                    "platform: org {} via Deixic identity",
                     session.organization_id
                 ),
                 session.email.clone(),
@@ -491,7 +491,7 @@ fn credential_mode_check(readiness: &Result<crate::credential_mode::DetectedMode
             check(
                 "credential_mode",
                 CheckStatus::Fail,
-                "EvalOps Identity is required",
+                crate::credential_mode::IDENTITY_REQUIRED_SUMMARY,
                 Some(error.to_string()),
                 false,
             )

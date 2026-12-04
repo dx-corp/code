@@ -1,6 +1,7 @@
 //! The event log vocabulary: every row a thread's log holds, and the values
 //! those rows carry.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::ops::AddAssign;
 
@@ -115,8 +116,82 @@ pub struct ThreadId {
 pub enum ThreadContextProfile {
     #[default]
     Workspace,
+    SharedWorkspace,
     HandshakeCoordinator,
     HandshakeConsultation,
+    Specialist,
+}
+
+/// An exact, reviewed specialist version resolved by the authenticated host.
+/// Instructions shape the response. Connection bindings cap read authority
+/// and still require current caller and connector authorization.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpecialistProfile {
+    pub agent_id: String,
+    pub config_version: i32,
+    pub digest_sha256: String,
+    pub instructions: Vec<String>,
+    pub connections: Vec<SpecialistConnection>,
+}
+
+/// The reviewed connection identity and its candidate read tool names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpecialistConnection {
+    pub connection_id: String,
+    pub provider_id: String,
+    pub tool_names: Vec<String>,
+}
+
+impl fmt::Debug for SpecialistProfile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SpecialistProfile")
+            .field("agent_id", &self.agent_id)
+            .field("config_version", &self.config_version)
+            .finish_non_exhaustive()
+    }
+}
+
+fn bounded_token(value: &str) -> bool {
+    (1..=256).contains(&value.len())
+        && !value
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+}
+
+fn lowercase_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+impl SpecialistProfile {
+    /// Validates the binding independently of any model input.
+    pub fn valid_for_thread(&self, thread: &ThreadId) -> bool {
+        if ThreadId::specialist_coordinates(&thread.thread)
+            != Some((self.agent_id.as_str(), self.config_version))
+            || !lowercase_hex(&self.digest_sha256, 64)
+            || self.instructions.iter().map(String::len).sum::<usize>() > 32 * 1024
+            || self.connections.len() > 64
+        {
+            return false;
+        }
+
+        let mut seen_connections = HashSet::new();
+        self.connections.iter().all(|connection| {
+            let mut seen_tools = HashSet::new();
+            bounded_token(&connection.connection_id)
+                && seen_connections.insert(connection.connection_id.as_str())
+                && bounded_token(&connection.provider_id)
+                && connection.tool_names.len() <= 256
+                && connection
+                    .tool_names
+                    .iter()
+                    .all(|name| bounded_token(name) && seen_tools.insert(name.as_str()))
+        })
+    }
 }
 
 impl ThreadId {
@@ -124,6 +199,25 @@ impl ThreadId {
     pub const HANDSHAKE_CONSULTATION_NAMESPACE: &str = "dex_handshake_consultation_";
     pub const HANDSHAKE_PRIVATE_NAMESPACE: &str = "thread:handshake-private:";
     pub const HANDSHAKE_COORDINATOR_PRINCIPAL: &str = "dex:handshake-coordinator";
+    pub const SPECIALIST_NAMESPACE: &str = "thread:specialist:";
+
+    /// The exact registry version encoded in the immutable thread coordinate.
+    /// Split from the right because registry agent IDs can contain colons.
+    pub fn specialist_coordinates(value: &str) -> Option<(&str, i32)> {
+        let (agent_and_version, suffix) = value
+            .strip_prefix(Self::SPECIALIST_NAMESPACE)?
+            .rsplit_once(':')?;
+        let (agent_id, version) = agent_and_version.rsplit_once(':')?;
+        if !lowercase_hex(suffix, 32)
+            || !bounded_token(agent_id)
+            || version.starts_with('0')
+            || !version.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            return None;
+        }
+        let version = version.parse::<i32>().ok()?;
+        (version > 0).then_some((agent_id, version))
+    }
 
     pub fn context_profile(&self) -> ThreadContextProfile {
         // The namespace is persisted in the immutable thread coordinate.
@@ -141,10 +235,15 @@ impl ThreadId {
             || self.thread.starts_with(Self::HANDSHAKE_PRIVATE_NAMESPACE)
         {
             ThreadContextProfile::HandshakeConsultation
+        } else if self.thread.starts_with(Self::SHARED_WORKSPACE_NAMESPACE) {
+            ThreadContextProfile::SharedWorkspace
+        } else if self.thread.starts_with(Self::SPECIALIST_NAMESPACE) {
+            ThreadContextProfile::Specialist
         } else {
             ThreadContextProfile::Workspace
         }
     }
+    pub const SHARED_WORKSPACE_NAMESPACE: &str = "thread:shared:";
     /// Namespace for private turns that only write evidence notice prose.
     pub const EVIDENCE_NOTICE_COPY_NAMESPACE: &str = "dex_evidence_notice_copy";
 
@@ -227,6 +326,35 @@ pub enum AttemptNext {
     Abandon,
 }
 
+/// Safe correlation data from the Gateway for a failed inference attempt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GatewayAttemptFailure {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failing_dependency: Option<GatewayDependency>,
+    pub retry_disposition: GatewayRetryDisposition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_id: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GatewayDependency {
+    Gateway,
+    Identity,
+    Keys,
+    Governance,
+    Provider,
+    Meter,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GatewayRetryDisposition {
+    RetryAllowed,
+    DoNotRetry,
+    DispatchUnknown,
+}
+
 /// Model spend reported by one model response.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
@@ -302,6 +430,57 @@ pub struct StepTiming {
     /// Same default.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub instructions_bytes: u64,
+    /// Why the provider ended the response, normalized across wire
+    /// protocols. Like the request sizes above, a fact about the step rather
+    /// than its clock, carried here because only a clean terminal sends
+    /// timing. `None` on rows written before the field existed and from a
+    /// model port that does not report it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_reason: Option<FinishReason>,
+}
+
+/// Why a model response ended, in the OpenTelemetry GenAI
+/// `gen_ai.response.finish_reasons` vocabulary. A completed step ends in
+/// `Stop` or `ToolCalls`; the other values name why an interrupted step
+/// stopped early.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FinishReason {
+    /// The model finished its answer (Messages `end_turn`/`stop_sequence`,
+    /// a Responses `completed` response without calls).
+    Stop,
+    /// The model stopped to call tools (Messages `tool_use`, a Responses
+    /// `completed` response with function calls).
+    ToolCalls,
+    /// The output token limit cut the response.
+    Length,
+    /// The provider or a safety filter refused.
+    ContentFilter,
+    /// Any other early end.
+    Error,
+}
+
+impl FinishReason {
+    /// The stable label stored in `dex_turn_model_steps.finish_reason`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stop => "stop",
+            Self::ToolCalls => "tool_calls",
+            Self::Length => "length",
+            Self::ContentFilter => "content_filter",
+            Self::Error => "error",
+        }
+    }
+
+    /// Why a step the log kept as `ModelStepCompleted { interruption }`
+    /// stopped early.
+    pub fn of_interruption(class: ErrorClass) -> Self {
+        match class {
+            ErrorClass::Incomplete => Self::Length,
+            ErrorClass::Refusal => Self::ContentFilter,
+            _ => Self::Error,
+        }
+    }
 }
 
 fn is_zero_u32(value: &u32) -> bool {
@@ -336,6 +515,16 @@ pub struct RichBlocks {
     pub surface: String,
     pub text: String,
     pub blocks: serde_json::Value,
+    /// Commands bound by the host to the page's owner results. The delivery
+    /// surface supplies the actor and conversation before publishing them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<RichAction>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RichAction {
+    pub command: String,
+    pub target: serde_json::Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -367,6 +556,28 @@ pub struct AnswerClaim {
     /// read declares no row identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_id: Option<String>,
+}
+
+impl AnswerClaim {
+    /// A verbatim source line verified against a successful owner read. The
+    /// value is the digest of the exact quotation and immutable source URL.
+    pub const ATTACHMENT_EXCERPT: &str = "attachment.excerpt.v1";
+
+    pub fn attachment_excerpt_digest(line: &str) -> Option<String> {
+        let (quote, link) = line.strip_prefix("> “")?.rsplit_once("”  [")?;
+        let (_, url) = link.rsplit_once("](")?;
+        let url = url.strip_suffix(')')?;
+        if !url.starts_with("/backend-api/estuary/attachment-sources/") {
+            return None;
+        }
+        // A workspace can redact a citation's caption independently of its
+        // target. The policy must leave both the quote and URL intact.
+        let mut digest = Sha256::new();
+        digest.update(quote.as_bytes());
+        digest.update([0]);
+        digest.update(url.as_bytes());
+        Some(hex::encode(digest.finalize()))
+    }
 }
 
 /// A tool result a claim rests on: the call that produced it, and the owner
@@ -518,6 +729,12 @@ impl ToolResult {
 pub enum ErrorCode {
     BudgetExhausted,
     ModelFailed,
+    /// The model answered, but Dex's own checks (grounding, citation or
+    /// content policy) rejected every draft it was allowed to repair. Not a
+    /// provider failure: the person is told Dex couldn't back an answer.
+    AnswerUnsupported,
+    SpecialistProfileInactive,
+    SpecialistProfileUnavailable,
 }
 
 impl ErrorCode {
@@ -525,6 +742,9 @@ impl ErrorCode {
         match self {
             ErrorCode::BudgetExhausted => "budget_exhausted",
             ErrorCode::ModelFailed => "model_failed",
+            ErrorCode::AnswerUnsupported => "answer_unsupported",
+            ErrorCode::SpecialistProfileInactive => "specialist_profile_inactive",
+            ErrorCode::SpecialistProfileUnavailable => "specialist_profile_unavailable",
         }
     }
 }
@@ -550,6 +770,8 @@ pub enum ErrorClass {
     EmptyCompletion,
     /// The gateway could not be reached or the connection broke.
     Transport,
+    /// Inference may have run and no terminal result could be confirmed.
+    DispatchUnknown,
     /// The provider or gateway throttled the request.
     RateLimited,
     /// The provider or gateway reported itself unavailable or overloaded.
@@ -585,6 +807,7 @@ impl ErrorClass {
             ErrorClass::MalformedToolCall => "malformed_tool_call",
             ErrorClass::EmptyCompletion => "empty_completion",
             ErrorClass::Transport => "transport",
+            ErrorClass::DispatchUnknown => "dispatch_unknown",
             ErrorClass::RateLimited => "rate_limited",
             ErrorClass::Unavailable => "unavailable",
             ErrorClass::Refusal => "refusal",
@@ -693,6 +916,8 @@ impl InteractionMode {
     }
 }
 
+pub const POSTHOG_PAGEVIEWS_TOOL: &str = "dex.posthog_pageviews";
+pub const POSTHOG_RESULT_PREFIX: &str = "PostHog pageview query result: ";
 pub const CONNECT_POSTHOG_TOOL: &str = "dex.connect_posthog";
 pub const POSTHOG_SETUP_COMPLETE: &str = "The personal PostHog connection is ready.";
 
@@ -700,10 +925,58 @@ pub fn posthog_setup_event_id(call: &str) -> String {
     format!("posthog-setup:{call}")
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuestionPurpose {
     PosthogConnection,
+    PosthogPageviews(posthog_read_contract::PageviewRead),
+}
+
+pub fn posthog_query_event_id(call: &str) -> String {
+    format!("posthog-query:{call}")
+}
+
+/// The owner facts Platform checks before accepting a PostHog read decision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PosthogPageviewQuestion {
+    pub turn_id: String,
+    pub call: CallId,
+    pub binding: ActionConfirmation,
+    pub plan: posthog_read_contract::PageviewRead,
+}
+
+impl PosthogPageviewQuestion {
+    pub fn from_event(turn_id: String, event: Event) -> Option<Self> {
+        let Event::Question {
+            call,
+            confirmation: Some(binding),
+            purpose: Some(QuestionPurpose::PosthogPageviews(plan)),
+            ..
+        } = event
+        else {
+            return None;
+        };
+        Some(Self {
+            turn_id,
+            call,
+            binding,
+            plan,
+        })
+    }
+
+    pub fn is_bound_to(&self, turn: &str, call: &str, principal: &str, digest: &str) -> bool {
+        self.turn_id == turn
+            && self.call.as_str() == call
+            && self.binding.proposal_call_id == self.call
+            && self.binding.tool.as_str() == POSTHOG_PAGEVIEWS_TOOL
+            && self.binding.principal_id.as_str() == principal
+            && self.binding.args_digest == digest
+            && self.plan.query().is_some()
+    }
+}
+
+pub fn action_answer_event_id(turn: &str, call: &str) -> String {
+    format!("answer:{turn}:{call}")
 }
 
 impl QuestionPurpose {
@@ -718,9 +991,11 @@ impl QuestionPurpose {
     }
 
     /// The question the person sees while the turn waits.
-    pub fn question(self) -> &'static str {
+    pub fn question(&self) -> &'static str {
         match self {
             Self::PosthogConnection => "Connect your PostHog account to continue this request.",
+            // The engine writes this question with the exact project and SQL.
+            Self::PosthogPageviews(_) => "Approve one read-only PostHog pageview query?",
         }
     }
 }
@@ -785,6 +1060,9 @@ pub enum Event {
         /// Older turns carry none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         asker: Option<Box<crate::TurnAsker>>,
+        /// The host-admitted specialist context. This stays in the owner log.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        specialist_profile: Option<Box<SpecialistProfile>>,
     },
     /// Control: becomes a user message from `principal` before the next model
     /// call. Calls the model then proposes act under `principal`.
@@ -796,6 +1074,11 @@ pub enum Event {
     /// stops before the next effect. A started mutation completes.
     Interrupt {
         principal: PrincipalId,
+        /// The turn this stop names. It ends only that turn: running, or
+        /// queued (it then ends as soon as it starts). Absent on older rows
+        /// and unnamed stops, which end whichever turn is running.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<TurnId>,
     },
     /// Control: the decision on a parked call. Approval is necessary, not
     /// sufficient: policy runs again on resume, then `args_digest` must match.
@@ -891,9 +1174,8 @@ pub enum Event {
         feedback: String,
     },
     /// A model attempt on one route ended without a `ModelStepCompleted`.
-    /// Debug data for staff: never model history, never rendered. Carries
-    /// only the route's configured provider/model, dex-model's fixed error
-    /// code and timing; never the error message.
+    /// Debug data for staff: the route, bounded error code, timing and
+    /// optional Gateway correlation data. It never stores the error message.
     ModelAttemptFailed {
         step: u32,
         provider: String,
@@ -901,6 +1183,8 @@ pub enum Event {
         code: String,
         elapsed_ms: u64,
         then: AttemptNext,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gateway: Option<GatewayAttemptFailure>,
     },
 
     /// Internal script journal. Nested calls retain exact principal, arguments
@@ -977,6 +1261,8 @@ pub enum Event {
     Question {
         call: CallId,
         text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        choices: Vec<String>,
         #[serde(default)]
         confirmation: Option<ActionConfirmation>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1102,6 +1388,10 @@ impl Event {
     /// Older readers reject the outer marker before replaying the user message.
     pub const STORED_INTERACTION_MODE_V1_TYPE: &'static str = "_dex_event_interaction_mode_v1";
 
+    /// Older readers must refuse a specialist row before they run a general
+    /// workspace turn against its thread.
+    pub const STORED_SPECIALIST_V1_TYPE: &'static str = "_dex_event_specialist_v1";
+
     /// Decode legacy event JSON or a lossless storage-adapter envelope.
     /// Durable readers pass the independently stored row kind. A malformed
     /// envelope never falls back to the projection, and its original tool
@@ -1116,7 +1406,11 @@ impl Event {
                 let marker = payload.get("type").and_then(serde_json::Value::as_str);
                 if !matches!(
                     marker,
-                    Some(Self::STORED_JSON_V1_TYPE | Self::STORED_INTERACTION_MODE_V1_TYPE)
+                    Some(
+                        Self::STORED_JSON_V1_TYPE
+                            | Self::STORED_INTERACTION_MODE_V1_TYPE
+                            | Self::STORED_SPECIALIST_V1_TYPE
+                    )
                 ) {
                     return Err(serde::de::Error::custom(
                         "encoded event has no storage type marker",
@@ -1141,6 +1435,21 @@ impl Event {
             }
             None => serde_json::from_value(payload.clone())?,
         };
+        let specialist = matches!(
+            &event,
+            Self::UserMessage {
+                specialist_profile: Some(_),
+                ..
+            }
+        );
+        if specialist
+            != (payload.get("type").and_then(serde_json::Value::as_str)
+                == Some(Self::STORED_SPECIALIST_V1_TYPE))
+        {
+            return Err(serde::de::Error::custom(
+                "specialist storage marker and profile must both be present",
+            ));
+        }
         if let Some(expected_kind) = expected_kind
             && serde_json::to_value(&event)?
                 .get("type")
@@ -1300,6 +1609,7 @@ mod tests {
             code: "provider_unavailable".into(),
             elapsed_ms: 1500,
             then: AttemptNext::Failover,
+            gateway: None,
         };
         let json = serde_json::to_value(&event).expect("serialize");
         assert_eq!(json["type"], "model_attempt_failed");
@@ -1339,6 +1649,7 @@ mod tests {
                     label: "Reading your tab".into(),
                 }],
                 page: None,
+                specialist_profile: None,
                 asker: None,
             },
             Event::ClientToolRequested {
@@ -1406,6 +1717,11 @@ mod tests {
             },
             Event::Interrupt {
                 principal: PrincipalId::new("bob"),
+                turn: None,
+            },
+            Event::Interrupt {
+                principal: PrincipalId::new("bob"),
+                turn: Some(TurnId::new("t1")),
             },
             Event::Interrupted,
         ];
@@ -1453,6 +1769,7 @@ mod tests {
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,
+            specialist_profile: None,
             asker: None,
         };
         let json = serde_json::to_string(&event).expect("serialize");
@@ -1487,6 +1804,7 @@ mod tests {
                 voice: None,
                 approval_mode: ApprovalMode::Interactive,
                 page: None,
+                specialist_profile: None,
                 asker: None,
             }
         );
@@ -1636,9 +1954,11 @@ mod tests {
                 tools_declared: 6,
                 tool_schema_bytes: 4096,
                 instructions_bytes: 0,
+                finish_reason: Some(FinishReason::ToolCalls),
             }),
         };
         let value = serde_json::to_value(&step).expect("encode");
+        assert_eq!(value["timing"]["finish_reason"], "tool_calls");
         assert_eq!(
             serde_json::from_value::<Event>(value).expect("decode"),
             step
@@ -1674,6 +1994,17 @@ mod tests {
             !text.contains("tools_declared") && !text.contains("instructions_bytes"),
             "{text}"
         );
+        // A row from before the finish reason decodes it as unknown and does
+        // not write it.
+        assert_eq!(old.finish_reason, None);
+        assert!(!text.contains("finish_reason"), "{text}");
+        for (class, reason) in [
+            (ErrorClass::Incomplete, "length"),
+            (ErrorClass::Refusal, "content_filter"),
+            (ErrorClass::Truncated, "error"),
+        ] {
+            assert_eq!(FinishReason::of_interruption(class).as_str(), reason);
+        }
 
         let usage = Event::Usage(Usage {
             input_tokens: 10,

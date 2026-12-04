@@ -582,7 +582,7 @@ impl Executor {
             .bearer_auth(&self.config.api_key)
             .header("content-type", "application/json")
             .header("HTTP-Referer", "https://orb.deixic.com")
-            .header("X-OpenRouter-Title", "EvalOps Maestro Ambient Agent")
+            .header("X-OpenRouter-Title", "Deixic Code Ambient Agent")
             .json(&request)
             .send()
             .await?;

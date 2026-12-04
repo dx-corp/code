@@ -308,6 +308,10 @@ pub(crate) fn auth_context(head: &RequestHead, config: &Config) -> Option<AuthCo
         });
     }
 
+    if config.live_workspace {
+        return None;
+    }
+
     if let Some(principal) = bearer.and_then(|token| {
         if jwt_requires_invariants(config) {
             bearer_token_principal_for_config(token, config)

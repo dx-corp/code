@@ -86,7 +86,7 @@ fn explicit_untrusted_identity_url_fails_closed() {
     assert!(
         error
             .to_string()
-            .contains("untrusted EvalOps Identity authority")
+            .contains("untrusted Deixic Identity authority")
     );
 }
 
@@ -109,7 +109,7 @@ fn stored_untrusted_identity_snapshot_fails_closed() {
     assert!(
         error
             .to_string()
-            .contains("untrusted EvalOps Identity authority")
+            .contains("untrusted Deixic Identity authority")
     );
 }
 

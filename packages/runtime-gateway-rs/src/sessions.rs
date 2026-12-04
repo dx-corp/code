@@ -136,6 +136,12 @@ pub(super) async fn handle_session_endpoint(
                 }
             };
             let mut session = create_session_record(request.title, auth.subject.clone());
+            if state.config.live_workspace {
+                session.id = match live_session_id() {
+                    Ok(id) => id,
+                    Err(response) => return response,
+                };
+            }
             session.tags = request.tags.unwrap_or_default();
             session.log_group_id = match normalize_log_group_id(request.log_group_id) {
                 Ok(log_group_id) => log_group_id,
@@ -2232,6 +2238,17 @@ pub(super) fn new_session_id() -> String {
         .unwrap_or(0);
     let counter = SESSION_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("rust-session-{now}-{counter}")
+}
+
+pub(super) fn live_session_id() -> Result<String, Vec<u8>> {
+    generate_native_proxy_token()
+        .map(|id| format!("rust-session-live-{id}"))
+        .map_err(|_| {
+            json_response(
+                503,
+                &serde_json::json!({"error": "Could not generate a live session ID"}),
+            )
+        })
 }
 
 pub(super) fn pending_request_resume_value(request_id: &str, payload: &Value) -> Value {

@@ -38,7 +38,10 @@ pub const ENVIRONMENT_ENV: &str = "MAESTRO_EVALOPS_ENVIRONMENT";
 pub const CREDENTIAL_NAME_ENV: &str = "MAESTRO_EVALOPS_CREDENTIAL_NAME";
 pub const TEAM_ID_ENV: &str = "MAESTRO_EVALOPS_TEAM_ID";
 
-pub const IDENTITY_REQUIRED_MESSAGE: &str = "An EvalOps Identity account is required. Run `deixic-code evalops login` to sign in or create one.";
+pub const IDENTITY_REQUIRED_MESSAGE: &str = "A Deixic Identity account is required. Run `deixic-code evalops login` to sign in or create one.";
+/// Doctor's `credential_mode` summary when Identity sign-in is the missing step.
+/// Setup matches this value to recommend sign-in before provider setup.
+pub const IDENTITY_REQUIRED_SUMMARY: &str = "Deixic Identity is required";
 pub const NOT_READY_MESSAGE: &str =
     "No usable local provider credential. Run `deixic-code setup --byok`.";
 
@@ -313,7 +316,7 @@ fn ready_mode_from_session(
     {
         Ok(DetectedMode::Platform(session))
     } else {
-        bail!("EvalOps managed provider requires {WORKSPACE_ID_ENV}")
+        bail!("Deixic managed provider requires {WORKSPACE_ID_ENV}")
     }
 }
 
@@ -569,13 +572,13 @@ fn identity_verification_endpoint(
             origin.to_owned()
         } else {
             hosted_test_identity_origin(exchange.trim(), env)
-                .context("untrusted hosted EvalOps Identity exchange endpoint")?
+                .context("untrusted hosted Deixic Identity exchange endpoint")?
         };
         let ca = env
             .get("MAESTRO_IDENTITY_TLS_CA_FILE")
             .map(|value| std::path::PathBuf::from(value.trim()))
             .filter(|path| path.is_absolute())
-            .context("hosted EvalOps Identity requires an absolute projected CA file")?;
+            .context("hosted Deixic Identity requires an absolute projected CA file")?;
         return Ok((origin, Some(ca)));
     }
     Ok((
@@ -617,31 +620,31 @@ fn identity_verification_client(
     if let Some(path) = ca_file {
         use std::io::Read;
         const MAX_CA_BYTES: u64 = 64 * 1024;
-        let file = std::fs::File::open(path).context("open hosted EvalOps Identity CA")?;
+        let file = std::fs::File::open(path).context("open hosted Deixic Identity CA")?;
         if !file
             .metadata()
-            .context("inspect hosted EvalOps Identity CA")?
+            .context("inspect hosted Deixic Identity CA")?
             .is_file()
         {
-            bail!("hosted EvalOps Identity CA must be a regular file");
+            bail!("hosted Deixic Identity CA must be a regular file");
         }
         let mut pem = Vec::new();
         file.take(MAX_CA_BYTES + 1)
             .read_to_end(&mut pem)
-            .context("read hosted EvalOps Identity CA")?;
+            .context("read hosted Deixic Identity CA")?;
         if pem.len() as u64 > MAX_CA_BYTES {
-            bail!("hosted EvalOps Identity CA exceeds size limit");
+            bail!("hosted Deixic Identity CA exceeds size limit");
         }
         let certificates = reqwest::Certificate::from_pem_bundle(&pem)
-            .context("parse hosted EvalOps Identity CA")?;
+            .context("parse hosted Deixic Identity CA")?;
         if certificates.is_empty() {
-            bail!("hosted EvalOps Identity CA contains no certificates");
+            bail!("hosted Deixic Identity CA contains no certificates");
         }
         builder = builder.tls_backend_rustls().tls_certs_only(certificates);
     }
     builder
         .build()
-        .context("build EvalOps Identity verification client")
+        .context("build Deixic Identity verification client")
 }
 
 /// Verify the access token with EvalOps Identity before it authorizes a local
@@ -688,31 +691,31 @@ fn verify_live_runtime_identity(
                 std::thread::sleep(std::time::Duration::from_millis(150));
                 continue;
             }
-            let response = response.context("contact EvalOps Identity")?;
+            let response = response.context("contact Deixic Identity")?;
 
             if response.status().is_redirection() {
-                bail!("EvalOps Identity returned a redirect; admission does not follow redirects")
+                bail!("Deixic Identity returned a redirect; admission does not follow redirects")
             }
             if response.status().is_server_error() {
                 bail!(
-                    "EvalOps Identity is temporarily unavailable (HTTP {})",
+                    "Deixic Identity is temporarily unavailable (HTTP {})",
                     response.status()
                 );
             }
             if !response.status().is_success() {
-                bail!("EvalOps Identity rejected this session")
+                bail!("Deixic Identity rejected this session")
             }
 
             // Parse/drop the blocking response on this worker thread; moving
             // it into Tokio would tear down reqwest's runtime in async code.
             return response
                 .json()
-                .context("decode EvalOps Identity verification response");
+                .context("decode Deixic Identity verification response");
         }
         unreachable!("the final identity attempt always returns")
     })
     .join()
-    .map_err(|_| anyhow::anyhow!("EvalOps Identity verification thread panicked"))?
+    .map_err(|_| anyhow::anyhow!("Deixic Identity verification thread panicked"))?
     .with_context(|| IDENTITY_REQUIRED_MESSAGE.to_owned())?;
     if additional_scopes.iter().any(|required| {
         !introspection
@@ -944,7 +947,7 @@ impl PlatformSession {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .ok_or_else(|| {
-                anyhow::anyhow!("EvalOps managed provider requires {WORKSPACE_ID_ENV}")
+                anyhow::anyhow!("Deixic managed provider requires {WORKSPACE_ID_ENV}")
             })?;
         let mut env = HashMap::new();
         env.insert(ACCESS_TOKEN_ENV.to_owned(), self.access_token.clone());
@@ -1073,7 +1076,7 @@ pub fn setup_next_commands(
     if identity_required {
         commands.push((
             "evalops-login",
-            "Sign in to EvalOps Identity (required for every Deixic Code session).",
+            "Sign in to Deixic Identity (required for every Deixic Code session).",
             "deixic-code evalops login".to_owned(),
         ));
     }

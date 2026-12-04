@@ -51,7 +51,7 @@ rust_library(
         "@crates__tokio-1.53.3//:tokio",
         "@crates__tokio-stream-0.1.18//:tokio_stream",
         "@crates__tracing-0.1.44//:tracing",
-        "@crates__url-2.5.8//:url",
+        "@crates__url-2.5.9//:url",
         "@crates__uuid-1.23.4//:uuid",
         "@crates__webpki-roots-1.0.10//:webpki_roots",
     ],

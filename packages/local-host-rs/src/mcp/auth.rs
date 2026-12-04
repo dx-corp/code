@@ -115,7 +115,7 @@ impl EvalOpsAccessTokenSource {
         }
 
         let access = (self.loader)().map_err(|error| {
-            McpError::ConnectionFailed(format!("EvalOps token unavailable: {error}"))
+            McpError::ConnectionFailed(format!("Deixic token unavailable: {error}"))
         })?;
         let access = access
             .map(|access| access.trim().to_owned())
@@ -144,7 +144,7 @@ fn stored_snapshot_access(
         return Ok(None);
     }
     if expires_at_ms <= now_ms {
-        return Err("stored EvalOps session expired; run `deixic-code evalops login`");
+        return Err("stored Deixic session expired; run `deixic-code evalops login`");
     }
     Ok(Some(access.to_owned()))
 }
@@ -236,7 +236,7 @@ fn file_value(name: &str) -> Option<String> {
 
 fn missing_access_token() -> McpError {
     McpError::ConnectionFailed(format!(
-        "hosted Computer authentication requires {ACCESS_TOKEN_ENV}, {ACCESS_TOKEN_FILE_ENV}, or a cached EvalOps session"
+        "hosted Computer authentication requires {ACCESS_TOKEN_ENV}, {ACCESS_TOKEN_FILE_ENV}, or a cached Deixic session"
     ))
 }
 
@@ -349,7 +349,7 @@ mod tests {
         std::env::remove_var(ACCESS_TOKEN_FILE_ENV);
         let source = EvalOpsAccessTokenSource::with_loader(|| Ok(None));
         let error = source.resolve().unwrap_err();
-        assert!(error.to_string().contains("cached EvalOps session"));
+        assert!(error.to_string().contains("cached Deixic session"));
     }
 
     #[test]
