@@ -71,9 +71,10 @@ rollback safe. Completed journal histories remain readable by older versions.
 
 ### Policy and confirmation
 
-Ordinary `NeedsApproval` verdicts are granted immediately and recorded as
-`AutoApproved` before the effect. Deterministic denials and unavailable policy
-checks still deny.
+For a new call with a `NeedsApproval` verdict, the loop records `AutoApproved`
+before dispatch. A denial blocks the call. If a required check stays unavailable
+after a retry, the loop blocks the call for the turn. If a host returns
+`NeedsConfirmation`, the loop returns the preview as a tool error and skips dispatch.
 
 ### Return states
 

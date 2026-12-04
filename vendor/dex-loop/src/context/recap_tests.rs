@@ -36,6 +36,7 @@ impl Log {
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,
+            specialist_profile: None,
             asker: None,
         });
     }

@@ -1,5 +1,6 @@
 //! Parse bounded tool results into time-series data shared by the terminal and desktop.
 
+mod formats;
 mod mcp;
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
@@ -11,6 +12,17 @@ const MAX_ROWS: usize = 512;
 const MAX_COLUMNS: usize = 32;
 pub const MAX_SERIES: usize = 5;
 const MAX_LABEL_BYTES: usize = 256;
+
+/// The declared source a tool's results chart under, when its plain results
+/// chart at all: an MCP tool on a server `formats.toml` names.
+#[must_use]
+pub fn mcp_chart_source(tool_name: &str) -> Option<&'static str> {
+    formats::formats()
+        .sources
+        .iter()
+        .find(|source| source.matches_mcp_tool(tool_name))
+        .map(|source| source.id.as_str())
+}
 
 #[derive(Debug)]
 pub struct ToolChart {
@@ -119,7 +131,8 @@ impl ToolChart {
         if !(2..=MAX_COLUMNS).contains(&columns.len()) {
             return None;
         }
-        let trend_table = columns[0].as_str() == Some("Date");
+        let format = &formats::formats().text;
+        let trend_table = columns[0].as_str() == Some(format.trends_time_column.as_str());
         let mut rows = Vec::new();
         let mut open_buckets = BTreeSet::new();
         for line in lines {
@@ -128,7 +141,7 @@ impl ToolChart {
                 return None;
             }
             if let Some(time) = (trend_table && has_partial_bucket)
-                .then(|| cells[0].strip_suffix(" (partial)"))
+                .then(|| cells[0].strip_suffix(format.open_bucket_row_suffix.as_str()))
                 .flatten()
             {
                 if !open_buckets.insert(parse_time(time)?.0) {
@@ -139,7 +152,7 @@ impl ToolChart {
             let row = cells
                 .into_iter()
                 .map(|cell| {
-                    if cell == "(null)" || (trend_table && cell == "N/A") {
+                    if cell == "(null)" || (trend_table && cell == format.trends_missing_cell) {
                         Value::Null
                     } else if let Some(number) = cell
                         .parse::<f64>()
@@ -379,8 +392,9 @@ impl PipeChart {
 }
 
 fn same_displayed_value(visible: f64, precise: f64) -> bool {
-    // PostHog's Trends formatter rounds fractional cells to five decimal places.
-    let tolerance = 0.000_005 + f64::EPSILON * visible.abs().max(precise.abs());
+    // Tables round fractional cells to the declared number of decimal places.
+    let places = i32::from(formats::formats().text.displayed_decimals);
+    let tolerance = 0.5 * 10f64.powi(-places) + f64::EPSILON * visible.abs().max(precise.abs());
     (visible - precise).abs() <= tolerance
 }
 

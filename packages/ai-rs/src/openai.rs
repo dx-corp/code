@@ -1284,11 +1284,11 @@ impl OpenAiClient {
         self.managed_organization_id = Some(organization_id.to_owned());
         self.extra_headers.insert(
             HeaderName::from_static("x-organization-id"),
-            HeaderValue::from_str(organization_id).context("invalid EvalOps organization id")?,
+            HeaderValue::from_str(organization_id).context("invalid Deixic organization id")?,
         );
         self.extra_headers.insert(
             HeaderName::from_static("x-workspace-id"),
-            HeaderValue::from_str(workspace_id).context("invalid EvalOps workspace id")?,
+            HeaderValue::from_str(workspace_id).context("invalid Deixic workspace id")?,
         );
         self.request_extensions.insert(
             "organization_id".to_string(),

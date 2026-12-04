@@ -48,6 +48,7 @@ if (!runNativeSmokeCommand(binary, ["--version"], {
 if (!runNativeSmokeCommand(binary, ["--help"], { env }).includes("Usage:"))
 	throw new Error("help smoke failed");
 const headlessInput = `${JSON.stringify({ type: "hello", protocol_version: protocolVersion, client_info: { name: "native-smoke", version: "1" }, role: "controller" })}\n${JSON.stringify({ type: "shutdown" })}\n`;
+const identityRequired = "A Deixic Identity account is required.";
 const headlessResult = spawnSync(binary, ["--headless"], {
 	encoding: "utf8",
 	env,
@@ -64,7 +65,7 @@ if (headlessResult.status === 0) {
 		throw new Error("headless smoke failed");
 } else {
 	const output = `${headlessResult.stderr}\n${headlessResult.stdout}`;
-	if (!output.includes("An EvalOps Identity account is required")) {
+	if (!output.includes(identityRequired)) {
 		throw new Error(`--headless failed:\n${output}`);
 	}
 }
@@ -78,7 +79,7 @@ if (existsSync(scenario)) {
 	});
 	if (scenarioResult.status !== 0) {
 		const output = `${scenarioResult.stderr}\n${scenarioResult.stdout}`;
-		if (!output.includes("An EvalOps Identity account is required")) {
+		if (!output.includes(identityRequired)) {
 			throw new Error(`scenario run ${scenario} failed:\n${output}`);
 		}
 	}

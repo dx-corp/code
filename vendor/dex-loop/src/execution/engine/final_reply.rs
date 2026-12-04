@@ -1,0 +1,445 @@
+//! Validation and publication of a turn’s terminal reply.
+
+use super::{Engine, Exit};
+use crate::budget::BudgetAxis;
+use crate::compaction::Compactor;
+use crate::content_policy::{AuthoredContent, ContentPolicyScope, evaluate_content_policy};
+use crate::context::Context;
+use crate::event::{ErrorCode, Event, Usage};
+use crate::ports::{Effects, Fenced, Log, Model, Tools};
+use crate::sanitize::Sanitizer;
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+/// Appended to an answer whose model stream failed after text was shown.
+pub const CUT_OFF_NOTICE: &str =
+    "\n\n_This answer was cut off before it finished. Ask me to continue from here._";
+
+/// What every surface says when Dex's own checks rejected each draft it may
+/// repair (`ErrorCode::AnswerUnsupported`). The model answered; Dex would not
+/// publish what it could not back, so this never blames the AI service.
+pub const ANSWER_UNSUPPORTED_LINE: &str = "I didn't send an answer because I couldn't back it with exact text from your records or files. Name the records or file to use, or narrow the request, and I'll try again.";
+
+/// Repairs a turn may spend on drafts Dex's own checks rejected before the
+/// last draft is salvaged or the turn ends with `AnswerUnsupported`.
+pub(super) const MAX_CONTENT_POLICY_REPAIRS: u32 = 2;
+
+/// The stable reason code a check puts before its repair guidance
+/// (`document_draft.source_unmatched: ...`), for logs. Guidance without one
+/// is `unclassified`; the guidance text itself is never logged.
+pub fn rejection_code(feedback: &str) -> &str {
+    feedback
+        .split_once(": ")
+        .map(|(code, _)| code)
+        .filter(|code| {
+            !code.is_empty()
+                && code.len() <= 64
+                && code
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
+        })
+        .unwrap_or("unclassified")
+}
+
+/// Validate a buffered candidate. With no repair left, the last draft is
+/// salvaged (published with only what the check can verify) instead of
+/// failing a turn whose model answered. `Err` is the repair guidance.
+pub(super) fn prepare_candidate(
+    check: &dyn FinalCheck,
+    ctx: &Context,
+    step: u32,
+    draft: String,
+) -> Result<String, String> {
+    let last_draft =
+        (ctx.content_policy_repairs() >= MAX_CONTENT_POLICY_REPAIRS).then(|| draft.clone());
+    let feedback = match check.prepare_reply(ctx, draft) {
+        Ok(rendered) => return Ok(rendered),
+        Err(feedback) => feedback,
+    };
+    let salvaged = last_draft.and_then(|draft| check.salvage_reply(ctx, draft));
+    tracing::info!(
+        event = "dex_turn_draft_rejected",
+        step,
+        reason = rejection_code(&feedback),
+        repairs_used = ctx.content_policy_repairs(),
+        salvaged = salvaged.is_some(),
+        "dex final check rejected a draft"
+    );
+    salvaged.ok_or(feedback)
+}
+
+/// One structured line per content-policy rejection: rule and code only.
+pub(super) fn log_policy_rejection(
+    ctx: &Context,
+    step: u32,
+    violation: &crate::content_policy::ContentPolicyViolation,
+) {
+    tracing::info!(
+        event = "dex_turn_draft_rejected",
+        step,
+        reason = "content_policy",
+        rule_id = %violation.rule_id,
+        code = %violation.code,
+        repairs_used = ctx.content_policy_repairs(),
+        salvaged = false,
+        "dex content policy rejected a draft"
+    );
+}
+
+/// A failure Dex's own checks raised is never reported as the model's.
+pub(super) fn failure_code(rejected_by_check: bool) -> ErrorCode {
+    if rejected_by_check {
+        ErrorCode::AnswerUnsupported
+    } else {
+        ErrorCode::ModelFailed
+    }
+}
+
+/// A last deterministic stage over the reply, given what the person asked
+/// this turn (`asked`: their message and any steer, in their words) and what
+/// the turn's tools returned. It can validate a buffered candidate and
+/// write the reply to record. A model call it makes to decide reports its
+/// spend through [`FinalCheck::reflect_metered`].
+pub trait FinalCheck: Send + Sync {
+    /// Whether the host writes the reply and the engine discards model prose.
+    fn authors_reply(&self) -> bool {
+        false
+    }
+
+    /// Buffer an unpublished candidate so the host can validate and render it.
+    /// Tool calls may still run while evidence is being gathered.
+    fn buffers_reply(&self) -> bool {
+        false
+    }
+
+    /// Hold normally filtered prose until reflection can review it.
+    fn defers_publication(&self) -> bool {
+        false
+    }
+
+    /// Render the original candidate before prose policy and publication. The
+    /// raw candidate is never logged as reply text. The renderer applies
+    /// customer-safe wording to its authored prose, preserving verified data.
+    /// An error is bounded repair guidance, never customer-visible draft text.
+    fn prepare_reply(&self, _ctx: &Context, reply: String) -> Result<String, String> {
+        Ok(reply)
+    }
+
+    /// The reply to publish once [`prepare_reply`](Self::prepare_reply) has
+    /// rejected the turn's last repairable draft: only what the check can
+    /// still verify, saying plainly what it could not. `None` ends the turn
+    /// with `ErrorCode::AnswerUnsupported`.
+    fn salvage_reply(&self, _ctx: &Context, _reply: String) -> Option<String> {
+        None
+    }
+
+    /// Where the finished reply's claims disagree with this turn's records,
+    /// stated as facts for Dex to revise its own reply once (reflection).
+    /// `None` when every claim it checks matches. It never edits the reply:
+    /// the engine abandons the draft and Dex writes again with these facts.
+    fn reflect<'a>(
+        &'a self,
+        _thread: &'a crate::ThreadId,
+        _reply: &'a str,
+        _outputs: &'a [crate::TurnOutput],
+        _held: &'a [crate::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, Option<String>> {
+        Box::pin(async { None })
+    }
+
+    /// [`reflect`](Self::reflect) with the spend of any model call the
+    /// check made to decide. The engine counts that spend in the turn's
+    /// budget before it allows a rewrite. A check that runs no model keeps
+    /// this default.
+    fn reflect_metered<'a>(
+        &'a self,
+        thread: &'a crate::ThreadId,
+        reply: &'a str,
+        outputs: &'a [crate::TurnOutput],
+        held: &'a [crate::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, Reflection> {
+        Box::pin(async move {
+            Reflection {
+                facts: self.reflect(thread, reply, outputs, held).await,
+                usage: Usage::default(),
+            }
+        })
+    }
+
+    fn check<'a>(
+        &'a self,
+        thread: &'a crate::ThreadId,
+        asked: &'a str,
+        reply: String,
+        outputs: &'a [crate::TurnOutput],
+        held: &'a [crate::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, FinalReply>;
+}
+
+/// What [`FinalCheck::reflect_metered`] makes of a reply: the facts to
+/// revise it with, if any, and the model spend the check used to decide.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reflection {
+    pub facts: Option<String>,
+    pub usage: Usage,
+}
+
+/// Reflections a turn may spend: one. After it, what Dex wrote is delivered.
+pub(super) const MAX_REFLECTIONS: u32 = 1;
+
+/// What a [`FinalCheck`] makes of a reply: the text the turn's `Final`
+/// records, and the claims of that text the turn's tool results verified.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FinalReply {
+    pub text: String,
+    pub claims: Vec<crate::AnswerClaim>,
+    /// What a surface shows with the text, from this turn's own results.
+    pub rich: Option<crate::RichBlocks>,
+}
+
+impl From<String> for FinalReply {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            claims: Vec::new(),
+            rich: None,
+        }
+    }
+}
+
+impl<L, M, T, E, S, C> Engine<L, M, T, E, S, C>
+where
+    L: Log,
+    M: Model,
+    T: Tools,
+    E: Effects,
+    S: Sanitizer,
+    C: Compactor,
+{
+    pub(super) fn host_authors_reply(&self) -> bool {
+        self.final_check
+            .as_ref()
+            .is_some_and(|check| check.authors_reply())
+    }
+
+    pub(super) async fn emit(&self, ctx: &mut Context, events: Vec<Event>) -> Result<(), Fenced> {
+        if events.is_empty() {
+            return Ok(());
+        }
+        let cursors = if ctx.thread().context_profile()
+            == crate::ThreadContextProfile::SharedWorkspace
+            && events
+                .iter()
+                .any(|event| matches!(event, Event::Final { .. }))
+        {
+            if ctx.has_queued_steers() {
+                return Err(Fenced::new("shared guidance arrived before publication"));
+            }
+            self.log
+                .append_shared_reply(&events, ctx.control_cursor())
+                .await?
+        } else {
+            self.log.append(&events).await?
+        };
+        if cursors.len() != events.len() {
+            return Err(Fenced::new(format!(
+                "log returned {} cursors for {} events",
+                cursors.len(),
+                events.len()
+            )));
+        }
+        self.observe_batch(ctx, cursors, &events);
+        Ok(())
+    }
+
+    /// The facts that send a finished reply back to Dex once, when its
+    /// claims disagree with this turn's records. `None` once the turn has
+    /// spent its reflection, when no check is set, or when the claims match.
+    /// Return the event that replaces this attempt's publication, if any.
+    pub(super) async fn review_candidate(
+        &self,
+        ctx: &mut Context,
+        reply: &str,
+        pending_usage: &mut Vec<Event>,
+        cancel: &CancellationToken,
+        started: Instant,
+    ) -> Result<Option<Event>, Fenced> {
+        if self.final_check.is_none() || ctx.has_queued_steers() || ctx.interrupt_requested() {
+            return Ok(None);
+        }
+        let step = ctx.step();
+        let mut usage = ctx.usage();
+        for event in pending_usage.iter() {
+            if let Event::Usage(reported) = event {
+                usage += *reported;
+            }
+        }
+        if self
+            .budget
+            .exhausted(step, usage, started.elapsed())
+            .is_some()
+        {
+            return Ok(None);
+        }
+        let remaining_wall = self.budget.wall.saturating_sub(started.elapsed());
+        let result = tokio::select! {
+            biased;
+            () = cancel.cancelled() => Ok(Reflection::default()),
+            result = tokio::time::timeout(remaining_wall, self.reflection(ctx, reply)) => result,
+        };
+        // The review's own model spend joins the step's usage, so the turn's
+        // budget counts it whatever happens next.
+        let result = result.map(|reflection| {
+            if reflection.usage != Usage::default() {
+                usage += reflection.usage;
+                pending_usage.push(Event::Usage(reflection.usage));
+            }
+            reflection.facts
+        });
+        self.read_control(ctx).await?;
+        if cancel.is_cancelled() || ctx.interrupt_requested() {
+            return Ok(None);
+        }
+        Ok(match result {
+            // A review that spent the rest of the budget allows no rewrite:
+            // the draft is delivered as written.
+            Ok(Some(_))
+                if self
+                    .budget
+                    .exhausted(step, usage, started.elapsed())
+                    .is_some() =>
+            {
+                None
+            }
+            Ok(Some(feedback)) if !ctx.has_queued_steers() => {
+                Some(Event::ContentPolicyRepairRequested { step, feedback })
+            }
+            Ok(_) => None,
+            Err(_) => Some(Event::Error {
+                class: Some(crate::ErrorClass::BudgetExhausted),
+                code: ErrorCode::BudgetExhausted,
+                message: self.budget_message(ctx, BudgetAxis::Wall),
+            }),
+        })
+    }
+
+    async fn reflection(&self, ctx: &Context, reply: &str) -> Reflection {
+        if ctx.content_policy_repairs() >= MAX_REFLECTIONS || reply.trim().is_empty() {
+            return Reflection::default();
+        }
+        let Some(check) = self.final_check.as_ref() else {
+            return Reflection::default();
+        };
+        if check.authors_reply() {
+            return Reflection::default();
+        }
+        let reflection = check
+            .reflect_metered(
+                ctx.thread(),
+                reply,
+                ctx.turn_outputs(),
+                ctx.authorized_tools(),
+            )
+            .await;
+        if reflection.facts.is_none() {
+            return reflection;
+        }
+        tracing::info!(
+            event = "dex_turn_reflection",
+            step = ctx.step(),
+            "a reply's claims disagreed with the turn's records; Dex revises it once"
+        );
+        reflection
+    }
+
+    /// A deployment may take over an interrupted legacy stream. Its visible
+    /// prefix cannot satisfy a buffered or deferred check's contract, so the
+    /// turn fails with this event instead of publishing it.
+    pub(super) fn unverifiable_interrupted_draft(&self) -> Option<Event> {
+        self.final_check
+            .as_deref()
+            .is_some_and(|check| check.buffers_reply() || check.defers_publication())
+            .then(|| Event::Error {
+                class: Some(crate::ErrorClass::Rejected),
+                code: ErrorCode::ModelFailed,
+                message: "The interrupted draft could not be verified. Retry the request to start a fresh draft.".into(),
+            })
+    }
+
+    /// [`checked_final`](Self::checked_final), unless a Stop arrived while
+    /// the check was reading records: an interrupt still wins over
+    /// publishing the answer, so `None` means the turn is interrupted.
+    pub(super) async fn publishable_final(
+        &self,
+        ctx: &mut Context,
+        reply: String,
+        cancel: &CancellationToken,
+    ) -> Result<Option<(Event, Exit)>, Fenced> {
+        let checked = self.checked_final(ctx, reply).await;
+        self.read_control(ctx).await?;
+        if ctx.interrupt_requested() || cancel.is_cancelled() {
+            return Ok(None);
+        }
+        Ok(Some(checked))
+    }
+
+    pub(super) async fn checked_final(&self, ctx: &Context, reply: String) -> (Event, Exit) {
+        let FinalReply { text, claims, rich } = match &self.final_check {
+            Some(check) => {
+                let asked = ctx.asked_this_turn();
+                check
+                    .check(
+                        ctx.thread(),
+                        &asked,
+                        reply,
+                        ctx.turn_outputs(),
+                        ctx.authorized_tools(),
+                    )
+                    .await
+            }
+            None => reply.into(),
+        };
+        if self.host_authors_reply()
+            && let Some(policy) = ctx.voice().and_then(|voice| voice.policy.as_ref())
+            && !evaluate_content_policy(
+                policy,
+                &AuthoredContent::from_text(&text),
+                ContentPolicyScope::Response,
+            )
+            .violations
+            .is_empty()
+        {
+            return (
+                Event::Error {
+                    class: Some(crate::ErrorClass::Rejected),
+                    code: ErrorCode::AnswerUnsupported,
+                    message: "The reply could not be shown under this workspace’s writing rules."
+                        .into(),
+                },
+                Exit::Failed,
+            );
+        }
+        self.grade_voice(ctx, &text);
+        (Event::Final { text, claims, rich }, Exit::Done)
+    }
+
+    /// A reply that says Dex did something this turn's receipts do not show
+    /// is logged: that is a fact about the turn, not a matter of wording.
+    /// The text is recorded as written.
+    fn grade_voice(&self, ctx: &Context, text: &str) {
+        let unreceipted =
+            crate::voice_check::unmatched_completion_claim_count(text, ctx.turn_outputs());
+        if unreceipted == 0 {
+            return;
+        }
+        let thread = ctx.thread();
+        tracing::warn!(
+            event = "dex_final_unreceipted_claim",
+            organization_id = %thread.org,
+            workspace_id = %thread.workspace,
+            thread_id = %thread.thread,
+            unreceipted,
+            "the turn's final reply claims work its receipts do not show"
+        );
+    }
+}

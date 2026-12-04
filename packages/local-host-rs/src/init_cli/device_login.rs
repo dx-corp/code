@@ -85,7 +85,7 @@ pub async fn perform_evalops_device_login() -> Result<()> {
     let client = Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
-        .context("build EvalOps HTTP client")?;
+        .context("build Deixic HTTP client")?;
     let terminal = DeviceTerminal::detect();
     let credentials = device_login(
         &client,
@@ -163,6 +163,7 @@ impl DeviceAuthorization {
 enum DevicePoll {
     Pending,
     SlowDown,
+    Retry,
     Approved(String),
 }
 
@@ -196,6 +197,10 @@ fn device_poll_outcome(status: StatusCode, body: &str) -> Result<DevicePoll> {
     match oauth_error(body).as_str() {
         "authorization_pending" => Ok(DevicePoll::Pending),
         "slow_down" => Ok(DevicePoll::SlowDown),
+        "temporarily_unavailable" => Ok(DevicePoll::Retry),
+        "" | "server_error" if matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504) => {
+            Ok(DevicePoll::Retry)
+        }
         "access_denied" => bail!("{}", locale.format("The device sign-in was denied.", &[])),
         "expired_token" => bail!(
             "{}",
@@ -297,13 +302,14 @@ async fn device_login(
     terminal: DeviceTerminal,
 ) -> Result<OAuthCredentials> {
     let locale = crate::localization::cli_locale();
+    let started = tokio::time::Instant::now();
     println!("{}", locale.format("Initiating authentication...", &[]));
     let response = client
         .post(format!("{identity}/device_authorization"))
         .form(&[("client_id", client_id), ("scope", requested_scopes)])
         .send()
         .await
-        .context("start EvalOps device sign-in")?;
+        .context("start Deixic device sign-in")?;
     let status = response.status();
     let body = response.text().await.unwrap_or_default();
     if !status.is_success() {
@@ -320,7 +326,10 @@ async fn device_login(
         );
     }
     let authorization: DeviceAuthorization =
-        serde_json::from_str(&body).context("parse EvalOps device authorization")?;
+        serde_json::from_str(&body).context("parse Deixic device authorization")?;
+    let deadline = started
+        .checked_add(Duration::from_secs(authorization.expires_in))
+        .context("the device sign-in returned an invalid expiry")?;
     // A code nobody can approve is worse than no code: Identity can start a
     // request before its approval page is deployed.
     if !verification_page_live(client, &authorization.verification_uri).await {
@@ -328,7 +337,15 @@ async fn device_login(
             DeviceSignInUnavailable("the approval page is not available".to_owned()).into(),
         );
     }
-    println!();
+    // Dex waits beside a padlock, as on the page the link opens. Nothing is
+    // printed when stdout is not a terminal that can show it.
+    let scene = maestro_ui::pixel_art::stdout_scene(maestro_ui::pixel_art::DexScene::SignIn);
+    if scene.is_empty() {
+        println!();
+    }
+    for line in scene {
+        println!("{line}");
+    }
     println!("{}", device_prompt(&authorization, terminal));
     println!();
     if terminal.open_on_enter {
@@ -345,11 +362,11 @@ async fn device_login(
 
     let done = tokio_util::sync::CancellationToken::new();
     let spinner = spawn_spinner(terminal, done.clone());
-    let polled = poll_device_token(client, identity, client_id, &authorization).await;
+    let polled = poll_device_token(client, identity, client_id, &authorization, deadline).await;
     done.cancel();
     let _ = spinner.await;
     let token: OAuthTokenExchange =
-        serde_json::from_str(&polled?).context("parse EvalOps device sign-in tokens")?;
+        serde_json::from_str(&polled?).context("parse Deixic device sign-in tokens")?;
     let credentials = credentials_from_token(identity.to_owned(), token);
     println!(
         "{}",
@@ -378,43 +395,101 @@ async fn verification_page_live(client: &Client, verification_uri: &str) -> bool
 
 /// Polls `/token` with the device code until the person decides or the code
 /// expires, honouring `authorization_pending` and `slow_down` (RFC 8628 §3.5).
+/// Transient failures retry this grant, never start another or extend its life.
+/// A lost successful redemption cannot be recovered by polling a consumed code.
 async fn poll_device_token(
     client: &Client,
     identity: &str,
     client_id: &str,
     authorization: &DeviceAuthorization,
+    deadline: tokio::time::Instant,
 ) -> Result<String> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(authorization.expires_in);
     let mut interval = authorization.interval.unwrap_or(5).max(1);
+    let mut next_delay = interval;
     loop {
-        tokio::time::sleep(Duration::from_secs(interval)).await;
-        if tokio::time::Instant::now() >= deadline {
-            bail!(
-                "{}",
-                crate::localization::cli_locale().format(
-                    "The sign-in code expired before it was approved. Run `maestro login` again.",
-                    &[]
-                )
-            );
-        }
-        let response = client
-            .post(format!("{identity}/token"))
-            .form(&[
-                ("grant_type", DEVICE_CODE_GRANT_TYPE),
-                ("device_code", authorization.device_code.as_str()),
-                ("client_id", client_id),
-            ])
-            .send()
-            .await
-            .context("poll EvalOps device sign-in")?;
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
+        let wake = tokio::time::Instant::now()
+            .checked_add(Duration::from_secs(next_delay))
+            .unwrap_or(deadline)
+            .min(deadline);
+        tokio::time::sleep_until(wake).await;
+        ensure_device_code_pending(deadline)?;
+        next_delay = interval;
+        let request_deadline =
+            (tokio::time::Instant::now() + Duration::from_secs(30)).min(deadline);
+        let response = tokio::time::timeout_at(request_deadline, async {
+            let response = client
+                .post(format!("{identity}/token"))
+                .form(&[
+                    ("grant_type", DEVICE_CODE_GRANT_TYPE),
+                    ("device_code", authorization.device_code.as_str()),
+                    ("client_id", client_id),
+                ])
+                .send()
+                .await?;
+            let status = response.status();
+            let retry_after = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or_default();
+            let body = response.text().await?;
+            Ok::<_, reqwest::Error>((status, retry_after, body))
+        })
+        .await;
+        ensure_device_code_pending(deadline)?;
+        let (status, retry_after, body) = match response {
+            Ok(Ok(response)) => response,
+            Err(_) => {
+                interval = device_poll_backoff(interval);
+                next_delay = interval;
+                continue;
+            }
+            Ok(Err(error))
+                // `Response::text()` reports a reply cut off mid-body as a
+                // decode error; the grant is still pending, so poll again.
+                if error.is_timeout()
+                    || error.is_connect()
+                    || error.is_body()
+                    || error.is_decode()
+                    || error.is_request() =>
+            {
+                interval = device_poll_backoff(interval);
+                next_delay = interval;
+                continue;
+            }
+            Ok(Err(error)) => return Err(error).context("poll Deixic device sign-in"),
+        };
         match device_poll_outcome(status, &body)? {
             DevicePoll::Pending => {}
-            DevicePoll::SlowDown => interval += DEVICE_SLOW_DOWN_SECONDS,
+            DevicePoll::SlowDown => {
+                interval = interval.saturating_add(DEVICE_SLOW_DOWN_SECONDS);
+                next_delay = interval;
+            }
+            DevicePoll::Retry => {
+                interval = device_poll_backoff(interval);
+                next_delay = interval.max(retry_after);
+            }
             DevicePoll::Approved(body) => return Ok(body),
         }
     }
+}
+
+fn device_poll_backoff(interval: u64) -> u64 {
+    interval.max(interval.saturating_mul(2).min(60))
+}
+
+fn ensure_device_code_pending(deadline: tokio::time::Instant) -> Result<()> {
+    if tokio::time::Instant::now() >= deadline {
+        bail!(
+            "{}",
+            crate::localization::cli_locale().format(
+                "The sign-in code expired before it was approved. Run `maestro login` again.",
+                &[]
+            )
+        );
+    }
+    Ok(())
 }
 
 /// Lines typed at the terminal, read on a detached thread so a sign-in that
@@ -434,6 +509,8 @@ fn terminal_lines() -> tokio::sync::mpsc::UnboundedReceiver<String> {
 
 #[cfg(test)]
 mod tests {
+    mod recovery;
+
     use super::*;
     use std::collections::BTreeMap;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -622,11 +699,27 @@ mod tests {
                 let Ok((mut stream, _)) = listener.accept().await else {
                     break;
                 };
-                let mut buffer = vec![0_u8; 16 * 1024];
-                let Ok(size) = stream.read(&mut buffer).await else {
-                    continue;
-                };
-                let request = String::from_utf8_lossy(&buffer[..size]).into_owned();
+                // Read the whole request, however TCP splits it.
+                let mut raw = Vec::new();
+                let mut chunk = [0_u8; 4096];
+                loop {
+                    if let Some(end) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                        let headers = String::from_utf8_lossy(&raw[..end]).to_ascii_lowercase();
+                        let length = headers
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length:"))
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if raw.len() >= end + 4 + length {
+                            break;
+                        }
+                    }
+                    match stream.read(&mut chunk).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => raw.extend_from_slice(&chunk[..read]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&raw).into_owned();
                 let path = request
                     .lines()
                     .next()
@@ -659,9 +752,19 @@ mod tests {
                     }
                     _ => (404, String::new()),
                 };
+                // A zero status scripts a disconnected transport, not an HTTP reply.
+                if status == 0 {
+                    continue;
+                }
+                // A status above 1000 scripts `status - 1000` whose connection
+                // drops before the declared body is complete.
+                let (status, declared) = if status > 1000 {
+                    (status - 1000, body.len() + 64)
+                } else {
+                    (status, body.len())
+                };
                 let response = format!(
-                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
+                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {declared}\r\nconnection: close\r\n\r\n{body}"
                 );
                 let _ = stream.write_all(response.as_bytes()).await;
             }

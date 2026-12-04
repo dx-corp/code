@@ -114,6 +114,7 @@ pub fn user_message(turn: &str, text: &str) -> Event {
         voice: None,
         approval_mode: dex_loop::ApprovalMode::Interactive,
         page: None,
+        specialist_profile: None,
         asker: None,
     }
 }
@@ -161,6 +162,7 @@ impl FakeLog {
             voice: None,
             approval_mode: dex_loop::ApprovalMode::Interactive,
             page: None,
+            specialist_profile: None,
             asker: None,
         });
         self.rehydrate()
@@ -188,6 +190,7 @@ impl FakeLog {
             voice: None,
             approval_mode,
             page: None,
+            specialist_profile: None,
             asker: None,
         });
         self.rehydrate()
@@ -505,6 +508,14 @@ struct ToolState {
     policy_checks: Vec<(CallId, PrincipalId)>,
     /// Every call `Tools::wrap_client_result` was asked to finish, in order.
     wrapped: Vec<CallId>,
+    /// Stored outputs of identical calls hold the same content.
+    same_stored: bool,
+    /// Comparing stored outputs never finishes, as a stalled storage read.
+    stalled_comparison: bool,
+    /// Contents given to stored outputs, in run order, cycling.
+    stored_contents: Vec<String>,
+    /// The content of each stored output, by reference.
+    contents_by_ref: HashMap<String, String>,
 }
 
 #[derive(Clone)]
@@ -513,6 +524,7 @@ pub struct FakeTools {
     wrappers: Arc<[dex_loop::ToolWrapper]>,
     act: bool,
     act_operations: Arc<[dex_loop::ActOperation]>,
+    duplicates: Arc<[ToolName]>,
     state: Arc<Mutex<ToolState>>,
 }
 
@@ -523,8 +535,17 @@ impl FakeTools {
             wrappers: Arc::from([]),
             act: false,
             act_operations: Arc::from([]),
+            duplicates: Arc::from([]),
             state: Arc::default(),
         }
+    }
+
+    /// Tools whose identical repeat in a turn is a duplicate (connector
+    /// writes in production).
+    #[allow(dead_code)] // configured by the repeated-change scenarios
+    pub fn with_duplicates(mut self, names: &[&str]) -> Self {
+        self.duplicates = names.iter().map(|name| ToolName::new(*name)).collect();
+        self
     }
 
     /// Declare wrappers routing to catalog tools.
@@ -560,6 +581,27 @@ impl FakeTools {
         lock(&self.state)
             .inline_results
             .insert(tool.into(), text.into());
+        self
+    }
+
+    /// Every stored output of an identical call holds the same content.
+    #[allow(dead_code)] // configured by the no-progress scenarios
+    pub fn same_stored_outputs(self) -> Self {
+        lock(&self.state).same_stored = true;
+        self
+    }
+
+    /// Comparing stored outputs never finishes, as a stalled storage read.
+    #[allow(dead_code)] // configured by the no-progress scenarios
+    pub fn stalled_comparison(self) -> Self {
+        lock(&self.state).stalled_comparison = true;
+        self
+    }
+
+    /// Stored outputs hold these contents, one per run in order, cycling.
+    #[allow(dead_code)] // configured by the no-progress scenarios
+    pub fn stored_contents(self, contents: &[&str]) -> Self {
+        lock(&self.state).stored_contents = contents.iter().map(|&text| text.to_owned()).collect();
         self
     }
 
@@ -667,6 +709,10 @@ impl Tools for FakeTools {
         self.act
     }
 
+    fn repeat_is_duplicate(&self, name: &ToolName) -> bool {
+        self.duplicates.contains(name)
+    }
+
     fn act_operations(&self) -> &[dex_loop::ActOperation] {
         &self.act_operations
     }
@@ -741,7 +787,18 @@ impl Tools for FakeTools {
                 result = ToolResult::error("cancelled");
             }
         }
-        lock(&self.state).runs.push(RunRecord {
+        let mut state = lock(&self.state);
+        if let Output::Ref(reference) = &result.output
+            && !state.stored_contents.is_empty()
+        {
+            let content = state.stored_contents
+                [state.contents_by_ref.len() % state.stored_contents.len()]
+            .clone();
+            state
+                .contents_by_ref
+                .insert(reference.as_str().to_owned(), content);
+        }
+        state.runs.push(RunRecord {
             call: call.id.clone(),
             thread: thread.clone(),
             args: call.args.clone(),
@@ -754,11 +811,20 @@ impl Tools for FakeTools {
 
     async fn resolve_codemode_result(
         &self,
-        _ctx: &Context,
-        _call: &ProposedCall,
+        ctx: &Context,
+        call: &ProposedCall,
         result: &ToolResult,
         _max_bytes: usize,
     ) -> Result<ToolResult, String> {
+        // As Dex's resolver: only a result recorded as this call's evidence
+        // is handed to the script.
+        if !ctx
+            .tool_evidence()
+            .iter()
+            .any(|evidence| evidence.call == *call && evidence.result == *result)
+        {
+            return Err("result is not recorded evidence for this call and principal".into());
+        }
         Ok(match &result.output {
             Output::Text(_) | Output::Blocks(_) => result.clone(),
             Output::Ref(reference) => ToolResult {
@@ -767,6 +833,26 @@ impl Tools for FakeTools {
                 ),
                 ..result.clone()
             },
+        })
+    }
+
+    async fn same_stored_output(
+        &self,
+        _ctx: &Context,
+        earlier: &[(ProposedCall, ToolResult)],
+        fresh: &OutputRef,
+    ) -> Option<usize> {
+        let stalled = lock(&self.state).stalled_comparison;
+        if stalled {
+            return std::future::pending().await;
+        }
+        let state = lock(&self.state);
+        if state.same_stored {
+            return (!earlier.is_empty()).then_some(0);
+        }
+        let fresh = state.contents_by_ref.get(fresh.as_str())?;
+        earlier.iter().position(|(_, result)| {
+            matches!(&result.output, Output::Ref(reference) if state.contents_by_ref.get(reference.as_str()) == Some(fresh))
         })
     }
 
@@ -993,6 +1079,7 @@ pub fn crashed_after_start(log: &FakeLog, call: &ProposedCall) {
             voice: None,
             approval_mode: dex_loop::ApprovalMode::Interactive,
             page: None,
+            specialist_profile: None,
             asker: None,
         },
         Event::StepStarted {

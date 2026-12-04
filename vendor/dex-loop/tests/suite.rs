@@ -70,5 +70,11 @@ mod storage_contract;
 #[path = "tool_deadline.rs"]
 mod tool_deadline;
 
+#[path = "turn_state.rs"]
+mod turn_state;
+
+#[path = "turn_transitions.rs"]
+mod turn_transitions;
+
 #[path = "wall_budget.rs"]
 mod wall_budget;

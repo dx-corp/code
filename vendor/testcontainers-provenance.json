@@ -1,7 +1,7 @@
 [
   {
     "added_files_sha256": {
-      "BUILD.bazel": "64e125bb053fa5413d319694fa81df60ce3ce977caffa2d7bcf17411ad3aec8f"
+      "BUILD.bazel": "be35af522ccde057527a9901c3993494d58d4a7b8e29f169a8027c9811477a63"
     },
     "archive_files_sha256": {
       ".cargo_vcs_info.json": "319f2d4e460be9fd7d576d9eacd840d800ed7596507d152c2035aa464084c41f",
@@ -80,7 +80,7 @@
       "Cargo.lock"
     ],
     "patch": "testcontainers-0.27.3.patch",
-    "patch_sha256": "27990257be9346d2af46827069a172773d0fa371b3f035b7bbbfb2fbc00fc423",
+    "patch_sha256": "a5089afb2563f19aacc6ec39ba52f1997e76991e826d21dadda3da8db845f07c",
     "path": "testcontainers-0.27.3",
     "version": "0.27.3"
   }

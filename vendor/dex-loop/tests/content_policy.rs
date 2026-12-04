@@ -8,6 +8,7 @@ use dex_loop::{
     ApprovalMode, Budget, CancellationToken, Context, Event, Exit, TurnContentPolicy, TurnId,
     TurnVoice,
 };
+use futures_util::FutureExt as _;
 use serde_json::json;
 use support::*;
 
@@ -38,6 +39,7 @@ fn start(log: &FakeLog, policy: TurnContentPolicy) -> Context {
         })),
         approval_mode: ApprovalMode::Interactive,
         page: None,
+        specialist_profile: None,
         asker: None,
     });
     log.rehydrate()
@@ -441,4 +443,625 @@ async fn repair_cap_survives_rehydration_and_never_restarts_the_allowance() {
     assert!(log.text_writes().is_empty());
     assert!(tools.runs().is_empty());
     assert_eq!(ctx, log.rehydrate());
+}
+
+struct BufferedDraft;
+
+impl dex_loop::FinalCheck for BufferedDraft {
+    fn buffers_reply(&self) -> bool {
+        true
+    }
+
+    fn prepare_reply(&self, ctx: &Context, reply: String) -> Result<String, String> {
+        assert_eq!(ctx.turn_outputs().len(), 1);
+        if reply == "verified dex.read_attachment draft" {
+            Ok("Rendered requirement and source link.".into())
+        } else {
+            Err("Return a draft backed by the read.".into())
+        }
+    }
+
+    fn check<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        _asked: &'a str,
+        reply: String,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, dex_loop::FinalReply> {
+        Box::pin(async move { reply.into() })
+    }
+}
+
+#[tokio::test]
+async fn buffered_draft_reads_then_repairs_before_publication() {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![
+            thinking("Private model reasoning."),
+            text("Unverified progress."),
+            call("read", json!({})),
+        ],
+        vec![text("bad draft")],
+        vec![text("verified dex."), text("read_attachment draft")],
+    ]);
+    let tools = FakeTools::new(vec![read_tool("read")]);
+    let mut ctx = start(&log, TurnContentPolicy::default());
+    assert_eq!(
+        dex_loop::Engine::new(
+            log.clone(),
+            model.clone(),
+            tools.clone(),
+            FakeEffects::default(),
+            dex_loop::Lexicon::new([("dex.read_attachment", "Read an attachment")]),
+            budget(),
+        )
+        .with_final_check(std::sync::Arc::new(BufferedDraft))
+        .run(&mut ctx, &CancellationToken::new())
+        .await,
+        Ok(Exit::Done)
+    );
+    assert_eq!(tools.runs().len(), 1);
+    assert_eq!(
+        log.text_writes(),
+        vec!["Rendered requirement and source link."]
+    );
+    assert!(
+        log.events()
+            .iter()
+            .any(|event| matches!(event, Event::ContentPolicyRepairRequested { .. }))
+    );
+    assert!(log.events().iter().any(|event| matches!(
+        event, Event::Final { text, .. } if text == "Rendered requirement and source link."
+    )));
+    assert!(!log.events().iter().any(|event| match event {
+        Event::ThinkingDelta { .. } => true,
+        Event::ModelStepCompleted { text, .. } => {
+            text == "bad draft" || text == "Unverified progress."
+        }
+        _ => false,
+    }));
+    assert_eq!(ctx, log.rehydrate());
+}
+
+/// A check that rejects every draft, optionally salvaging the last one.
+struct RejectsEveryDraft {
+    salvage: bool,
+}
+
+impl dex_loop::FinalCheck for RejectsEveryDraft {
+    fn buffers_reply(&self) -> bool {
+        true
+    }
+
+    fn prepare_reply(&self, _ctx: &Context, _reply: String) -> Result<String, String> {
+        Err("document_draft.source_unmatched: Copy exact text from the read.".into())
+    }
+
+    fn salvage_reply(&self, _ctx: &Context, reply: String) -> Option<String> {
+        self.salvage
+            .then(|| format!("Only what matched the read: {}", reply.len()))
+    }
+
+    fn check<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        _asked: &'a str,
+        reply: String,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, dex_loop::FinalReply> {
+        Box::pin(async move { reply.into() })
+    }
+}
+
+/// The production turn (trace 090d409f…): read, then three healthy final
+/// answers that the grounding check rejects. Each is abandoned and repaired;
+/// the third is never reported as an AI-service failure.
+async fn three_rejected_drafts(salvage: bool) -> (FakeLog, Result<Exit, dex_loop::Fenced>) {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![call("read", json!({}))],
+        vec![text("draft one")],
+        vec![text("draft two")],
+        vec![text("draft three")],
+    ]);
+    let tools = FakeTools::new(vec![read_tool("read")]);
+    let mut ctx = start(&log, TurnContentPolicy::default());
+    let exit = dex_loop::Engine::new(
+        log.clone(),
+        model.clone(),
+        tools.clone(),
+        FakeEffects::default(),
+        dex_loop::Lexicon::default(),
+        budget(),
+    )
+    .with_final_check(std::sync::Arc::new(RejectsEveryDraft { salvage }))
+    .run(&mut ctx, &CancellationToken::new())
+    .await;
+    assert_eq!(ctx.content_policy_repairs(), 2);
+    assert_eq!(ctx, log.rehydrate());
+    (log, exit)
+}
+
+#[tokio::test]
+async fn a_draft_the_check_cannot_back_ends_as_answer_unsupported_not_model_failed() {
+    let (log, exit) = three_rejected_drafts(false).await;
+    assert_eq!(exit, Ok(Exit::Failed));
+    let errors: Vec<_> = log
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Error { code, class, .. } => Some((code, class)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        errors,
+        [(
+            dex_loop::ErrorCode::AnswerUnsupported,
+            Some(dex_loop::ErrorClass::Rejected)
+        )]
+    );
+    assert!(log.text_writes().is_empty());
+}
+
+#[tokio::test]
+async fn the_last_rejected_draft_is_salvaged_instead_of_failing_the_turn() {
+    let (log, exit) = three_rejected_drafts(true).await;
+    assert_eq!(exit, Ok(Exit::Done));
+    assert!(log.events().iter().any(|event| matches!(
+        event, Event::Final { text, .. } if text == "Only what matched the read: 11"
+    )));
+    assert!(
+        !log.events()
+            .iter()
+            .any(|event| matches!(event, Event::Error { .. }))
+    );
+    // Earlier drafts were still repaired, never published.
+    assert!(
+        !log.text_writes()
+            .iter()
+            .any(|text| text.starts_with("draft"))
+    );
+}
+
+#[test]
+fn the_answer_unsupported_line_meets_the_voice_standard() {
+    assert!(dex_loop::voice_check::check(dex_loop::ANSWER_UNSUPPORTED_LINE).is_empty());
+    assert!(!dex_loop::ANSWER_UNSUPPORTED_LINE.contains("AI service"));
+}
+
+/// A check whose records show the sync re-read is queued, not done: a reply
+/// that says it is fixed disagrees with them.
+struct QueuedNotDone;
+
+const QUEUED_FACT: &str = "claims.mismatch: The re-read is queued, not finished.";
+
+impl dex_loop::FinalCheck for QueuedNotDone {
+    fn defers_publication(&self) -> bool {
+        true
+    }
+
+    fn reflect<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        reply: &'a str,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, Option<String>> {
+        Box::pin(async move { reply.contains("fixed").then(|| QUEUED_FACT.to_owned()) })
+    }
+
+    fn check<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        _asked: &'a str,
+        reply: String,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, dex_loop::FinalReply> {
+        Box::pin(async move { reply.into() })
+    }
+}
+
+struct WaitingReviewer(tokio::sync::Notify);
+
+impl dex_loop::FinalCheck for WaitingReviewer {
+    fn defers_publication(&self) -> bool {
+        true
+    }
+
+    fn reflect<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        _reply: &'a str,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, Option<String>> {
+        self.0.notify_one();
+        Box::pin(std::future::pending())
+    }
+
+    fn check<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        _asked: &'a str,
+        reply: String,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, dex_loop::FinalReply> {
+        Box::pin(async move { reply.into() })
+    }
+}
+
+#[tokio::test]
+async fn stopping_during_review_never_publishes_the_draft() {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![vec![text("Unpublished draft")]]);
+    let tools = FakeTools::new(Vec::new());
+    let mut ctx = start(&log, TurnContentPolicy::default());
+    let cancel = CancellationToken::new();
+    let reviewer = std::sync::Arc::new(WaitingReviewer(tokio::sync::Notify::new()));
+    let runner = engine(&log, &model, &tools, budget()).with_final_check(reviewer.clone());
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(runner.run(&mut ctx, &cancel), async {
+            reviewer.0.notified().await;
+            assert!(log.text_writes().is_empty());
+            cancel.cancel();
+        })
+    })
+    .await
+    .expect("stopping cancels an in-flight review");
+    assert_eq!(result, Ok(Exit::Interrupted));
+    assert!(log.text_writes().is_empty());
+    assert!(
+        !log.events()
+            .iter()
+            .any(|event| matches!(event, Event::Final { .. }))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_review_that_exceeds_the_wall_budget_never_publishes_the_draft() {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![vec![text("Unpublished draft")]]);
+    let tools = FakeTools::new(Vec::new());
+    let mut ctx = start(&log, TurnContentPolicy::default());
+    let reviewer = std::sync::Arc::new(WaitingReviewer(tokio::sync::Notify::new()));
+    let runner = engine(&log, &model, &tools, budget()).with_final_check(reviewer.clone());
+
+    let result = runner.run(&mut ctx, &CancellationToken::new()).await;
+
+    assert_eq!(result, Ok(Exit::Failed));
+    assert!(reviewer.0.notified().now_or_never().is_some());
+    assert!(log.text_writes().is_empty());
+    assert!(log.events().iter().any(|event| matches!(
+        event,
+        Event::Error {
+            code: dex_loop::ErrorCode::BudgetExhausted,
+            ..
+        }
+    )));
+}
+
+async fn reflected(second: &str) -> (FakeLog, Result<Exit, dex_loop::Fenced>, Context) {
+    reflected_within(second, budget()).await
+}
+
+async fn reflected_within(
+    second: &str,
+    budget: Budget,
+) -> (FakeLog, Result<Exit, dex_loop::Fenced>, Context) {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![text("I fixed the GitHub sync.")],
+        vec![text(second)],
+    ]);
+    let tools = FakeTools::new(Vec::new());
+    let mut ctx = start(&log, TurnContentPolicy::default());
+    let exit = dex_loop::Engine::new(
+        log.clone(),
+        model,
+        tools,
+        FakeEffects::default(),
+        dex_loop::Lexicon::new([("dex.read_attachment", "Read an attachment")]),
+        budget,
+    )
+    .with_final_check(std::sync::Arc::new(QueuedNotDone))
+    .run(&mut ctx, &CancellationToken::new())
+    .await;
+    (log, exit, ctx)
+}
+
+/// Code never rewrites Dex's words: a reply whose claim disagrees with the
+/// turn's records goes back to Dex with the fact, the draft is abandoned, and
+/// the reply delivered is the one Dex wrote next.
+#[tokio::test]
+async fn a_mismatched_claim_is_reflected_and_dex_revises_its_own_reply() {
+    let second = "The GitHub re-read is queued; I'll know once it finishes.";
+    let (log, exit, ctx) = reflected(second).await;
+    assert_eq!(exit, Ok(Exit::Done));
+    let events = log.events();
+    assert!(events.iter().any(|event| matches!(
+        event, Event::ContentPolicyRepairRequested { feedback, .. } if feedback == QUEUED_FACT
+    )));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::ModelAttemptAbandoned { .. }))
+    );
+    let finals: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Final { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(finals, [second]);
+    assert_eq!(log.text_writes().concat(), second);
+    assert_eq!(ctx, log.rehydrate());
+}
+
+#[tokio::test]
+async fn deferred_publication_keeps_customer_wording_in_deltas_and_final() {
+    let (log, exit, _) = reflected("Use dex.read_attachment.").await;
+    assert_eq!(exit, Ok(Exit::Done));
+    assert_eq!(log.text_writes().concat(), "Use Read an attachment.");
+    assert!(log.events().iter().any(|event| matches!(
+        event, Event::Final { text, .. } if text == "Use Read an attachment."
+    )));
+}
+
+#[tokio::test]
+async fn a_grounded_buffered_reply_is_published_without_rewriting() {
+    let grounded = "The GitHub re-read is queued.";
+    let log = FakeLog::default();
+    let mut ctx = start(&log, TurnContentPolicy::default());
+    let exit = dex_loop::Engine::new(
+        log.clone(),
+        FakeModel::new(vec![vec![text(grounded)]]),
+        FakeTools::new(Vec::new()),
+        FakeEffects::default(),
+        dex_loop::Lexicon::new([("dex.read_attachment", "Read an attachment")]),
+        budget(),
+    )
+    .with_final_check(std::sync::Arc::new(QueuedNotDone))
+    .run(&mut ctx, &CancellationToken::new())
+    .await;
+    assert_eq!(exit, Ok(Exit::Done));
+    assert_eq!(log.text_writes().concat(), grounded);
+    let events = log.events();
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::ContentPolicyRepairRequested { .. }))
+    );
+    assert!(events.iter().any(|event| matches!(
+        event, Event::Final { text, .. } if text == grounded
+    )));
+}
+
+/// On the answer-only call no rewrite fits the budget, so the answer is
+/// delivered as Dex wrote it instead of being withdrawn with no reply.
+#[tokio::test]
+async fn a_mismatch_on_the_last_budgeted_answer_is_delivered_not_withdrawn() {
+    let (log, exit, _) = reflected_within(
+        "unused",
+        Budget {
+            max_steps: 0,
+            ..budget()
+        },
+    )
+    .await;
+    assert_eq!(exit, Ok(Exit::Done));
+    let events = log.events();
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::ContentPolicyRepairRequested { .. }))
+    );
+    assert!(events.iter().any(|event| matches!(
+        event, Event::Final { text, .. } if text == "I fixed the GitHub sync."
+    )));
+}
+
+/// One reflection per turn: what Dex writes after it is delivered as written.
+#[tokio::test]
+async fn after_one_reflection_the_reply_is_delivered_as_dex_wrote_it() {
+    let second = "I fixed the GitHub sync, and the re-read is queued.";
+    let (log, exit, _) = reflected(second).await;
+    assert_eq!(exit, Ok(Exit::Done));
+    let repairs = log
+        .events()
+        .iter()
+        .filter(|event| matches!(event, Event::ContentPolicyRepairRequested { .. }))
+        .count();
+    assert_eq!(repairs, 1);
+    assert!(log.events().iter().any(|event| matches!(
+        event, Event::Final { text, .. } if text == second
+    )));
+}
+
+/// A reviewer that disagrees with every draft and reports what its own model
+/// call spent.
+struct MeteredReviewer(dex_loop::Usage);
+
+impl dex_loop::FinalCheck for MeteredReviewer {
+    fn defers_publication(&self) -> bool {
+        true
+    }
+
+    fn reflect_metered<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        _reply: &'a str,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, dex_loop::Reflection> {
+        Box::pin(async move {
+            dex_loop::Reflection {
+                facts: Some(QUEUED_FACT.to_owned()),
+                usage: self.0,
+            }
+        })
+    }
+
+    fn check<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        _asked: &'a str,
+        reply: String,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, dex_loop::FinalReply> {
+        Box::pin(async move { reply.into() })
+    }
+}
+
+/// The review's own spend is recorded in the turn's usage, and a review that
+/// spends the rest of the token budget allows no rewrite: the draft is
+/// delivered as Dex wrote it.
+#[tokio::test]
+async fn a_review_that_spends_the_budget_counts_and_allows_no_rewrite() {
+    let draft = "I fixed the GitHub sync.";
+    let spent = dex_loop::Usage {
+        input_tokens: 2_000_000,
+        output_tokens: 10,
+        cost_micros: 5,
+        ..Default::default()
+    };
+    let log = FakeLog::default();
+    let mut ctx = start(&log, TurnContentPolicy::default());
+    let exit = dex_loop::Engine::new(
+        log.clone(),
+        FakeModel::new(vec![vec![text(draft)], vec![text("unused")]]),
+        FakeTools::new(Vec::new()),
+        FakeEffects::default(),
+        dex_loop::Lexicon::new([("dex.read_attachment", "Read an attachment")]),
+        budget(),
+    )
+    .with_final_check(std::sync::Arc::new(MeteredReviewer(spent)))
+    .run(&mut ctx, &CancellationToken::new())
+    .await;
+    assert_eq!(exit, Ok(Exit::Done));
+    let events = log.events();
+    assert!(events.contains(&Event::Usage(spent)));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::ContentPolicyRepairRequested { .. }))
+    );
+    assert!(events.iter().any(|event| matches!(
+        event, Event::Final { text, .. } if text == draft
+    )));
+    assert!(ctx.usage().input_tokens >= spent.input_tokens);
+}
+
+/// A review under budget still has its spend recorded before the rewrite.
+#[tokio::test]
+async fn a_review_under_budget_records_its_spend_and_asks_for_the_rewrite() {
+    let second = "The GitHub re-read is queued.";
+    let spent = dex_loop::Usage {
+        input_tokens: 900,
+        output_tokens: 40,
+        cost_micros: 7,
+        ..Default::default()
+    };
+    let log = FakeLog::default();
+    let mut ctx = start(&log, TurnContentPolicy::default());
+    let exit = dex_loop::Engine::new(
+        log.clone(),
+        FakeModel::new(vec![
+            vec![text("I fixed the GitHub sync.")],
+            vec![text(second)],
+        ]),
+        FakeTools::new(Vec::new()),
+        FakeEffects::default(),
+        dex_loop::Lexicon::new([("dex.read_attachment", "Read an attachment")]),
+        budget(),
+    )
+    .with_final_check(std::sync::Arc::new(MeteredReviewer(spent)))
+    .run(&mut ctx, &CancellationToken::new())
+    .await;
+    assert_eq!(exit, Ok(Exit::Done));
+    let events = log.events();
+    assert!(events.contains(&Event::Usage(spent)));
+    assert!(events.iter().any(|event| matches!(
+        event, Event::ContentPolicyRepairRequested { feedback, .. } if feedback == QUEUED_FACT
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event, Event::Final { text, .. } if text == second
+    )));
+}
+
+/// A final check that holds the reply until the test releases it, like a
+/// status check still reading records.
+#[derive(Default)]
+struct HeldFinalCheck {
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    buffered: bool,
+}
+
+impl dex_loop::FinalCheck for HeldFinalCheck {
+    fn buffers_reply(&self) -> bool {
+        self.buffered
+    }
+
+    fn check<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        _asked: &'a str,
+        reply: String,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, dex_loop::FinalReply> {
+        Box::pin(async move {
+            self.entered.notify_one();
+            self.release.notified().await;
+            reply.into()
+        })
+    }
+}
+
+async fn stop_during_final_check(buffered: bool) -> FakeLog {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![vec![text("A checked answer")]]);
+    let tools = FakeTools::new(Vec::new());
+    let mut ctx = start(&log, TurnContentPolicy::default());
+    let cancel = CancellationToken::new();
+    let check = std::sync::Arc::new(HeldFinalCheck {
+        buffered,
+        ..HeldFinalCheck::default()
+    });
+    let runner = engine(&log, &model, &tools, budget()).with_final_check(check.clone());
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(runner.run(&mut ctx, &cancel), async {
+            check.entered.notified().await;
+            cancel.cancel();
+            check.release.notify_one();
+        })
+    })
+    .await
+    .expect("the final check returns once released");
+    assert_eq!(result, Ok(Exit::Interrupted));
+    assert!(
+        !log.events()
+            .iter()
+            .any(|event| matches!(event, Event::Final { .. }))
+    );
+    log
+}
+
+#[tokio::test]
+async fn stopping_during_the_final_check_publishes_no_final() {
+    stop_during_final_check(false).await;
+}
+
+/// A buffered draft is never shown when the turn stops during its check.
+#[tokio::test]
+async fn stopping_during_a_buffered_final_check_never_shows_the_draft() {
+    let log = stop_during_final_check(true).await;
+    assert!(log.text_writes().is_empty());
 }

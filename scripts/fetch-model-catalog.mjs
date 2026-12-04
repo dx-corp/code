@@ -506,8 +506,8 @@ const VENDOR_CORRECTIONS_PATH = path.join(REPO_ROOT, "config/vendor-corrections.
  * number came from, so a reader can tell a vendor-checked value from a
  * scraped one without going to the generator.
  */
-function loadVendorCorrections() {
-	const parsed = JSON.parse(readFileSync(VENDOR_CORRECTIONS_PATH, "utf8"));
+function loadVendorCorrections(configPath = VENDOR_CORRECTIONS_PATH) {
+	const parsed = JSON.parse(readFileSync(configPath, "utf8"));
 	if (parsed.schemaVersion !== "maestro.vendor-corrections.v1") {
 		throw new Error(`unsupported vendor-corrections schema ${parsed.schemaVersion}`);
 	}
@@ -522,6 +522,114 @@ function loadVendorCorrections() {
 		}
 	}
 	return parsed.corrections ?? [];
+}
+
+/** The snapshot lists a vendor-published row may be added to. */
+const ADDITION_LISTS = ["models", "embedding_models"];
+
+/**
+ * Check every rate in a row's `cost`, including nested tiers such as
+ * `above_200k`: each is a finite, non-negative number. A quoted rate would
+ * make every Rust consumer of the snapshot reject the whole file.
+ */
+function assertRates(cost, where) {
+	if (cost === null || typeof cost !== "object" || Array.isArray(cost)) {
+		throw new Error(`${where} must be an object of rates`);
+	}
+	for (const [key, value] of Object.entries(cost)) {
+		if (value !== null && typeof value === "object") {
+			assertRates(value, `${where}.${key}`);
+		} else if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+			throw new Error(`${where}.${key} must be a non-negative number, got ${JSON.stringify(value)}`);
+		}
+	}
+}
+
+/**
+ * Rows a vendor publishes that the aggregators do not carry, from the same
+ * checked-in file as the corrections and validated the same way: each names
+ * the snapshot list it joins, the row as the snapshot writes it, the vendor
+ * page it was read from and why it is needed. Like a correction, the vendor's
+ * row wins over a different upstream row, and an addition upstream already
+ * agrees with is dead weight, reported for deletion.
+ */
+function loadVendorAdditions(configPath = VENDOR_CORRECTIONS_PATH) {
+	const parsed = JSON.parse(readFileSync(configPath, "utf8"));
+	for (const addition of parsed.additions ?? []) {
+		for (const key of ["list", "source", "reason"]) {
+			if (typeof addition[key] !== "string" || addition[key] === "") {
+				throw new Error(`vendor addition is missing ${key}: ${JSON.stringify(addition)}`);
+			}
+		}
+		if (!ADDITION_LISTS.includes(addition.list)) {
+			throw new Error(`vendor addition names unknown list ${addition.list}`);
+		}
+		const row = addition.row;
+		if (row === null || typeof row !== "object") {
+			throw new Error(`vendor addition has no row: ${JSON.stringify(addition)}`);
+		}
+		for (const key of ["id", "provider"]) {
+			if (typeof row[key] !== "string" || row[key] === "") {
+				throw new Error(`vendor addition row is missing ${key}: ${JSON.stringify(addition)}`);
+			}
+		}
+		// The row's provenance is the addition's source; a row cannot claim
+		// another one.
+		if (row.verification !== undefined) {
+			throw new Error(`vendor addition row sets its own verification: ${row.provider}/${row.id}`);
+		}
+		if (row.cost !== undefined) {
+			assertRates(row.cost, `vendor addition ${row.provider}/${row.id} cost`);
+		}
+		if (
+			row.context_tokens !== undefined &&
+			!(Number.isInteger(row.context_tokens) && row.context_tokens > 0)
+		) {
+			throw new Error(`vendor addition ${row.provider}/${row.id} context_tokens must be a positive integer`);
+		}
+	}
+	return parsed.additions ?? [];
+}
+
+/**
+ * Write every addition into its list, marked `verified` with its vendor
+ * source. An upstream row with the same id and provider is replaced, since it
+ * can lack a fact only the vendor row carries (models.dev has no character
+ * rate). An upstream row equal to the addition makes it a no-op to delete.
+ */
+function applyVendorAdditions(lists, additions) {
+	const applied = [];
+	const noops = [];
+	for (const addition of additions) {
+		const rows = lists[addition.list];
+		const { id, provider } = addition.row;
+		const index = rows.findIndex((row) => row.id === id && row.provider === provider);
+		if (index >= 0) {
+			const { verification: _verification, ...upstream } = rows[index];
+			if (JSON.stringify(sortedKeys(upstream)) === JSON.stringify(sortedKeys(addition.row))) {
+				noops.push(addition);
+				continue;
+			}
+			rows.splice(index, 1);
+		}
+		rows.push({
+			...structuredClone(addition.row),
+			verification: { state: "verified", source: addition.source },
+		});
+		applied.push(addition);
+	}
+	return { applied, noops };
+}
+
+/** A copy with object keys in sorted order, for a comparison by value. */
+function sortedKeys(value) {
+	if (Array.isArray(value)) return value.map(sortedKeys);
+	if (value === null || typeof value !== "object") return value;
+	return Object.fromEntries(
+		Object.keys(value)
+			.sort()
+			.map((key) => [key, sortedKeys(value[key])]),
+	);
 }
 
 /** Read or write a dotted path such as `capabilities.context_tokens`. */
@@ -716,9 +824,37 @@ function mapModel(providerId, modelId, model) {
 	};
 }
 
+/**
+ * An embedding model's row: its id, context window and published rates.
+ *
+ * models.dev marks these `type: "embedding"` and never `tool_call`, so the
+ * chat filter below drops them. They are kept in their own `embedding_models`
+ * list, not in `models`, because every consumer of `models` offers its rows
+ * as chat models. llm-gateway prices an embedding call on a route Deixic owns
+ * (Vertex AI) from this list, as it prices a chat call from `models`.
+ */
+function mapEmbeddingModel(providerId, modelId, model) {
+	return {
+		id: modelId,
+		name: typeof model.name === "string" && model.name !== "" ? model.name : modelId,
+		provider: providerId,
+		context_tokens: model.limit.context,
+		input_modalities: Array.isArray(model.modalities?.input)
+			? model.modalities.input.filter((value) => typeof value === "string")
+			: [],
+		cost: mapCost(model.cost),
+		...(mapStatus(model) === undefined ? {} : { status: mapStatus(model) }),
+		verification: {
+			state: "catalog",
+			source: "models.dev",
+		},
+	};
+}
+
 function parseArgs(argv) {
 	const args = {
 		out: DEFAULT_OUT,
+		vendorCorrections: VENDOR_CORRECTIONS_PATH,
 		timeoutMs: DEFAULT_TIMEOUT_MS,
 		verifyConfig: false,
 	};
@@ -726,6 +862,10 @@ function parseArgs(argv) {
 		if (argv[i] === "--verify-config") {
 			// Load the checked-in config and stop, with no network.
 			args.verifyConfig = true;
+		} else if (argv[i] === "--vendor-corrections") {
+			// Tests point the generator at a fixture config.
+			args.vendorCorrections = path.resolve(argv[i + 1]);
+			i += 1;
 		} else if (argv[i] === "--out") {
 			args.out = path.resolve(argv[i + 1]);
 			i += 1;
@@ -746,9 +886,10 @@ async function main() {
 	const args = parseArgs(process.argv.slice(2));
 
 	if (args.verifyConfig) {
-		const corrections = loadVendorCorrections();
+		const corrections = loadVendorCorrections(args.vendorCorrections);
+		const additions = loadVendorAdditions(args.vendorCorrections);
 		console.log(
-			`${path.relative(REPO_ROOT, VENDOR_CORRECTIONS_PATH)}: ${corrections.length} correction(s)`,
+			`${path.relative(REPO_ROOT, args.vendorCorrections)}: ${corrections.length} correction(s), ${additions.length} addition(s)`,
 		);
 		return;
 	}
@@ -760,17 +901,25 @@ async function main() {
 	]);
 
 	const models = [];
+	const embeddingModels = [];
 	for (const providerId of Object.keys(PROVIDER_PROTOCOLS)) {
 		const providerModels = modelsDevCatalog[providerId]?.models;
 		if (!providerModels || typeof providerModels !== "object") {
 			throw new Error(`models.dev payload is missing provider "${providerId}"`);
 		}
 		for (const [modelId, model] of Object.entries(providerModels)) {
-			if (model?.tool_call !== true || model?.status === "deprecated") {
+			if (model?.status === "deprecated") {
 				continue;
 			}
 			const context = model?.limit?.context;
 			if (!Number.isInteger(context) || context <= 0) {
+				continue;
+			}
+			if (model?.type === "embedding") {
+				embeddingModels.push(mapEmbeddingModel(providerId, modelId, model));
+				continue;
+			}
+			if (model?.tool_call !== true) {
 				continue;
 			}
 			models.push(mapModel(providerId, modelId, model));
@@ -813,7 +962,7 @@ async function main() {
 	backfillMissingCosts(models);
 	dropUnreachableContextTiers(models);
 
-	const corrections = loadVendorCorrections();
+	const corrections = loadVendorCorrections(args.vendorCorrections);
 	const { applied, noops, missing } = applyVendorCorrections(models, corrections);
 	for (const correction of applied) {
 		console.log(`corrected ${correction.id} ${correction.field} -> ${correction.value}`);
@@ -835,9 +984,27 @@ async function main() {
 		);
 	}
 
-	models.sort(
-		(left, right) => left.provider.localeCompare(right.provider) || left.id.localeCompare(right.id),
+	const additions = applyVendorAdditions(
+		{ models, embedding_models: embeddingModels },
+		loadVendorAdditions(args.vendorCorrections),
 	);
+	for (const addition of additions.applied) {
+		console.log(`added ${addition.list} ${addition.row.provider}/${addition.row.id}`);
+	}
+	if (additions.noops.length > 0) {
+		console.log(
+			`${additions.noops.length} vendor addition(s) now agree with upstream and should be deleted from ` +
+				`config/vendor-corrections.json:`,
+		);
+		for (const addition of additions.noops) {
+			console.log(`  ${addition.list} ${addition.row.provider}/${addition.row.id}`);
+		}
+	}
+
+	const byProviderThenId = (left, right) =>
+		left.provider.localeCompare(right.provider) || left.id.localeCompare(right.id);
+	models.sort(byProviderThenId);
+	embeddingModels.sort(byProviderThenId);
 
 	const snapshot = {
 		generated_at: Math.floor(Date.now() / 1000),
@@ -851,7 +1018,15 @@ async function main() {
 			value: correction.value,
 			source: correction.source,
 		})),
+		// The additions that actually added a row this run, for the same check.
+		vendor_additions: additions.applied.map((addition) => ({
+			list: addition.list,
+			id: addition.row.id,
+			provider: addition.row.provider,
+			source: addition.source,
+		})),
 		models,
+		embedding_models: embeddingModels,
 	};
 
 	await writeFile(args.out, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
@@ -861,7 +1036,10 @@ async function main() {
 			models.filter((model) => model.provider === providerId).length,
 		]),
 	);
-	console.log(`wrote ${models.length} models to ${path.relative(REPO_ROOT, args.out)}`, counts);
+	console.log(
+		`wrote ${models.length} models and ${embeddingModels.length} embedding models to ${path.relative(REPO_ROOT, args.out)}`,
+		counts,
+	);
 }
 
 async function fetchJson(url, timeoutMs, headers) {

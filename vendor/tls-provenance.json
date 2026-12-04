@@ -1,7 +1,7 @@
 [
   {
     "added_files_sha256": {
-      "BUILD.bazel": "acef32ee5c638b47d3496acf559b5cb53e40c21b27184c02292ed2b39c4feb06"
+      "BUILD.bazel": "d56bee3e5e7ca2e572877d35013705536d4f2f969f0b9b2143b3458583a312e0"
     },
     "archive_files_sha256": {
       ".cargo_vcs_info.json": "d47653a9c872e6148a2a9eca040a76494d79b374500b97b4e9364dceb02c173c",
@@ -111,7 +111,7 @@
     "crate": "sqlx-core",
     "omitted_archive_files": [],
     "patch": "sqlx-core-0.8.6.patch",
-    "patch_sha256": "d0e1a6974b704d5a3d8d1664dc73a9dd57ffaeb57973ce7c3bf84519bc668590",
+    "patch_sha256": "d0834b5a131f372c7e4b15bb32df028bf5e500363ed6cf1496511a01a9022b53",
     "path": "sqlx-core-0.8.6",
     "version": "0.8.6"
   },

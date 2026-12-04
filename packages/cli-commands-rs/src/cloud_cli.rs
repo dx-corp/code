@@ -91,10 +91,10 @@ Commands:
   up                    Bind this repository to a remote workspace, sync it, and attach
   attach [session-id]   Re-attach to the workspace bound to this repository (or a session id)
   pull                  Bring the remote workspace's commits back into this repository
-  list                  List remote workspaces in the EvalOps workspace
+  list                  List remote workspaces in the Deixic workspace
   logs <session-id>     Print lifecycle events for a session
   down [session-id]     Stop the remote workspace
-  login                 EvalOps login that also requests the remote-runner scopes
+  login                 Deixic login that also requests the remote-runner scopes
 
 up options:
   --name <ws>           Workspace name (default: the repository directory name)
@@ -107,9 +107,9 @@ Inside an attached session: type a prompt to run a turn; /detach leaves it
 running; /status prints the session; /exit stops the workspace.
 
 Shared options:
-  --workspace <id>      EvalOps workspace id (default: the stored login)
-  --org <id>            EvalOps organization id
-  --token <token>       EvalOps access token
+  --workspace <id>      Deixic workspace id (default: the stored login)
+  --org <id>            Deixic organization id
+  --token <token>       Deixic access token
   --base-url <url>      Remote runner URL (default: https://runner.evalops.dev)
   --platform-url <url>  Platform API URL for turns (default: MAESTRO_EVALOPS_BASE_URL)
   --json                Machine-readable output
@@ -1601,7 +1601,7 @@ async fn cmd_login() -> Result<i32> {
     }
     println!("Deixic Code cloud login (scopes: {CLOUD_LOGIN_SCOPES})");
     crate::init_cli::perform_evalops_login_with_scopes(CLOUD_LOGIN_SCOPES).await?;
-    println!("EvalOps credentials saved. Run `deixic-code cloud list` to verify the scopes.");
+    println!("Deixic credentials saved. Run `deixic-code cloud list` to verify the scopes.");
     Ok(0)
 }
 

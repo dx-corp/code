@@ -1,0 +1,53 @@
+--- a/src/value_ext.rs
++++ b/src/value_ext.rs
+@@ -329,6 +329,30 @@
+ #[cfg(feature = "json")]
+ impl<'de> serde::Deserialize<'de> for Value {
+     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
++        fn from_json(input: serde_json::Value) -> Result<Value, &'static str> {
++            Ok(match input {
++                serde_json::Value::Null => Value::null(),
++                serde_json::Value::Bool(value) => Value::from(value),
++                serde_json::Value::Number(value) => {
++                    Value::from(value.as_f64().ok_or("number outside the f64 range")?)
++                }
++                serde_json::Value::String(value) => Value::from(value),
++                serde_json::Value::Array(values) => Value::from(
++                    values
++                        .into_iter()
++                        .map(from_json)
++                        .collect::<Result<ListValue, _>>()?,
++                ),
++                serde_json::Value::Object(fields) => {
++                    let mut object = Struct::default();
++                    for (name, value) in fields {
++                        object.fields.insert(name, from_json(value)?);
++                    }
++                    Value::from(object)
++                }
++            })
++        }
++
+         use serde::de::{MapAccess, SeqAccess, Visitor};
+         struct V;
+         impl<'de> Visitor<'de> for V {
+@@ -360,12 +384,13 @@
+             fn visit_string<E>(self, v: String) -> Result<Value, E> {
+                 Ok(Value::from(v))
+             }
+-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+-                let mut st = Struct::default();
+-                while let Some((k, v)) = map.next_entry::<String, Value>()? {
+-                    st.fields.insert(k, v);
+-                }
+-                Ok(Value::from(st))
++            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Value, A::Error> {
++                // serde_json distinguishes its arbitrary-precision number
++                // representation from ordinary JSON objects.
++                let value = serde::Deserialize::deserialize(
++                    serde::de::value::MapAccessDeserializer::new(map),
++                )?;
++                from_json(value).map_err(serde::de::Error::custom)
+             }
+             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+                 let mut values = Vec::new();

@@ -194,6 +194,7 @@ pub(crate) fn env_bool_requires_affirmative_token() {
 pub(crate) fn auth_test_config() -> Config {
     Config {
         native_code_hosted: false,
+        live_workspace: false,
         listen_host: "127.0.0.1".to_string(),
         listen_port: 0,
         api_key: Some("api-key".to_string()),

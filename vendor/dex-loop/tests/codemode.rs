@@ -182,7 +182,8 @@ async fn parallel_reads_then_serial_effects_project_only_selected_output() {
 // so a script's `tools.crm_lookup` for a tool a search had exposed was
 // `undefined` ("not a function"). A script may call every tool the model may:
 // the declared ones and the ones a search exposed to this thread. The model's
-// own `tools.call` wrapper is not a script function.
+// own `tools.call` wrapper is not a catalog tool; in a script, `tools.call`
+// is the prelude's dispatcher to the same admitted functions.
 #[tokio::test]
 async fn scripts_call_tools_a_search_exposed() {
     let log = FakeLog::default();
@@ -215,7 +216,7 @@ async fn scripts_call_tools_a_search_exposed() {
     );
     let (outcome, output) = outer_result(&log, "t1-2-0");
     assert_eq!(outcome, Outcome::Succeeded);
-    assert!(output.ends_with("\nundefined"), "{output}");
+    assert!(output.ends_with("\nfunction"), "{output}");
 }
 
 #[tokio::test]
@@ -786,8 +787,10 @@ async fn dependent_read_starts_before_an_unrelated_read_finishes() {
     assert_eq!(log.rehydrate(), ctx);
 }
 
+/// The case read works from a script with the admission a direct call
+/// passes (`context_pocket::admission`); it was refused outright before.
 #[tokio::test]
-async fn context_pocket_is_conversational_even_after_compaction() {
+async fn a_script_reads_the_context_pocket_under_its_own_admission() {
     for compacted in [false, true] {
         let log = FakeLog::default();
         let model = FakeModel::new(vec![
@@ -817,14 +820,12 @@ async fn context_pocket_is_conversational_even_after_compaction() {
                 .await,
             Ok(Exit::Done)
         );
-        assert!(
-            tools.runs().is_empty(),
-            "pocket must never reach its owner through codemode"
-        );
-        assert!(
-            !outer_result(&log, "t1-1-0")
-                .1
-                .contains(dex_loop::CONTEXT_POCKET_TOOL_NAME)
+        // A script reads the pocket like a direct call does. After
+        // compaction the retained allowance is gone for both.
+        assert_eq!(
+            tools.runs().len(),
+            usize::from(!compacted),
+            "compacted: {compacted}"
         );
     }
 }

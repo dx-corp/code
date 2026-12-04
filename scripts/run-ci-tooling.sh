@@ -61,7 +61,15 @@ if ! zizmor --version >/dev/null 2>&1; then
     | tar -xz -C "$tool_root/bin"
 fi
 
-actionlint -pyflakes=
+# Without explicit inputs, actionlint follows the enclosing Git repository.
+shopt -s nullglob
+workflow_files=(.github/workflows/*.yml .github/workflows/*.yaml)
+shopt -u nullglob
+if (( ${#workflow_files[@]} == 0 )); then
+  echo "no Maestro workflows found in .github/workflows" >&2
+  exit 1
+fi
+actionlint -pyflakes= -config-file .github/actionlint.yaml "${workflow_files[@]}"
 zizmor --offline --min-severity=high --format=plain .github/workflows/ .github/actions/
 
 shell_files="$(mktemp)"

@@ -51,7 +51,8 @@ test("CI supply-chain validation is strict and shared with the public projection
 	assert.match(SUPPLY_CHAIN_SCRIPT, /pr\.head\?\.sha !== process\.env\.MAESTRO_CI_COMMIT/);
 	assert.match(SUPPLY_CHAIN_SCRIPT, /event\.event === "committed"/);
 	assert.match(SUPPLY_CHAIN_SCRIPT, /approvalIndex <= headCommitIndex/);
-	assert.match(SUPPLY_CHAIN_SCRIPT, /gh api --paginate --slurp/);
+	assert.match(SUPPLY_CHAIN_SCRIPT, /api_command=\(gh api /);
+	assert.match(SUPPLY_CHAIN_SCRIPT, /timeline\?per_page=100&page=\$timeline_page/);
 	assert.match(SUPPLY_CHAIN_SCRIPT, /\[\[ -n "\$\{GH_TOKEN:-\}" \]\]/);
 	assert.match(SUPPLY_CHAIN_SCRIPT, /https:\/\/api\.github\.com\/repos\/\$repo_slug/);
 	assert.match(SUPPLY_CHAIN_SCRIPT, /timeline-page-%06d\.json/);

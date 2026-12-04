@@ -1,0 +1,81 @@
+# Provider result formats the shared chart decoder recognizes.
+#
+# `tool_chart.rs` and `tool_chart/mcp.rs` interpret this file and hold no
+# provider names, payload paths or provider prose. A new provider's format is
+# an entry here; its bounds (rows, columns, label bytes) and its numeric,
+# duplicate-timestamp and reconciliation checks stay in the shared decoder.
+
+# Tools whose plain results desktop chat charts. A tool matches a source when
+# its name is `mcp__<server>__<tool>` and one segment of `<server>`, split on
+# `_`, `-` or `:`, equals `mcp_server_segment` (ASCII case-insensitive). The
+# `id` names the source on the chart it projects.
+[[sources]]
+id = "posthog"
+mcp_server_segment = "posthog"
+
+# Visible text results laid out as a pipe table, optionally followed by known
+# sections separated by a blank line.
+[text]
+# The time column of a trends table: its header row starts `<column>|`.
+trends_time_column = "Date"
+# Only in a trends table, a cell with this text is a missing reading.
+trends_missing_cell = "N/A"
+# A trends result that compares periods prints the previous period first.
+# Only the current period's table is charted.
+comparison_previous_heading = "Previous period:\n"
+comparison_current_heading = "\n\nCurrent period:\n"
+# A footer line starting with `open_bucket_note` marks in-progress buckets,
+# whose rows end with `open_bucket_row_suffix`. Those rows are counted as open,
+# never plotted.
+open_bucket_note = "Note: rows marked \"(partial)\" cover an interval that is still in progress"
+open_bucket_row_suffix = " (partial)"
+# A section whose first line starts with this preamble carries the table's
+# values as named series JSON on the following line.
+chart_data_preamble = "Chart data: the JSON below repeats the values above as named series,"
+# That JSON lists its series under this key, in a layout declared below.
+chart_data_items = "series"
+# Table cells round fractional readings to this many decimal places, so a
+# precise reading matches its cell within half of the last place.
+displayed_decimals = 5
+
+# Footer sections that carry no readings: the first line starts with
+# `heading` and every further line starts with `item_prefix`.
+[[text.ignorable_sections]]
+heading = "[Warehouse suggestions for views this query read."
+item_prefix = "- "
+
+# A result showing any of these markers is incomplete and is never charted.
+[text.incomplete]
+contains = ["...truncated"]
+line_prefixes = [
+  "[SQL result preview",
+  "[Incomplete SQL result preview",
+  "[Access control]",
+  "[Data warehouse sync warnings",
+]
+# Maestro's own notice when an MCP result is cut to fit.
+[[text.incomplete.lines_with]]
+prefix = "[... "
+contains = "bytes elided: MCP result exceeded"
+
+# Structured results that list series. The first layout whose `items` key is
+# present decodes the value; a layout that does not fit rejects it.
+#
+# Explicit named points: {"series": [{"name": ..., "data": [[time, value], ...]}]}
+[[series]]
+items = "series"
+label_fields = ["name"]
+[series.points.pairs]
+field = "data"
+
+# Trends results: {"results": [{"label": ..., "days": [...], "data": [...]}]}.
+# Labels prefer a custom name; a breakdown value is appended in parentheses.
+# The previous period of a comparison is not charted.
+[[series]]
+items = "results"
+label_fields = ["custom_name", "label", "name"]
+breakdown_field = "breakdown_value"
+skip_when = [{ field = "compare_label", equals = "previous" }]
+[series.points.parallel]
+times = "days"
+values = "data"

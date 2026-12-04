@@ -2172,17 +2172,35 @@ fn pty_auto_chart_shows_tool_data_and_saves_the_display_preference() {
         text_turn("CHART_TURN_COMPLETE"),
     ]);
     let workdir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        workdir.path().join("chart.txt"),
-        "day|daily_turns\n2026-11-10|720\n2026-11-12|480\n",
-    )
-    .unwrap();
+    let readings = [("2026-11-10", 720), ("2026-11-12", 480)];
+    let mut fixture = String::from("day|daily_turns\n");
+    for (day, value) in readings {
+        std::fmt::Write::write_fmt(&mut fixture, format_args!("{day}|{value}\n")).unwrap();
+    }
+    std::fs::write(workdir.path().join("chart.txt"), fixture).unwrap();
 
+    // The summary's copy comes from the component; the numbers from the fixture.
+    use maestro_tui::components::{CHANGE_LABEL, LAST_LABEL, NEGATIVE_SIGN, TIMESTAMPS_TEMPLATE};
+    use maestro_ui::localization::Locale;
+    let (first, last) = (readings[0].1, readings[readings.len() - 1].1);
     let mut session = PtySession::spawn(&mock, workdir.path(), "Read the chart fixture");
     session.wait_for_text("CHART_TURN_COMPLETE", TURN_TIMEOUT);
-    session.wait_for_text("Last 480", TURN_TIMEOUT);
-    session.wait_for_text("2 timestamps", TURN_TIMEOUT);
-    session.wait_for_text("Change −240", TURN_TIMEOUT);
+    session.wait_for_text(
+        &format!("{} {last}", Locale::English.translate(LAST_LABEL)),
+        TURN_TIMEOUT,
+    );
+    session.wait_for_text(
+        &Locale::English.format(TIMESTAMPS_TEMPLATE, &[readings.len().to_string()]),
+        TURN_TIMEOUT,
+    );
+    session.wait_for_text(
+        &format!(
+            "{} {NEGATIVE_SIGN}{}",
+            Locale::English.translate(CHANGE_LABEL),
+            first - last
+        ),
+        TURN_TIMEOUT,
+    );
     save_continuity_frame(&session, "autochart");
 
     send_continuity_bytes_until(&mut session, b"\x15/autochart off", "> /autochart off");

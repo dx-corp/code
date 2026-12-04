@@ -356,6 +356,7 @@ impl<M: Model> ModelSummarizer<M> {
                 voice: None,
                 approval_mode: ApprovalMode::Interactive,
                 page: None,
+                specialist_profile: None,
                 asker: None,
             },
         );
@@ -747,6 +748,7 @@ mod tests {
                 voice: None,
                 approval_mode: ApprovalMode::Interactive,
                 page: None,
+                specialist_profile: None,
                 asker: None,
             },
         );
@@ -813,6 +815,7 @@ mod tests {
                 voice: None,
                 approval_mode: ApprovalMode::Interactive,
                 page: None,
+                specialist_profile: None,
                 asker: None,
             },
         )];
@@ -861,6 +864,7 @@ mod tests {
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,
+            specialist_profile: None,
             asker: None,
         };
         events.push((Cursor(11), current_event));
@@ -954,6 +958,7 @@ mod tests {
                     code: "busy".into(),
                     elapsed_ms: 3,
                     then: crate::AttemptNext::Retry,
+                    gateway: None,
                 }),
                 Ok(ModelChunk::Thinking(
                     "internal progress is not the summary".into(),
@@ -1766,6 +1771,7 @@ mod tests {
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,
+            specialist_profile: None,
             asker: None,
         };
         let blocks = vec![

@@ -6,11 +6,13 @@
 //! a `tools.call` is, so policy, the operation's own governance class,
 //! approval, receipts and surfaces see the operation and never `act`.
 //!
-//! A host opts in with [`Tools::act`]. With it on, `tools.call` refuses a
-//! change and points to `act`, so a found change always has a preview. The
-//! host's [`Tools::act_operations`] are the changes `act` reaches without a
-//! search: its description names them, and they are not declared on their
-//! own.
+//! A host opts in with [`Tools::act`]. The preview is optional: a change
+//! also runs directly, as its own declared tool or through `tools.call`,
+//! under the same policy, approval and receipts. `tools.call` reaches a
+//! change a search found, a declared wrapper routes to, or one of the host's
+//! [`Tools::act_operations`] (`Engine::reachable`). Those operations need
+//! neither a search nor a preview: `act`'s description names them, and they
+//! are not declared on their own.
 
 use super::*;
 use crate::{ActOperation, Outcome, Output};
@@ -30,7 +32,9 @@ pub fn plan_digest(op: &ToolName, args: &serde_json::Value) -> String {
 /// without a search.
 fn description(operations: &[ActOperation]) -> String {
     let mut description = String::from(
-        "Make a change through one operation: one listed here, or one that search found. \
+        "Preview a change before making it, when showing the plan first helps; optional, since \
+         a change can also run directly as its own tool or through call. Works for one \
+         operation: one listed here, or one that search found. \
          First call with phase \"preview\", op (the operation's name) and args (its input): \
          nothing runs, and the result shows what will run, whether a person must approve it, \
          and a plan_digest. Then call with phase \"submit\", the same op and args unchanged, \
@@ -191,38 +195,12 @@ where
     }
     // formal: end dex_act_protocol/ActProtocol.Unwrap
 
-    /// Whether a `tools.call` to `spec` must go through `act` instead.
-    pub(super) fn redirects_to_act(&self, spec: &ToolSpec) -> bool {
-        self.tools.act() && !spec.read_only
-    }
-
-    /// The refusal for a `tools.call` kept unwrapped because it names a
-    /// change.
-    pub(super) fn act_redirect(&self, call: &ProposedCall) -> Option<ToolResult> {
-        let inner = call.args.get("name")?.as_str()?;
-        let spec = self
-            .act_target(inner)
-            .filter(|spec| self.redirects_to_act(spec))?;
-        Some(ToolResult::error(format!(
-            "not executed: {} changes something; call {ACT} with phase \"preview\", op \"{}\" and these args, then submit the plan",
-            model_tool_name(spec.name.as_str()),
-            model_tool_name(spec.name.as_str()),
-        )))
-    }
-
     /// How a search result says to call what it found.
     pub(super) fn found_call_hint(&self) -> String {
-        let call = format!(
-            "Call each with {} {{\"name\": <name>, \"arguments\": <input matching its input_schema>}}",
+        format!(
+            "Call each with {} {{\"name\": <name>, \"arguments\": <input matching its input_schema>}}.",
             model_tool_name(TOOLS_CALL)
-        );
-        if self.tools.act() {
-            format!(
-                "{call} when it reads; when it changes something, preview it with {ACT} and then submit the plan."
-            )
-        } else {
-            format!("{call}.")
-        }
+        )
     }
 
     /// A preview, or a submit that could not be unwrapped.

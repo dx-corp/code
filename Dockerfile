@@ -67,6 +67,8 @@ COPY vendor/dex-loop ./vendor/dex-loop
 COPY vendor/managed-inference-contract ./vendor/managed-inference-contract
 COPY vendor/sqlite-compat ./vendor/sqlite-compat
 COPY vendor/workspace-hack-stub ./vendor/workspace-hack-stub
+# platform-core-types imports these sources by path while Cargo Chef stubs the app workspace.
+COPY packages/coding-acceptance-rs/src /products/maestro/packages/coding-acceptance-rs/src
 # External dex-loop imports the actual shared library during dependency cooking.
 COPY packages/codemode-rs ./packages/codemode-rs
 COPY vendor/rquickjs-core-0.13.0 ./vendor/rquickjs-core-0.13.0

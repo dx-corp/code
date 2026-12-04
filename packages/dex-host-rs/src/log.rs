@@ -355,6 +355,7 @@ mod tests {
             context_window_tokens: None,
             voice: None,
             page: None,
+            specialist_profile: None,
             asker: None,
             principal: PrincipalId::new("alice"),
             text: text.into(),
@@ -503,6 +504,7 @@ mod tests {
         log.append(&[user_message("hi")]).await.expect("append");
         let interrupt = Event::Interrupt {
             principal: PrincipalId::new("alice"),
+            turn: None,
         };
         log.append(std::slice::from_ref(&interrupt))
             .await

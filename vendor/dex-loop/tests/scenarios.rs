@@ -591,7 +591,10 @@ async fn interrupt_mid_wave_cancels_reads_and_emits_interrupted() {
 
     let host = async {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        log.host_append(Event::Interrupt { principal: alice() });
+        log.host_append(Event::Interrupt {
+            principal: alice(),
+            turn: None,
+        });
         cancel.cancel();
     };
     let started = Instant::now();
@@ -651,7 +654,10 @@ async fn interrupt_during_a_mutation_cancels_it_records_its_result_then_stops() 
 
     let host = async {
         tokio::time::sleep(Duration::from_millis(50)).await;
-        log.host_append(Event::Interrupt { principal: alice() });
+        log.host_append(Event::Interrupt {
+            principal: alice(),
+            turn: None,
+        });
         cancel.cancel();
     };
     let started = Instant::now();
@@ -2181,7 +2187,10 @@ async fn model_failure_abandons_the_attempt_and_fails() {
 async fn a_stale_interrupt_excluded_from_the_rehydrated_suffix_must_not_kill_the_new_turn() {
     let log = FakeLog::default();
     log.host_append(user_message("t1", "long task")); // cursor 1
-    log.host_append(Event::Interrupt { principal: alice() }); // cursor 2 -- excluded from the suffix below
+    log.host_append(Event::Interrupt {
+        principal: alice(),
+        turn: None,
+    }); // cursor 2 -- excluded from the suffix below
     log.host_append(Event::Interrupted); // cursor 3
     log.host_append(user_message("t2", "fresh task")); // cursor 4
 
@@ -2858,6 +2867,7 @@ async fn failed_attempt_rows_precede_the_commit_and_never_change_history() {
             code: "provider_unavailable".into(),
             elapsed_ms: 42,
             then,
+            gateway: None,
         })
     };
     let log = FakeLog::default();

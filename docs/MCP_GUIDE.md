@@ -120,9 +120,9 @@ Deixic Code auto-detects the transport type:
 - **`sse`**: When URL contains `/sse` or `sse` subdomain
 - **http**: For other URLs
 
-### EvalOps Knowledge MCP
+### Deixic Knowledge MCP
 
-Managed EvalOps launches can attach the Knowledge world-model MCP server without
+Managed Deixic launches can attach the Knowledge world-model MCP server without
 adding a project config file. Configure one of:
 
 - `MAESTRO_PLATFORM_MCP_URL`
@@ -130,7 +130,7 @@ adding a project config file. Configure one of:
 - `MAESTRO_EVALOPS_AGENT_MCP_URL`
 - `MAESTRO_PLATFORM_MCP_MANIFEST_URL`
 
-The URL may be the public app base URL, the `/mcp` endpoint, or the EvalOps
+The URL may be the public app base URL, the `/mcp` endpoint, or the Deixic
 agent MCP manifest at `/.well-known/evalops/agent-mcp.json`; Deixic Code normalizes
 those forms to the HTTP MCP endpoint. Deixic Code forwards the bearer token from `MAESTRO_PLATFORM_MCP_TOKEN`,
 `MAESTRO_AGENT_MCP_TOKEN`, `MAESTRO_EVALOPS_ACCESS_TOKEN`, or `EVALOPS_TOKEN`.

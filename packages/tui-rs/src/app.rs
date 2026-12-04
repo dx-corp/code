@@ -2776,7 +2776,7 @@ Always use tools when they would be helpful. Be concise and direct in your respo
                     // but do not increment auto_continue_count or call submit.
                     self.goal_auto_continue_armed = false;
                     self.state.status.replace(
-                        self.state.locale.translate("Goal auto-continue waiting for agent (sign in to EvalOps Identity, then configure a provider)").to_string(),
+                        self.state.locale.translate("Goal auto-continue waiting for agent (sign in to Deixic Identity, then configure a provider)").to_string(),
                     );
                     needs_redraw = true;
                 } else if let Some(prompt) = self.goal_store.continuation_prompt() {
@@ -3374,7 +3374,7 @@ Always use tools when they would be helpful. Be concise and direct in your respo
                 }
                 if self.setup_modal.continue_to_byok_after_identity() {
                     self.state.add_system_message(
-                        self.state.locale.translate("EvalOps Identity saved. Choose a provider key to finish BYOK setup.")
+                        self.state.locale.translate("Deixic Identity saved. Choose a provider key to finish BYOK setup.")
                             .to_string(),
                     );
                 } else {
@@ -3401,7 +3401,7 @@ Always use tools when they would be helpful. Be concise and direct in your respo
                 self.setup_modal.set_status(
                     self.state
                         .locale
-                        .translate("EvalOps login ended without a result."),
+                        .translate("Deixic login ended without a result."),
                 );
                 true
             }
@@ -3415,7 +3415,7 @@ Always use tools when they would be helpful. Be concise and direct in your respo
         let platform_session = crate::credential_mode::current_verified_identity_session()
             .map_err(|error| {
                 self.state.locale.format(
-                    "EvalOps Identity could not be verified after login: {0}",
+                    "Deixic Identity could not be verified after login: {0}",
                     &[(error).to_string()],
                 )
             })?;
