@@ -11,3 +11,35 @@ evalops-workspace-hack = "0.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 time = "0.3"
+
+[lints.rust]
+non_ascii_idents = "deny"
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+unused_lifetimes = "warn"
+
+[lints.clippy]
+await_holding_lock = "deny"
+dbg_macro = "deny"
+disallowed_methods = "deny"
+empty_drop = "deny"
+exit = "deny"
+filetype_is_file = "deny"
+fn_to_numeric_cast_any = "deny"
+lossy_float_literal = "deny"
+mem_forget = "deny"
+mutex_atomic = "deny"
+rc_buffer = "deny"
+rest_pat_in_fully_bound_structs = "deny"
+string_add = "deny"
+string_lit_as_bytes = "deny"
+todo = "deny"
+unchecked_time_subtraction = "deny"
+undocumented_unsafe_blocks = "deny"
+verbose_file_reads = "deny"
+
+# Trim debug info in local dev/test builds: full `debug = true` is the
+# default and was measured at ~49% of artifact bytes. Line tables keep
+# backtraces and panic locations useful. CI overrides both profiles to 0
+# via CARGO_PROFILE_DEV_DEBUG / CARGO_PROFILE_TEST_DEBUG, which take
+# precedence over these manifest values.

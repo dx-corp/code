@@ -167,14 +167,22 @@ pub struct UpsertRequest {
 
 /// Request body for `POST /v1/provider-refs` on Platform `keys`.
 /// Field names match `keys.v1.UpsertProviderRefRequest` JSON tags.
-pub fn upsert_provider_ref_body(request: &UpsertRequest) -> Value {
+/// `idempotency_key` names one logical save: keys stores the credential once
+/// for it, however many times the request is sent.
+pub fn upsert_provider_ref_body(request: &UpsertRequest, idempotency_key: &str) -> Value {
     json!({
         "provider": request.provider,
         "environment": request.environment,
         "credential_name": request.credential_name,
         "team_id": request.team_id,
         "credential_data": { "api_key": request.api_key },
+        "idempotency_key": idempotency_key,
     })
+}
+
+/// A fresh key for one logical provider-ref save.
+fn new_upsert_idempotency_key() -> String {
+    format!("maestro-provider-ref-{:032x}", rand::random::<u128>())
 }
 
 /// Request body for resolve/delete. Field names match
@@ -192,7 +200,7 @@ pub fn upsert_org_provider_ref(
     session: &PlatformSession,
     request: UpsertRequest,
 ) -> Result<StoredProviderRef> {
-    let body = upsert_provider_ref_body(&request);
+    let body = upsert_provider_ref_body(&request, &new_upsert_idempotency_key());
     let _response = keys_request(
         session,
         reqwest::Method::POST,
@@ -394,7 +402,8 @@ pub const MAESTRO_KEYS_UPSERT_CONTRACT_JSON: &str = r#"{
   "team_id": null,
   "credential_data": {
     "api_key": "sk-test"
-  }
+  },
+  "idempotency_key": "save-1"
 }"#;
 
 #[cfg(test)]
@@ -437,7 +446,7 @@ mod tests {
 
     #[test]
     fn upsert_body_matches_keys_proto_json_tags() {
-        let body = upsert_provider_ref_body(&sample_request());
+        let body = upsert_provider_ref_body(&sample_request(), "save-1");
         let contract: Value =
             serde_json::from_str(MAESTRO_KEYS_UPSERT_CONTRACT_JSON).expect("contract json");
         assert_eq!(body, contract);
@@ -488,7 +497,7 @@ mod tests {
             &sample_session(),
             reqwest::Method::POST,
             "/v1/provider-refs",
-            Some(upsert_provider_ref_body(&sample_request())),
+            Some(upsert_provider_ref_body(&sample_request(), "save-1")),
         );
         if let Some(previous) = previous_url {
             std::env::set_var("MAESTRO_KEYS_URL", previous);

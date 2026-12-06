@@ -16,11 +16,15 @@ versions="$(awk '/^name = "aws-lc-sys"$/ { getline; gsub(/[^0-9.]/, "", $3); pri
 [[ "$(printf '%s\n' "$versions" | grep -c .)" == 1 ]] || exit 0
 prefix="$root/aws-lc-sys-$versions"
 [[ -f "$prefix/lib/libcrypto.a" && -f "$prefix/share/rust/aws_lc_bindings.rs" ]] || { echo "no prebuilt AWS-LC at $prefix; aws-lc-sys will compile its bundled copy" >&2; exit 0; }
+# The prefix is built for this host's triple, so scope every variable to it (aws-lc-sys reads
+# AWS_LC_SYS_<NAME>_<target> first). A cross-compile in the same job, such as an aarch64
+# zigbuild, then compiles its bundled copy instead of linking x86_64 objects.
+suffix=x86_64_unknown_linux_gnu
 vars=(
-  "AWS_LC_SYS_SYSTEM_DIR=$prefix"
-  "AWS_LC_SYS_USE_SYSTEM=1"
-  "AWS_LC_SYS_STATIC=1"
-  "AWS_LC_SYS_SYSTEM_BINDINGS=$prefix/share/rust/aws_lc_bindings.rs"
+  "AWS_LC_SYS_SYSTEM_DIR_$suffix=$prefix"
+  "AWS_LC_SYS_USE_SYSTEM_$suffix=1"
+  "AWS_LC_SYS_STATIC_$suffix=1"
+  "AWS_LC_SYS_SYSTEM_BINDINGS_$suffix=$prefix/share/rust/aws_lc_bindings.rs"
 )
 if [[ "${1:-}" == "--print" ]]; then
   printf 'export %s\n' "${vars[@]}"

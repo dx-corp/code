@@ -83,13 +83,13 @@ probe_metadata() {
 gce_identity="$(probe_metadata "${SCCACHE_METADATA_EMAIL_URL}")"
 gce_identity="${gce_identity//$'\n'/}"
 
-# An explicit backend=gcs on an off-GCE runner may use GitHub OIDC workload
-# identity federation. Auto mode must never use those credentials to pull
-# compiler artifacts out of GCP (billable GCP egress).
+# Explicit GCS callers can use GitHub OIDC workload identity federation,
+# including on a VM whose attached identity is only a reader. Auto mode
+# still uses metadata only and never pulls compiler artifacts out of GCP.
 SCCACHE_WIF_CREDENTIALS_FILE="${SCCACHE_WIF_CREDENTIALS_FILE:-}"
 SCCACHE_WIF_ACCESS_TOKEN="${SCCACHE_WIF_ACCESS_TOKEN:-}"
 wif_ready=false
-if [[ -z "${gce_identity}" && -n "${SCCACHE_WIF_CREDENTIALS_FILE}" && -f "${SCCACHE_WIF_CREDENTIALS_FILE}" \
+if [[ "${SCCACHE_BACKEND}" == "gcs" && -n "${SCCACHE_WIF_CREDENTIALS_FILE}" && -f "${SCCACHE_WIF_CREDENTIALS_FILE}" \
   && -n "${SCCACHE_WIF_ACCESS_TOKEN}" ]]; then
   wif_ready=true
 fi
@@ -214,19 +214,21 @@ encoded_prefix="$(urlencode "${gcs_key_prefix}")"
 
 if [[ "${SCCACHE_BACKEND}" == "gcs" ]]; then
   bucket_reason=""
-  if [[ -z "${gce_identity}" && "${wif_ready}" != true ]]; then
+  if [[ "${SCCACHE_REQUIRE_WIF:-false}" == "true" && "${wif_ready}" != true ]]; then
+    bucket_reason="federated writer credentials are unavailable"
+  elif [[ -z "${gce_identity}" && "${wif_ready}" != true ]]; then
     bucket_reason="no GCE metadata identity or federated credentials"
   else
     access_token=""
-    if [[ -n "${gce_identity}" ]]; then
+    if [[ "${wif_ready}" == "true" ]]; then
+      access_token="${SCCACHE_WIF_ACCESS_TOKEN}"
+    else
       token_json="$(probe_metadata "${SCCACHE_METADATA_TOKEN_URL}")"
       if access_token="$(parse_access_token "${token_json}")"; then
         :
       else
         access_token=""
       fi
-    else
-      access_token="${SCCACHE_WIF_ACCESS_TOKEN}"
     fi
     if [[ -z "${access_token}" ]]; then
       bucket_reason="metadata-server token is unavailable"

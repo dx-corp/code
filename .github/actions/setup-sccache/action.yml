@@ -31,7 +31,7 @@ inputs:
       (storage.objects.list), not buckets.get, because the runner GSA
       is roles/storage.objectUser. A 404 or 403 warns and falls back to
       local disk if configured, else `gha`. `gcs`, `local`, and `gha`
-      force a backend. Explicit `gcs` permits off-GCE WIF access, but
+      force a backend. Explicit `gcs` permits WIF access, but
       `auto` never downloads compiler artifacts from GCP to off-GCP workers.
       `gcs` still falls back if the prefix is unusable and `local` if
       the dir is missing.
@@ -50,9 +50,8 @@ inputs:
     default: ""
   wif-provider:
     description: >
-      GitHub Actions workload identity provider for explicitly selected GCS
-      on runners without GCE metadata identity. Auto mode on off-GCP workers
-      does not exchange credentials. Explicit GCS needs `id-token: write`.
+      GitHub Actions workload identity provider for explicitly selected GCS.
+      Auto mode does not exchange credentials. Explicit GCS needs `id-token: write`.
     required: false
     default: ""
   reader-service-account:
@@ -129,6 +128,7 @@ runs:
       env:
         SCCACHE_WIF_CREDENTIALS_FILE: ${{ steps.wif.outputs.credentials_file_path }}
         SCCACHE_WIF_ACCESS_TOKEN: ${{ steps.wif.outputs.access_token }}
+        SCCACHE_REQUIRE_WIF: ${{ inputs.backend == 'gcs' && inputs.wif-provider != '' && inputs.writer-service-account != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         SCCACHE_BACKEND: ${{ inputs.backend }}
         SCCACHE_GCS_BUCKET_NAME: ${{ inputs.gcs-bucket }}
         SCCACHE_RUST_TOOLCHAIN: ${{ inputs.rust-toolchain }}
