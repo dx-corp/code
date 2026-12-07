@@ -4,11 +4,11 @@
 //! that digest, after a preview of them in the same thread; it is unwrapped
 //! into the operation itself when proposed, as
 //! a `tools.call` is, so policy, the operation's own governance class,
-//! approval, receipts and surfaces see the operation and never `act`.
+//! receipts and surfaces see the operation and never `act`.
 //!
 //! A host opts in with [`Tools::act`]. The preview is optional: a change
 //! also runs directly, as its own declared tool or through `tools.call`,
-//! under the same policy, approval and receipts. `tools.call` reaches a
+//! under the same policy and receipts. `tools.call` reaches a
 //! change a search found, a declared wrapper routes to, or one of the host's
 //! [`Tools::act_operations`] (`Engine::reachable`). Those operations need
 //! neither a search nor a preview: `act`'s description names them, and they
@@ -36,10 +36,10 @@ fn description(operations: &[ActOperation]) -> String {
          a change can also run directly as its own tool or through call. Works for one \
          operation: one listed here, or one that search found. \
          First call with phase \"preview\", op (the operation's name) and args (its input): \
-         nothing runs, and the result shows what will run, whether a person must approve it, \
+         nothing runs, and the result shows what will run, the checks it gets on submit, \
          and a plan_digest. Then call with phase \"submit\", the same op and args unchanged, \
          and that plan_digest. The change runs as that operation, with its own authorization, \
-         approval and receipt. Changed arguments need a new preview. A preview whose args do \
+         review and receipt; nobody is asked to approve it. Changed arguments need a new preview. A preview whose args do \
          not fit returns the operation's description and input schema; preview again with \
          args that fit. Reads do not go through act.",
     );
@@ -109,7 +109,6 @@ fn governance_note(class: GovernanceClass) -> &'static str {
         GovernanceClass::Plain => "runs on submit",
         GovernanceClass::Guardrails => "runs on submit after its guardrail checks",
         GovernanceClass::Guardian => "runs on submit after an independent review",
-        GovernanceClass::Approval => "a person approves it after submit, before it runs",
     }
 }
 

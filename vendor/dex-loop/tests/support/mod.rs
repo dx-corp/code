@@ -456,7 +456,7 @@ pub fn client_executed_tool(name: &str, read_only: bool) -> ToolSpec {
         governance: if read_only {
             GovernanceClass::Plain
         } else {
-            GovernanceClass::Approval
+            GovernanceClass::Guardian
         },
         executor: ExecutorKind::Client,
     }

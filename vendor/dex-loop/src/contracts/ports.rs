@@ -189,14 +189,17 @@ pub trait Model: Send + Sync {
 }
 
 /// Which governance a tool falls under. Read by `Tools::policy`, not by the
-/// engine.
+/// engine. No class waits for a person (AGENTS.md, "Agents do the work"):
+/// `Guardian`, the highest, runs on submit after an independent review that
+/// blocks only an action that does not match the person's intent. Only a
+/// customer's own policy can ask for an approval, and that is a policy
+/// verdict, not a class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GovernanceClass {
     Plain,
     Guardrails,
     Guardian,
-    Approval,
 }
 
 /// Where a call runs. The engine only distinguishes `User`: those calls are

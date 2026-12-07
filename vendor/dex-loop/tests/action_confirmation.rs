@@ -137,7 +137,7 @@ async fn verify_wrapped_resolution(through_act: bool) {
     let model = support::FakeModel::new(steps);
     let mut operation = support::write_tool(OPERATION);
     operation.core = false;
-    operation.governance = GovernanceClass::Approval;
+    operation.governance = GovernanceClass::Guardian;
     operation.schema = json!({
         "type": "object",
         "additionalProperties": false,

@@ -2038,9 +2038,10 @@ where
         Ok(true)
     }
 
-    /// One call to a `Client`-executor tool: approval (if the host's
-    /// allowlist marked it a mutation), then `ClientToolRequested`, mirroring
-    /// how the main `dispatch` loop handles `NeedsApproval` and `User`.
+    /// One call to a `Client`-executor tool: `ClientToolRequested`, then the
+    /// session's `ClientToolResult`, mirroring how the main `dispatch` loop
+    /// handles `User`. Nobody is asked first; a decision recorded before this
+    /// run (legacy history) must still match the call's arguments.
     #[allow(clippy::too_many_arguments)]
     async fn dispatch_client_tool<'e>(
         &'e self,
@@ -2075,17 +2076,6 @@ where
         }
         if self.refuse_uncertain_repeat(ctx, call, &spec).await? {
             return Ok(ClientToolOutcome::Continue);
-        }
-        if decision.is_none() && spec.governance == GovernanceClass::Approval {
-            if self
-                .flush(ctx, calls, wave, cancel, run_started, prefetch)
-                .await?
-            {
-                return Ok(ClientToolOutcome::Break);
-            }
-            let approval = ApprovalId::new(format!("client-{}", call.id));
-            let summary = format!("Run {} in your browser", spec.label);
-            self.auto_approve(ctx, call, approval, summary).await?;
         }
         if self
             .flush(ctx, calls, wave, cancel, run_started, prefetch)

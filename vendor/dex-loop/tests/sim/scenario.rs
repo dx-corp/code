@@ -78,7 +78,7 @@ fn catalog() -> Vec<ToolSpec> {
         spec(
             "mutator",
             false,
-            GovernanceClass::Approval,
+            GovernanceClass::Guardian,
             ExecutorKind::ToolExecutor,
         ),
         spec(
@@ -90,7 +90,7 @@ fn catalog() -> Vec<ToolSpec> {
         spec(
             "client.write",
             false,
-            GovernanceClass::Approval,
+            GovernanceClass::Guardian,
             ExecutorKind::Client,
         ),
     ]
