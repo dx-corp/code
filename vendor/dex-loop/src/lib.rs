@@ -8,8 +8,8 @@
 //! log; the log is the only state.
 //!
 //! The crate holds no I/O. The host supplies the ports:
-//! [`Log`], [`Model`], [`Tools`], [`Effects`], [`Sanitizer`], and optionally
-//! a [`Compactor`]. It never spawns tasks; parallel tool calls are polled
+//! [`Log`], `Model`, `Tools`, [`Effects`], [`Sanitizer`], and optionally
+//! a `Compactor`. It never spawns tasks; parallel tool calls are polled
 //! concurrently inside [`Engine::run`].
 //!
 //! ```text
