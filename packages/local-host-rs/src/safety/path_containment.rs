@@ -528,22 +528,23 @@ pub fn has_path_traversal(path: &str) -> bool {
         .any(|component| matches!(component, std::path::Component::ParentDir))
 }
 
+/// Ordinary workspace used by path and firewall tests, including on system-rooted CI hosts.
+#[cfg(test)]
+pub(super) fn workspace_root() -> PathBuf {
+    #[cfg(windows)]
+    {
+        std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir().join("composer-workspace"))
+    }
+    #[cfg(not(windows))]
+    {
+        PathBuf::from("/workspace/composer-workspace")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
-
-    fn workspace_root() -> PathBuf {
-        #[cfg(windows)]
-        {
-            std::env::current_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("composer-workspace"))
-        }
-        #[cfg(not(windows))]
-        {
-            PathBuf::from("/workspace/composer-workspace")
-        }
-    }
 
     fn system_path_sample() -> PathBuf {
         system_paths().into_iter().next().unwrap_or_else(|| {
