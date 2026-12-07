@@ -2,9 +2,9 @@
 //!
 //! Two tools, standing in for `local-host-rs`'s much larger registry
 //! (`packages/local-host-rs/src/tools/`): one read (`fs.read_file`) and one
-//! mutation in the `Approval` governance class (`fs.write_file`), which the
-//! headless host allows without a prompt. A real cutover ports the
-//! rest of that registry the same way — each tool becomes a `ToolSpec` plus
+//! workspace write (`fs.write_file`), which this host allows without a prompt.
+//! A real cutover ports the rest of that registry the same way — each tool
+//! becomes a `ToolSpec` plus
 //! a `run` arm, and `NativeHost::requires_approval`'s per-call decision
 //! becomes this module's `policy` — not a rewrite of the tools themselves.
 
@@ -60,7 +60,7 @@ fn catalog() -> Vec<ToolSpec> {
             }),
             read_only: false,
             core: true,
-            governance: GovernanceClass::Approval,
+            governance: GovernanceClass::Plain,
             executor: ExecutorKind::InProcess,
         },
     ]
@@ -170,13 +170,7 @@ impl Tools for LocalTools {
             .collect()
     }
 
-    async fn policy(&self, _ctx: &Context, call: &ProposedCall) -> Verdict {
-        // Maestro turns are headless: no human approves a tool call, so this
-        // host never returns `NeedsApproval`. An `Approval`-class tool (the
-        // mutation `fs.write_file`) is allowed outright; its
-        // `ToolStarted`/`ToolFinished` pair in the log is the audit record.
-        // A hard deny would be `Verdict::Deny`; no local tool has one today.
-        let _ = call;
+    async fn policy(&self, _ctx: &Context, _call: &ProposedCall) -> Verdict {
         Verdict::Allow
     }
 

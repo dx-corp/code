@@ -150,9 +150,6 @@ pub enum Exit {
 
 /// What `dispatch_client_tool` did with the call it was given.
 enum ClientToolOutcome {
-    /// Resolved without effect (denied, mismatched digest): the loop over
-    /// calls continues.
-    Continue,
     /// The pending wave was flushed and an interrupt arrived: the loop over
     /// calls stops early, same as the other `flush`-checking branches.
     Break,
@@ -160,10 +157,10 @@ enum ClientToolOutcome {
     Exit(Exit),
 }
 
-/// The current client call and any decision recorded before this run.
+/// The client call the policy step admitted, and the label its request shows.
 struct ClientCall<'a> {
     proposal: &'a ProposedCall,
-    decision: Option<Decision>,
+    label: &'a str,
 }
 
 /// One result of racing the model stream against `cancel`, the wall budget
@@ -1710,33 +1707,6 @@ where
                 self.finish(ctx, call, ToolResult::error(reason)).await?;
                 continue;
             }
-            // Client-executor tools are not in `self.tools`'s catalog and
-            // carry their own governance (set by the host's allowlist when
-            // it resolved the client's declaration), so they skip
-            // `Tools::policy`: that port models the registry's grants,
-            // guardrails and guardian, none of which apply to a tool an
-            // ephemeral client session declared for this turn only.
-            if spec.executor == ExecutorKind::Client {
-                match self
-                    .dispatch_client_tool(
-                        ctx,
-                        &calls,
-                        &mut wave,
-                        cancel,
-                        run_started,
-                        prefetch,
-                        ClientCall {
-                            proposal: call,
-                            decision,
-                        },
-                    )
-                    .await?
-                {
-                    ClientToolOutcome::Continue => continue,
-                    ClientToolOutcome::Break => break,
-                    ClientToolOutcome::Exit(exit) => return Ok(Some(exit)),
-                }
-            }
             if call.tool.as_str() == crate::GRC_GRAPH_TOOL_NAME
                 && let Err(reason) = crate::grc_context::admission(ctx, call)
             {
@@ -1847,6 +1817,32 @@ where
                         .await?;
                 }
                 _ => {}
+            }
+
+            // A client-executed tool (a page script, a page capture) runs in
+            // the person's own browser, but it passed the same policy step
+            // above as every other call: grants, owner policy and, for a
+            // change, the guardian's background review. Only then is it
+            // handed to the client session.
+            if spec.executor == ExecutorKind::Client {
+                match self
+                    .dispatch_client_tool(
+                        ctx,
+                        &calls,
+                        &mut wave,
+                        cancel,
+                        run_started,
+                        prefetch,
+                        ClientCall {
+                            proposal: call,
+                            label: &spec.label,
+                        },
+                    )
+                    .await?
+                {
+                    ClientToolOutcome::Break => break,
+                    ClientToolOutcome::Exit(exit) => return Ok(Some(exit)),
+                }
             }
 
             if spec.executor == ExecutorKind::User {
@@ -2055,28 +2051,8 @@ where
     ) -> Result<ClientToolOutcome, Fenced> {
         let ClientCall {
             proposal: call,
-            decision,
+            label,
         } = client_call;
-        let Some(spec) = self.offered_spec(ctx, &call.tool) else {
-            self.finish(ctx, call, self.unknown_tool(&call.tool))
-                .await?;
-            return Ok(ClientToolOutcome::Continue);
-        };
-        if let Some(decision) = decision.as_ref() {
-            if decision.args_digest != call.args_digest {
-                self.finish(ctx, call, ToolResult::error(APPROVAL_MISMATCH))
-                    .await?;
-                return Ok(ClientToolOutcome::Continue);
-            }
-            if !decision.approved {
-                self.finish(ctx, call, ToolResult::error(APPROVER_DECLINED))
-                    .await?;
-                return Ok(ClientToolOutcome::Continue);
-            }
-        }
-        if self.refuse_uncertain_repeat(ctx, call, &spec).await? {
-            return Ok(ClientToolOutcome::Continue);
-        }
         if self
             .flush(ctx, calls, wave, cancel, run_started, prefetch)
             .await?
@@ -2090,7 +2066,7 @@ where
                 call: call.id.clone(),
                 tool: call.tool.clone(),
                 args: call.args.clone(),
-                label: spec.label.clone(),
+                label: label.to_owned(),
                 principal: call.principal.clone(),
                 target_session: call.principal.to_string(),
                 deadline_ms,

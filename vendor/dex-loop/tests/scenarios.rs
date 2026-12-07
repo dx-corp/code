@@ -1782,6 +1782,42 @@ async fn headless_turn_requests_a_mutating_client_tool_without_asking() {
     assert_eq!(ctx, log.rehydrate());
 }
 
+/// A page script or page capture runs in the person's own browser, but it
+/// passes the same policy step as every other change first: the background
+/// review that blocks it never lets it reach the client session.
+#[tokio::test]
+async fn a_client_tool_the_review_blocks_never_reaches_the_client() {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![call(
+            "javascript_repl",
+            json!({"code": "document.forms[0].submit()"}),
+        )],
+        vec![text("blocked")],
+    ]);
+    let tools = FakeTools::new(vec![client_executed_tool("javascript_repl", false)]).verdict(
+        "javascript_repl",
+        Verdict::Deny("The action is outside the accepted task.".into()),
+    );
+    let engine = engine(&log, &model, &tools, budget());
+    let mut ctx = log.start_turn("t1", "read the page title");
+    assert_eq!(
+        engine.run(&mut ctx, &CancellationToken::new()).await,
+        Ok(Exit::Done)
+    );
+    assert_eq!(tools.policy_checks().len(), 1, "the call was reviewed");
+    assert!(
+        !log.events()
+            .iter()
+            .any(|event| matches!(event, Event::ClientToolRequested { .. }))
+    );
+    assert_eq!(
+        view(&model.seen()[1])[2..],
+        strings(&["tool:t1-1-0:err:denied: The action is outside the accepted task."])
+    );
+    assert_eq!(ctx, log.rehydrate());
+}
+
 // 11. Compaction is an event, applied before the model call, and rehydration
 // applies it the same way.
 #[tokio::test]
