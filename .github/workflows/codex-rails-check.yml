@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   validate:
-    uses: dx-corp/.github/.github/workflows/codex-rails-check.yml@7c84584083404b2f9da1b08c20d208db84b70040
+    uses: dx-corp/.github/.github/workflows/codex-rails-check.yml@e26c3e5531cac22ed27389c2b81915cf1ac1031d
     with:
       require_agents: true
       runner_label: ${{ vars.PUBLIC_PR_VALIDATION_RUNNER || 'ubuntu-latest' }}
