@@ -469,7 +469,7 @@ pub fn model_for_tier(tier: ModelTier, provider: ModelProvider) -> &'static str 
         (ModelTier::Opus, ModelProvider::OpenAiCodex) => D::OpenAiCodex.id(),
         (ModelTier::Opus, ModelProvider::Google) => D::GoogleFlagship.id(),
         (ModelTier::Sonnet, ModelProvider::Anthropic) => D::AnthropicBalanced.id(),
-        (ModelTier::Sonnet, ModelProvider::OpenAi) => "gpt-4o",
+        (ModelTier::Sonnet, ModelProvider::OpenAi) => "gpt-5.4",
         (ModelTier::Sonnet, ModelProvider::OpenAiCodex) => D::OpenAiCodex.id(),
         (ModelTier::Sonnet, ModelProvider::Google) => D::GoogleBalanced.id(),
         (ModelTier::Haiku, ModelProvider::Anthropic) => D::AnthropicFast.id(),

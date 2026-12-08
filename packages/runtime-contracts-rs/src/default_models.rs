@@ -56,7 +56,7 @@ impl DefaultModel {
             Self::AnthropicReasoning => "claude-fable-5-1",
             Self::OpenAiFlagship => "gpt-6-astra",
             Self::OpenAiBalanced => "gpt-5.6",
-            Self::OpenAiFast => "gpt-4o-mini",
+            Self::OpenAiFast => "gpt-5.4-mini",
             Self::OpenAiCodex => "gpt-5.6",
             Self::GoogleFlagship => "gemini-3.1-pro-preview",
             Self::GoogleBalanced => "gemini-flash-latest",

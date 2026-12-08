@@ -960,6 +960,11 @@ async function main() {
 	}
 
 	backfillMissingCosts(models);
+	for (let index = models.length - 1; index >= 0; index -= 1) {
+		if (models[index].id.startsWith("~") && models[index].cost === undefined) {
+			models.splice(index, 1);
+		}
+	}
 	dropUnreachableContextTiers(models);
 
 	const corrections = loadVendorCorrections(args.vendorCorrections);
