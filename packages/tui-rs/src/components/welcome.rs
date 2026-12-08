@@ -151,7 +151,12 @@ impl WelcomeScreen {
             + u16::from(self.model.is_some())
             + u16::from(self.session_id.is_some())
             + 1;
-        let brand_height = area.height.saturating_sub(reserved_rows);
+        // Under the art width the brand block is its title and hint alone.
+        let brand_height = if super::deixic_logo::shows_mark(area.width) {
+            area.height.saturating_sub(reserved_rows)
+        } else {
+            0
+        };
         let mut lines = super::deixic_logo::welcome_content_lines(brand_height, false);
         // An empty session is ready, even when decorative motion is enabled.
         lines.push(

@@ -20,8 +20,9 @@ use std::time::Duration;
 
 use dex_loop::{
     Budget, CODEMODE, CancellationToken, Context, Engine, Event, Exit, Lexicon, Model, ModelChunk,
-    ModelError, Outcome, Output, PrincipalId, ProposedCall, TOOLS_CALL, TOOLS_SEARCH, ThreadId,
-    ToolName, ToolResult, ToolSpec, ToolWrapper, Tools, Verdict, WrapperRoute, model_tool_name,
+    ModelError, Outcome, Output, OutputRef, PrincipalId, ProposedCall, TOOLS_CALL, TOOLS_SEARCH,
+    ThreadId, ToolName, ToolResult, ToolSpec, ToolWrapper, Tools, Verdict, WrapperRoute,
+    model_tool_name,
 };
 use futures_util::{Stream, stream};
 use serde_json::{Value, json};
@@ -126,6 +127,9 @@ impl Tools for ReplayTools {
     }
     async fn policy(&self, ctx: &Context, call: &ProposedCall) -> Verdict {
         self.inner.policy(ctx, call).await
+    }
+    fn repeat_is_duplicate(&self, name: &ToolName) -> bool {
+        self.inner.repeat_is_duplicate(name)
     }
     async fn run(
         &self,
@@ -351,7 +355,19 @@ impl Turn {
 /// tool the model finds tools with name `search`.
 fn dex_search_wrapper() -> ToolWrapper {
     ToolWrapper {
-        spec: read_tool("search"),
+        // Production's guidance for finding tools by `query` alone
+        // (`dex_tools::wrappers`), which a script's declaration drops.
+        spec: ToolSpec {
+            description: "Find what this conversation needs. Pass `scope` to look in one place, or only `query` to find tools.\n\nWith only `query`: Find tools this conversation does not have yet.\n\nWith `scope` records: Search records.".into(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "scope": {"type": "string", "description": "Where to look. Omit to find tools by query."},
+                    "query": {"type": "string", "description": "Keywords to match in a scope; with no scope, what you need to do."},
+                },
+            }),
+            ..read_tool("search")
+        },
         routes: vec![WrapperRoute {
             field: "query".into(),
             value: None,
@@ -599,6 +615,242 @@ async fn a_refused_top_level_tools_call_costs_one_step() {
     }
 }
 
+/// Production, 7 days to 2026-11-21: 38 of 38 top-level `tools.call` calls
+/// failed, most naming one of Dex's own tools (`dex_search`, `tools_search`,
+/// `search`, `run`, `call`). The refusal said "use search", which the model
+/// did through `call` again. A call naming a declared tool now runs as that
+/// tool, first time, with or without the host's search wrapper.
+#[tokio::test]
+async fn a_call_naming_one_of_dex_s_own_tools_runs_as_that_tool() {
+    fn search_named(seen: &Seen, name: &str) -> Vec<ModelChunk> {
+        match seen.call {
+            1 => vec![tool_call(
+                TOOLS_CALL,
+                json!({"name": name, "arguments": {"query": "crm lookup"}}),
+            )],
+            _ => answer("done"),
+        }
+    }
+    const PLANS: [(&str, Plan); 4] = [
+        ("dex_search", |seen| search_named(seen, "dex_search")),
+        ("tools_search", |seen| search_named(seen, "tools_search")),
+        ("search", |seen| search_named(seen, "search")),
+        ("tools.search", |seen| search_named(seen, "tools.search")),
+    ];
+    for tools in [catalog(), catalog().wrappers(vec![dex_search_wrapper()])] {
+        for (name, plan) in PLANS {
+            let turn = Replay::new(BAG_VENTURES, tools.clone(), plan).run().await;
+
+            assert_eq!(turn.exit, Exit::Done, "{name}");
+            let calls = turn.model_tool_calls();
+            assert_eq!(calls.len(), 1, "{name}");
+            assert_eq!(calls[0].tool, TOOLS_SEARCH, "{name}");
+            assert_eq!(
+                calls[0].outcome,
+                Outcome::Succeeded,
+                "{name}: {}",
+                calls[0].text
+            );
+        }
+    }
+    // `call` naming `call` (or its registry name) runs the call it wraps.
+    fn call_named(seen: &Seen, name: &str) -> Vec<ModelChunk> {
+        match seen.call {
+            1 => vec![tool_call(
+                TOOLS_CALL,
+                json!({"name": name, "arguments": {"name": "lookup", "arguments": {"key": "bag"}}}),
+            )],
+            _ => answer("done"),
+        }
+    }
+    const CALL_PLANS: [Plan; 2] = [
+        |seen| call_named(seen, "call"),
+        |seen| call_named(seen, TOOLS_CALL),
+    ];
+    for plan in CALL_PLANS {
+        let turn = Replay::new(BAG_VENTURES, catalog(), plan).run().await;
+        let calls = turn.model_tool_calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].tool, "lookup");
+        assert_eq!(calls[0].outcome, Outcome::Succeeded);
+        assert_eq!(turn.owner_runs(), 1);
+    }
+}
+
+/// Production 2026-11-21, turn operating_turn_c812b512: the model sent its
+/// script through `call` as `{name: "run", arguments: {code}}` and was told
+/// "unknown tool: run". `call` naming `run` runs the script.
+#[tokio::test]
+async fn a_call_naming_run_runs_the_script() {
+    let turn = Replay::new(BAG_VENTURES, catalog(), |seen| match seen.call {
+        1 => vec![tool_call(
+            TOOLS_CALL,
+            json!({"name": "run", "arguments": {"code": "return await tools.lookup({key: 'bag'});"}}),
+        )],
+        _ => answer("done"),
+    })
+    .run()
+    .await;
+
+    assert_eq!(turn.exit, Exit::Done);
+    let calls = turn.model_tool_calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].tool, CODEMODE);
+    assert_eq!(calls[0].outcome, Outcome::Succeeded, "{}", calls[0].text);
+    assert_eq!(turn.owner_runs(), 1);
+}
+
+/// Production, 7 days to 2026-11-21: 83 of 110 failed scripts threw "not a
+/// function" calling Dex's own tool names inside the script. `tools.call`
+/// in a script runs the tool it names, recorded as that tool.
+#[tokio::test]
+async fn a_script_calls_a_tool_through_tools_call() {
+    let turn = Replay::new(BAG_VENTURES, catalog(), |seen| match seen.call {
+        1 => vec![script(
+            "const r = await tools.call({name: 'lookup', arguments: {key: 'bag'}}); text(JSON.stringify(r));",
+        )],
+        _ => answer("done"),
+    })
+    .run()
+    .await;
+
+    assert_eq!(turn.exit, Exit::Done);
+    let script = &turn.model_tool_calls()[0];
+    assert_eq!(script.tool, CODEMODE);
+    assert_eq!(script.outcome, Outcome::Succeeded, "{}", script.text);
+    let nested: Vec<_> = turn
+        .finished()
+        .into_iter()
+        .filter(|call| call.nested())
+        .collect();
+    assert_eq!(nested.len(), 1);
+    assert_eq!(nested[0].tool, "lookup");
+    assert_eq!(nested[0].outcome, Outcome::Succeeded);
+    assert_eq!(turn.owner_runs(), 1);
+}
+
+/// #24866 review: a script's own `call` replaced the VM helper and took only
+/// `{name, arguments}`. Every form the helper takes reaches the named tool.
+#[tokio::test]
+async fn a_script_s_tools_call_keeps_every_argument_form() {
+    const FORMS: [(&str, Plan); 4] = [
+        ("positional", |seen| {
+            nested_lookup(seen, "tools.call('lookup', {key: 'bag'})")
+        }),
+        ("tool and args", |seen| {
+            nested_lookup(seen, "tools.call({tool: 'lookup', args: {key: 'bag'}})")
+        }),
+        ("name and input", |seen| {
+            nested_lookup(seen, "tools.call({name: 'lookup', input: {key: 'bag'}})")
+        }),
+        ("no arguments", |seen| {
+            nested_lookup(seen, "tools.call('lookup')")
+        }),
+    ];
+    fn nested_lookup(seen: &Seen, call: &str) -> Vec<ModelChunk> {
+        match seen.call {
+            1 => vec![script(&format!("text(JSON.stringify(await {call}));"))],
+            _ => answer("done"),
+        }
+    }
+    for (form, plan) in FORMS {
+        let turn = Replay::new(BAG_VENTURES, catalog(), plan).run().await;
+        let script = &turn.model_tool_calls()[0];
+        assert_eq!(
+            script.outcome,
+            Outcome::Succeeded,
+            "{form}: {}",
+            script.text
+        );
+        let nested: Vec<_> = turn
+            .finished()
+            .into_iter()
+            .filter(|call| call.nested())
+            .collect();
+        assert_eq!(nested.len(), 1, "{form}");
+        assert_eq!(nested[0].tool, "lookup", "{form}");
+        assert_eq!(nested[0].outcome, Outcome::Succeeded, "{form}");
+        assert_eq!(turn.owner_runs(), 1, "{form}");
+    }
+}
+
+/// #24866 review: with `act` declared, `tools.call` in a script sent an
+/// admitted change to the conversational preview and refused it, while
+/// `tools.update(...)` ran. Both run the change under its own policy.
+#[tokio::test]
+async fn a_script_s_tools_call_runs_an_admitted_change() {
+    let tools = FakeTools::new(vec![read_tool("lookup"), write_tool("update")]).with_act();
+    let turn = Replay::new(BAG_VENTURES, tools, |seen| match seen.call {
+        1 => vec![script(
+            "text(JSON.stringify(await tools.call({name: 'update', arguments: {key: 'bag'}})));",
+        )],
+        _ => answer("done"),
+    })
+    .run()
+    .await;
+
+    let script = &turn.model_tool_calls()[0];
+    assert_eq!(script.outcome, Outcome::Succeeded, "{}", script.text);
+    let nested: Vec<_> = turn
+        .finished()
+        .into_iter()
+        .filter(|call| call.nested())
+        .collect();
+    assert_eq!(nested.len(), 1);
+    assert_eq!(nested[0].tool, "update");
+    assert_eq!(nested[0].outcome, Outcome::Succeeded, "{}", nested[0].text);
+    assert_eq!(turn.owner_runs(), 1);
+}
+
+/// #24866 review: a script's `search` offered finding tools with only
+/// `query`, a route a script is refused. Its script declaration and the
+/// refusal now both say to search outside the script.
+#[tokio::test]
+async fn a_script_s_search_says_finding_tools_is_done_outside_the_script() {
+    let turn = Replay::new(
+        BAG_VENTURES,
+        catalog().wrappers(vec![dex_search_wrapper()]),
+        |seen| match seen.call {
+            1 => vec![script(
+                "text(JSON.stringify(searchTools('search'))); text(JSON.stringify(getToolSchema('search'))); text(describeTool('search')); try { await tools.search({query: 'investor crm'}); } catch (error) { text(String(error)); }",
+            )],
+            _ => answer("done"),
+        },
+    )
+    .run()
+    .await;
+
+    let script = &turn.model_tool_calls()[0];
+    let declared = "In a script, pass `scope`";
+    let refused = "not available in a script";
+    assert!(script.text.contains(declared), "{}", script.text);
+    // The note leads the declaration, so it shows in searchTools' bounded
+    // description and in describeTool, and once more as the refusal.
+    assert_eq!(script.text.matches(refused).count(), 3, "{}", script.text);
+    assert!(
+        script
+            .text
+            .contains(&format!("Error: \"{declared}. Finding tools")),
+        "the refusal is the note: {}",
+        script.text
+    );
+    // Nothing in the script's declaration still offers the refused route.
+    for offer in [
+        "only `query` to find tools",
+        "With only `query`",
+        "Omit to find tools",
+        "with no scope",
+    ] {
+        assert!(!script.text.contains(offer), "{offer}: {}", script.text);
+    }
+    assert!(
+        script.text.contains("With `scope` records"),
+        "{}",
+        script.text
+    );
+    assert_eq!(turn.owner_runs(), 0);
+}
+
 /// A model that repeats the refused call is stopped after three, not at the
 /// step cap, and no owner ever runs.
 #[tokio::test]
@@ -647,6 +899,74 @@ async fn repeated_identical_failed_calls_stall_and_answer() {
         turn.owner_runs(),
         3,
         "the refused call never reached the owner"
+    );
+}
+
+/// Production 2026-11-22, turn channel_turn_5c09f82c: after one successful
+/// `slack.react`, the model reacted with the same emoji again every few
+/// seconds until the step budget. A change made once in a turn is answered
+/// "already done" without running again, and the second such answer ends
+/// the tool calls: the next model call offers none and answers.
+#[tokio::test]
+async fn a_change_repeated_in_one_turn_runs_once_then_the_turn_answers() {
+    let tools = FakeTools::new(vec![read_tool("lookup"), write_tool("update")])
+        .with_duplicates(&["update"]);
+    let turn = Replay::new(BAG_VENTURES, tools, |_| {
+        vec![tool_call("update", json!({"key": "bag"}))]
+    })
+    .run()
+    .await;
+
+    assert_eq!(turn.exit, Exit::Done);
+    assert_eq!(turn.owner_runs(), 1, "the change ran once");
+    let calls = turn.model_tool_calls();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    for repeat in &calls[1..] {
+        assert_eq!(repeat.outcome, Outcome::Succeeded);
+        assert!(repeat.text.starts_with("already done"), "{}", repeat.text);
+    }
+    let last = turn.seen.last().unwrap();
+    assert!(last.answer_only, "the turn ends on an answer-only call");
+    assert_eq!(turn.model_calls(), 4);
+    assert_eq!(turn.answer(), ANSWER);
+}
+
+/// #24913 review: a check run again after an edit, or a poll of a running
+/// command, is progress. Only a tool the host marks a duplicate when repeated
+/// (a connector write) is answered "already done".
+#[tokio::test]
+async fn a_repeated_write_the_host_does_not_mark_a_duplicate_runs_again() {
+    let tools = FakeTools::new(vec![read_tool("lookup"), write_tool("run_check")]);
+    let turn = Replay::new(BAG_VENTURES, tools, |seen| match seen.call {
+        1 | 2 => vec![tool_call("run_check", json!({"command": "lint"}))],
+        _ => answer("done"),
+    })
+    .run()
+    .await;
+
+    assert_eq!(turn.owner_runs(), 2);
+    assert!(
+        turn.model_tool_calls()
+            .iter()
+            .all(|call| !call.text.starts_with("already done"))
+    );
+}
+
+/// Reads repeat freely: polling the same read is never answered "already
+/// done".
+#[tokio::test]
+async fn a_repeated_read_runs_every_time() {
+    let turn = Replay::new(BAG_VENTURES, catalog(), |seen| match seen.call {
+        1..=3 => vec![tool_call("lookup", json!({"key": "bag"}))],
+        _ => answer("done"),
+    })
+    .run()
+    .await;
+
+    assert!(
+        turn.model_tool_calls()
+            .iter()
+            .all(|call| !call.text.starts_with("already done"))
     );
 }
 
@@ -838,4 +1158,230 @@ async fn business_object_writes_needing_approval_return_one_confirmation() {
         confirmations[0].text
     );
     assert!(turn.seen.iter().all(|seen| seen.recovery.is_none()));
+}
+
+// ----------------------------- 8. A reaction repeated after a restart
+
+// Production 2026-11-22, Slack turn channel_turn_…d632bb1f: a rollout cut the
+// turn off and it resumed on a new pod. The model then called `slack.react`
+// with the same arguments every ~8 s. The guardian's verdict was unusable
+// twice (the call was denied closed), then nine calls ran and succeeded, each
+// returning a fresh stored reference, so the stall guard saw new output every
+// time. The turn ended only when the model chose to answer.
+
+/// `slack.react` as production ran it: the policy check is unavailable for
+/// the first two calls, then allows; every run returns a new stored
+/// reference. With `fence_on_first_run` the process loses the thread right
+/// after the first reaction lands, before its result reaches the log, as a
+/// rollout does.
+#[derive(Clone)]
+struct ReactTools {
+    inner: FakeTools,
+    checks: Arc<Mutex<u32>>,
+    fence_on_first_run: Option<support::FakeLog>,
+}
+
+const REACT: &str = "slack.react";
+
+impl ReactTools {
+    fn new(fence_on_first_run: Option<support::FakeLog>) -> Self {
+        Self {
+            // A reaction is a connector write: the host marks its repeat a
+            // duplicate, as dex-tools does.
+            inner: FakeTools::new(vec![write_tool(REACT)]).with_duplicates(&[REACT]),
+            checks: Arc::default(),
+            fence_on_first_run,
+        }
+    }
+}
+
+impl Tools for ReactTools {
+    fn catalog(&self) -> &[ToolSpec] {
+        self.inner.catalog()
+    }
+    fn wrappers(&self) -> &[ToolWrapper] {
+        Tools::wrappers(&self.inner)
+    }
+    async fn search(&self, principal: &PrincipalId, query: &str) -> Vec<ToolName> {
+        self.inner.search(principal, query).await
+    }
+    async fn policy(&self, _: &Context, _: &ProposedCall) -> Verdict {
+        let mut checks = self.checks.lock().unwrap_or_else(PoisonError::into_inner);
+        *checks += 1;
+        if *checks <= 2 {
+            Verdict::Deny("guardian is unavailable".into())
+        } else {
+            Verdict::Allow
+        }
+    }
+    fn repeat_is_duplicate(&self, name: &ToolName) -> bool {
+        self.inner.repeat_is_duplicate(name)
+    }
+    async fn run(
+        &self,
+        thread: &ThreadId,
+        call: &ProposedCall,
+        cancel: &CancellationToken,
+    ) -> ToolResult {
+        self.inner.run(thread, call, cancel).await;
+        let runs = self.inner.runs().len();
+        if runs == 1
+            && let Some(log) = &self.fence_on_first_run
+        {
+            log.fence_after(0);
+        }
+        ToolResult::stored(OutputRef::new(format!("out_{runs}")), None)
+    }
+}
+
+/// The model of the incident: it reacts on every call that offers tools.
+fn react_every_time(_: &Seen) -> Vec<ModelChunk> {
+    vec![tool_call(REACT, json!({"channel": "C1", "emoji": "eyes"}))]
+}
+
+async fn react_turn(
+    engine_tools: ReactTools,
+    log: &support::FakeLog,
+    effects: &FakeEffects,
+    model: &ScriptedModel,
+) -> Exit {
+    let engine = Engine::new(
+        log.clone(),
+        model.clone(),
+        engine_tools,
+        effects.clone(),
+        Lexicon::default(),
+        Budget {
+            max_steps: 60,
+            wall: Duration::from_secs(60),
+            ..Budget::default()
+        },
+    );
+    let mut ctx = log.rehydrate();
+    engine
+        .run(&mut ctx, &CancellationToken::new())
+        .await
+        .unwrap_or(Exit::Failed)
+}
+
+/// The whole production shape: two denied checks, then one reaction whose
+/// result is a fresh stored reference, then repeats. The repeats are
+/// answered "already done" without running, and the turn answers long
+/// before its 60-step budget.
+#[tokio::test]
+async fn a_repeated_reaction_runs_once_and_the_turn_answers() {
+    let log = support::FakeLog::default();
+    log.start_turn("t1", "react to this message");
+    let model = ScriptedModel {
+        plan: react_every_time,
+        seen: Arc::default(),
+    };
+    let tools = ReactTools::new(None);
+
+    let exit = react_turn(tools.clone(), &log, &FakeEffects::default(), &model).await;
+
+    assert_eq!(exit, Exit::Done);
+    assert_eq!(tools.inner.runs().len(), 1, "one reaction");
+    let seen = model.seen.lock().unwrap_or_else(PoisonError::into_inner);
+    // Two denied checks, the reaction, two "already done" answers and the
+    // answer-only call.
+    assert_eq!(seen.len(), 6);
+    assert!(seen.last().is_some_and(|seen| seen.answer_only));
+    let succeeded: Vec<Output> = log
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::ToolFinished {
+                outcome: Outcome::Succeeded,
+                output,
+                ..
+            } => Some(output),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(succeeded[0], Output::Ref(OutputRef::new("out_1")));
+    assert_eq!(succeeded.len(), 3, "{succeeded:?}");
+    assert!(
+        succeeded[1..]
+            .iter()
+            .all(|output| matches!(output, Output::Text(text) if text.starts_with("already done"))),
+        "{succeeded:?}"
+    );
+    assert!(matches!(log.events().last(), Some(Event::Final { text, .. }) if text == ANSWER));
+}
+
+/// A model that alternates two calls whose results never change makes no
+/// progress, though neither call repeats back to back: three such calls end
+/// the turn with an answer, before the stall guard (which counts only
+/// identical calls in a row) or the budget.
+#[tokio::test]
+async fn alternating_calls_that_add_nothing_end_the_turn() {
+    let turn = Replay::new(BAG_VENTURES, catalog(), |seen| {
+        let key = if seen.call % 2 == 0 { "b" } else { "a" };
+        vec![tool_call("lookup", json!({"key": key}))]
+    })
+    .run()
+    .await;
+
+    assert_eq!(turn.exit, Exit::Done);
+    // a, b (new), then a, b, a add nothing; the sixth call answers.
+    assert_eq!(turn.model_calls(), 6);
+    let last = turn.seen.last().unwrap();
+    assert!(last.answer_only);
+    assert!(
+        last.recovery
+            .as_deref()
+            .is_some_and(|text| text.contains("added nothing new")),
+        "{:?}",
+        last.recovery
+    );
+    assert_eq!(turn.answer(), ANSWER);
+}
+
+/// The rollout lands right after the reaction ran and before its result was
+/// logged. The new process adopts the recorded result instead of reacting
+/// again, and every later proposal is a repeat: still one reaction.
+#[tokio::test]
+async fn a_reaction_cut_off_by_a_restart_is_not_repeated() {
+    let log = support::FakeLog::default();
+    log.start_turn("t1", "react to this message");
+    let model = ScriptedModel {
+        plan: react_every_time,
+        seen: Arc::default(),
+    };
+    let first = ReactTools::new(Some(log.clone()));
+    // The effect ledger outlives the process, as production's does.
+    let effects = FakeEffects::default();
+
+    let cut = react_turn(first.clone(), &log, &effects, &model).await;
+    assert_eq!(cut, Exit::Failed, "the old process lost the thread");
+    assert_eq!(first.inner.runs().len(), 1);
+
+    log.fence_after(usize::MAX);
+    let second = ReactTools {
+        fence_on_first_run: None,
+        ..first.clone()
+    };
+    let exit = react_turn(second, &log, &effects, &model).await;
+
+    assert_eq!(exit, Exit::Done);
+    assert_eq!(
+        first.inner.runs().len(),
+        1,
+        "no second reaction after resume"
+    );
+    let adopted = log.events().into_iter().find_map(|event| match event {
+        Event::ToolFinished {
+            outcome: Outcome::Succeeded,
+            output,
+            ..
+        } => Some(output),
+        _ => None,
+    });
+    assert_eq!(
+        adopted,
+        Some(Output::Ref(OutputRef::new("out_1"))),
+        "the resumed turn adopted the recorded result"
+    );
+    assert!(matches!(log.events().last(), Some(Event::Final { .. })));
 }

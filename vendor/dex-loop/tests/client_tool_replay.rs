@@ -59,6 +59,7 @@ fn log_up_to_model_step(log: &FakeLog, call: &ProposedCall) {
         voice: None,
         approval_mode: dex_loop::ApprovalMode::Interactive,
         page: None,
+        specialist_profile: None,
         asker: None,
     });
     log.host_append(Event::StepStarted {
@@ -380,7 +381,10 @@ async fn interrupting_a_turn_parked_on_a_client_tool_ends_it_promptly() {
     );
     log_up_to_model_step(&log, &call);
     log.host_append(requested(&call, now_ms() + 60_000));
-    log.host_append(Event::Interrupt { principal: alice() });
+    log.host_append(Event::Interrupt {
+        principal: alice(),
+        turn: None,
+    });
 
     let model = FakeModel::new(vec![]);
     let tools = FakeTools::new(vec![client_executed_tool("browser.read_tab", true)]);

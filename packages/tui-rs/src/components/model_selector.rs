@@ -1354,14 +1354,14 @@ mod tests {
     #[test]
     fn duplicate_google_and_vertex_rows_keep_provider_qualified_selection() {
         let mut selector = ModelSelector::with_models(vec![
-            test_model("gemini-2.5-pro", "google"),
-            test_model("gemini-2.5-pro", "vertex-ai"),
+            test_model("gemini-3.1-pro-preview", "google"),
+            test_model("gemini-3.1-pro-preview", "vertex-ai"),
         ]);
         selector.show();
 
         assert_eq!(
             selector.confirm().as_deref(),
-            Some("google/gemini-2.5-pro"),
+            Some("google/gemini-3.1-pro-preview"),
             "Enter must preserve the Google route"
         );
 
@@ -1369,7 +1369,7 @@ mod tests {
         selector.move_down();
         assert_eq!(
             selector.confirm().as_deref(),
-            Some("vertex-ai/gemini-2.5-pro"),
+            Some("vertex-ai/gemini-3.1-pro-preview"),
             "Enter must preserve the Vertex route"
         );
     }
@@ -1377,19 +1377,19 @@ mod tests {
     #[test]
     fn ctrl_d_selection_route_preserves_vertex_provider_for_persistence() {
         let mut selector = ModelSelector::with_models(vec![
-            test_model("gemini-2.5-pro", "google"),
-            test_model("gemini-2.5-pro", "vertex-ai"),
+            test_model("gemini-3.1-pro-preview", "google"),
+            test_model("gemini-3.1-pro-preview", "vertex-ai"),
         ]);
         selector.show();
 
         assert_eq!(
             selector.selected_model_id().as_deref(),
-            Some("google/gemini-2.5-pro")
+            Some("google/gemini-3.1-pro-preview")
         );
         selector.move_down();
         assert_eq!(
             selector.selected_model_id().as_deref(),
-            Some("vertex-ai/gemini-2.5-pro")
+            Some("vertex-ai/gemini-3.1-pro-preview")
         );
     }
 
@@ -1415,15 +1415,15 @@ mod tests {
     #[test]
     fn focused_slice_canonicalizes_current_google_and_vertex_aliases() {
         for (current, expected_provider) in [
-            ("vertex-ai/gemini-2.5-pro", "vertex-ai"),
-            ("vertex/gemini-2.5-pro", "vertex-ai"),
-            ("google/gemini-2.5-pro", "google"),
-            ("gemini/gemini-2.5-pro", "google"),
-            ("gemini-2.5-pro", "google"),
+            ("vertex-ai/gemini-3.1-pro-preview", "vertex-ai"),
+            ("vertex/gemini-3.1-pro-preview", "vertex-ai"),
+            ("google/gemini-3.1-pro-preview", "google"),
+            ("gemini/gemini-3.1-pro-preview", "google"),
+            ("gemini-3.1-pro-preview", "google"),
         ] {
             let mut selector = ModelSelector::with_models(vec![
-                test_model("gemini-2.5-pro", "google"),
-                test_model("gemini-2.5-pro", "vertex-ai"),
+                test_model("gemini-3.1-pro-preview", "google"),
+                test_model("gemini-3.1-pro-preview", "vertex-ai"),
             ]);
             selector.set_current_model(Some(current.to_owned()));
             selector.show();
@@ -1498,12 +1498,12 @@ mod tests {
             source: "test".to_owned(),
             detail: None,
         };
-        assert!(selector.set_verification("vertex/gemini-2.5-pro", verification.clone()));
+        assert!(selector.set_verification("vertex/gemini-3.1-pro-preview", verification.clone()));
         assert_eq!(
             selector
                 .models
                 .iter()
-                .find(|model| model.provider == "vertex-ai" && model.id == "gemini-2.5-pro")
+                .find(|model| model.provider == "vertex-ai" && model.id == "gemini-3.1-pro-preview")
                 .map(|model| &model.verification),
             Some(&verification)
         );
@@ -1511,7 +1511,7 @@ mod tests {
             selector
                 .models
                 .iter()
-                .find(|model| model.provider == "google" && model.id == "gemini-2.5-pro")
+                .find(|model| model.provider == "google" && model.id == "gemini-3.1-pro-preview")
                 .map(|model| &model.verification),
             Some(&verification)
         );
@@ -1608,8 +1608,8 @@ mod tests {
     fn slice_catalog() -> Vec<ModelInfo> {
         let mut models = vec![
             test_model("claude-sonnet-4-6", "anthropic"),
-            test_model("gemini-2.5-pro", "google"),
-            test_model("gemini-2.5-pro", "vertex-ai"),
+            test_model("gemini-3.1-pro-preview", "google"),
+            test_model("gemini-3.1-pro-preview", "vertex-ai"),
             test_model("gpt-5.5", "openai"),
             test_model("grok-4.5", "xai"),
         ];
@@ -1642,7 +1642,7 @@ mod tests {
             ids.contains(&"grok-4.5"),
             "current model stays in the slice"
         );
-        for default in ["claude-opus-5-5", "gemini-2.5-pro", "gpt-5.6"] {
+        for default in ["claude-opus-5-5", "gemini-3.1-pro-preview", "gpt-5.6"] {
             assert!(ids.contains(&default), "slice must include {default}");
         }
         assert!(

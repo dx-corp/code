@@ -2,15 +2,17 @@
 
 use super::*;
 
-// A preview runs nothing and returns the plan and its digest. A submit with
-// that digest, after that preview, is the operation itself: the log names the
-// operation, it runs with the previewed arguments, and its own policy
-// applies. A submit with another digest or before the preview, a tools.call
-// to a change, and an act on a read are refused with what to do instead.
+// Dex makes changes itself: a tools.call naming a change runs it directly,
+// under the change's own policy, with no preview required. `act` stays
+// available for when Dex chooses to preview: a preview runs nothing and
+// returns the plan and its digest, and a submit with that digest, after that
+// preview, is the operation itself. A submit with another digest or before
+// the preview, and an act on a read, are refused with what to do instead.
 // `act` is declared after tools.call.
 #[tokio::test]
-async fn a_change_is_previewed_then_submitted_as_the_operation_itself() {
+async fn a_change_runs_directly_through_call_and_act_previews_stay_optional() {
     let args = json!({"key": "acme"});
+    let direct = json!({"key": "acme-direct"});
     let digest = dex_loop::plan_digest(&ToolName::new("crm.update"), &args);
     let log = FakeLog::default();
     let model = FakeModel::new(vec![
@@ -19,9 +21,10 @@ async fn a_change_is_previewed_then_submitted_as_the_operation_itself() {
                 "act",
                 json!({"op": "crm_update", "args": args, "phase": "preview"}),
             ),
+            // Dex makes the change itself: this runs directly.
             call(
                 "tools.call",
-                json!({"name": "crm_update", "arguments": args}),
+                json!({"name": "crm_update", "arguments": direct}),
             ),
             call(
                 "act",
@@ -52,7 +55,8 @@ async fn a_change_is_previewed_then_submitted_as_the_operation_itself() {
         engine.run(&mut ctx, &CancellationToken::new()).await,
         Ok(Exit::Done)
     );
-    assert_eq!(tools.run_ids(), strings(&["t1-2-0"]));
+    assert_eq!(tools.run_ids(), strings(&["t1-1-1", "t1-2-0"]));
+    assert_eq!(tools.run_of(&CallId::new("t1-1-1")).args, direct);
     assert_eq!(tools.run_of(&CallId::new("t1-2-0")).args, args);
     let steps: Vec<Vec<ProposedCall>> = ctx
         .history()
@@ -69,7 +73,7 @@ async fn a_change_is_previewed_then_submitted_as_the_operation_itself() {
     assert!(first.contains("nothing has run"), "{first}");
     assert!(first.contains(&digest), "{first}");
     assert!(
-        first.contains("crm_update changes something; call act"),
+        !first.contains("crm_update changes something; call act"),
         "{first}"
     );
     assert!(first.contains("crm_lookup is a read"), "{first}");
@@ -94,6 +98,55 @@ async fn a_change_is_previewed_then_submitted_as_the_operation_itself() {
         ]
         .map(String::from)
     );
+    assert_eq!(log.rehydrate(), ctx);
+}
+
+// A change Dex found through search (not one of its declared tools) runs
+// directly through tools.call too, with `act` on: the preview is optional,
+// never a gate, and the call is recorded as the change itself under its own
+// policy. Nothing tells the model to preview it first.
+#[tokio::test]
+async fn a_change_found_through_search_runs_directly_with_act_on() {
+    let args = json!({"key": "acme"});
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![call("tools.search", json!({"query": "crm"}))],
+        vec![call(
+            "tools.call",
+            json!({"name": "crm_update", "arguments": args}),
+        )],
+        vec![text("updated")],
+    ]);
+    let found = dex_loop::ToolSpec {
+        core: false,
+        ..write_tool("crm.update")
+    };
+    let tools = FakeTools::new(vec![found])
+        .with_act()
+        .search_result("crm", &["crm.update"]);
+    let engine = engine(&log, &model, &tools, budget());
+    let mut ctx = log.start_turn("t1", "update acme");
+    assert_eq!(
+        engine.run(&mut ctx, &CancellationToken::new()).await,
+        Ok(Exit::Done)
+    );
+    assert!(!model.offered()[0].contains(&"crm.update".to_owned()));
+    assert_eq!(tools.run_ids(), strings(&["t1-2-0"]));
+    assert_eq!(tools.run_of(&CallId::new("t1-2-0")).args, args);
+    let steps: Vec<Vec<ProposedCall>> = ctx
+        .history()
+        .iter()
+        .filter_map(|entry| match &entry.message {
+            dex_loop::Message::Assistant { calls, .. } if !calls.is_empty() => Some(calls.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps[1][0].tool, ToolName::new("crm.update"));
+    let found_hint = view(&model.seen()[1]).join("\n");
+    assert!(!found_hint.contains("preview it with"), "{found_hint}");
+    let after = view(&model.seen()[2]).join("\n");
+    assert!(!after.contains("call act"), "{after}");
+    assert!(!after.contains("not executed"), "{after}");
     assert_eq!(log.rehydrate(), ctx);
 }
 

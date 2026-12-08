@@ -76,7 +76,10 @@ impl Model for ControlDuringRead {
         };
         if first {
             self.log.host_append(if self.interrupt {
-                Event::Interrupt { principal: bob() }
+                Event::Interrupt {
+                    principal: bob(),
+                    turn: None,
+                }
             } else {
                 Event::Steer {
                     principal: bob(),

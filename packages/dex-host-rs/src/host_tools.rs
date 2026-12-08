@@ -257,7 +257,7 @@ impl HostTools {
                 read_only,
                 core: true,
                 governance: if definition.requires_approval {
-                    GovernanceClass::Approval
+                    GovernanceClass::Guardrails
                 } else {
                     GovernanceClass::Plain
                 },
@@ -523,6 +523,7 @@ mod tests {
             .find(|spec| spec.name.as_str() == name)
             .expect("the connected MCP tool is advertised");
         assert_eq!(spec.executor, ExecutorKind::InProcess);
+        assert_eq!(spec.governance, GovernanceClass::Guardrails);
         assert!(matches!(
             tools.firewall(name, &json!({})),
             NativeFirewallVerdict::RequireApproval { .. }

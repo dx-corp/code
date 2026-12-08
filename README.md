@@ -79,10 +79,19 @@ deixic-code                         # interactive TUI
 deixic-code setup                   # check auth/config and show the next setup step
 deixic-code "fix the failing test" # interactive with an initial prompt
 deixic-code exec "summarize this repository"
+deixic-code live "fix the failing test" # continue the same local turn in Desktop
 deixic-code --headless              # NDJSON protocol over stdio
 deixic-code serve --port 3000       # HTTP runtime gateway
 deixic-code hosted-runner
 ```
+
+On macOS and Linux, `deixic-code live <prompt>` submits a turn to a local workspace
+process. After the CLI prints the session ID, you can close the terminal. Open
+the same folder in Desktop, select **Deixic Code** in the sidebar, and find
+the prompt in **Switch conversation**. Pending approvals appear in the conversation and
+go back to the process that owns the turn. The workspace process exits after
+ten minutes idle. If that process exits unexpectedly, Desktop can reopen saved
+messages, and the interrupted turn requires a new submission.
 
 To continue a hosted Dex thread from the terminal, sign in with
 `deixic-code evalops login`, then attach using its `thread:` id:
@@ -134,7 +143,7 @@ DEIXIC_PRODUCT_FIXTURE=1 deixic product dev ./incident-product
 
 The starter's fixture keeps its messages, controls, and receipts in the local
 process. Authenticated development reads one configured Platform channel before
-the browser server starts. See the [Deixic CLI product-kit guide](../../tools/dx/README.md#maestro-product-kit)
+the browser server starts. See the [Deixic CLI product-kit guide](../../tools/dx/docs/developer-tools.md#maestro-product-kit)
 for server-only configuration, local preview, domain capability adapters, and
 hosted verification.
 

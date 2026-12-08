@@ -79,8 +79,9 @@ pub fn build_setup_report(doctor: DoctorReport) -> SetupReport {
     let mut next_steps = Vec::new();
 
     if mode_failed {
-        let identity_required =
-            credential_mode.is_some_and(|check| check.summary == "EvalOps Identity is required");
+        let identity_required = credential_mode.is_some_and(|check| {
+            check.summary == crate::credential_mode::IDENTITY_REQUIRED_SUMMARY
+        });
         for (id, reason, command) in crate::credential_mode::setup_next_commands(
             selected_provider,
             identity_required,
@@ -198,7 +199,7 @@ pub async fn run_setup(args: &[String]) -> Result<i32> {
         println!(
             "{}",
             crate::localization::cli_locale().format(
-                "EvalOps Identity login saved. Run deixic-code to start a session.",
+                "Deixic Identity login saved. Run deixic-code to start a session.",
                 &[]
             )
         );
@@ -234,7 +235,7 @@ pub async fn run_setup(args: &[String]) -> Result<i32> {
         )
     );
     if report.ready {
-        println!("{}", crate::localization::cli_locale().format("Ready: EvalOps Identity is configured with managed inference or a local provider credential.", &[]));
+        println!("{}", crate::localization::cli_locale().format("Ready: Deixic Identity is configured with managed inference or a local provider credential.", &[]));
         println!(
             "{}",
             crate::localization::cli_locale().format("Run deixic-code to start a session.", &[])
@@ -252,7 +253,7 @@ pub async fn run_setup(args: &[String]) -> Result<i32> {
         println!(
             "{}",
             crate::localization::cli_locale().format(
-                "EvalOps Identity is required before Deixic Code can run.",
+                "Deixic Identity is required before Deixic Code can run.",
                 &[]
             )
         );
@@ -280,7 +281,7 @@ pub async fn run_setup(args: &[String]) -> Result<i32> {
                 println!(
                     "{}",
                     crate::localization::cli_locale().format(
-                        "EvalOps Identity login saved. Run deixic-code to start a session.",
+                        "Deixic Identity login saved. Run deixic-code to start a session.",
                         &[]
                     )
                 );
@@ -498,7 +499,7 @@ mod tests {
                 check(
                     "credential_mode",
                     CheckStatus::Fail,
-                    "EvalOps Identity is required",
+                    crate::credential_mode::IDENTITY_REQUIRED_SUMMARY,
                     Some("Run `deixic-code evalops login`"),
                 ),
                 check(
@@ -545,7 +546,7 @@ mod tests {
             vec![check(
                 "credential_mode",
                 CheckStatus::Pass,
-                "platform: org org_1 via EvalOps identity",
+                "platform: org org_1 via Deixic identity",
                 None,
             )],
         );
@@ -564,7 +565,7 @@ mod tests {
             vec![check(
                 "credential_mode",
                 CheckStatus::Pass,
-                "platform: org org_1 via EvalOps identity",
+                "platform: org org_1 via Deixic identity",
                 None,
             )],
         ));

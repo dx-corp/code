@@ -90,9 +90,9 @@ Commands:
 
 Shared options:
   --base-url <url>       Remote runner URL (defaults to https://runner.evalops.dev)
-  --org <id>            EvalOps organization id
-  --workspace <id>      EvalOps workspace id
-  --token <token>       EvalOps access token
+  --org <id>            Deixic organization id
+  --workspace <id>      Deixic workspace id
+  --token <token>       Deixic access token
   --json                Print machine-readable JSON
   --help                Show this help
 
@@ -685,7 +685,7 @@ async fn cmd_target(o: &Opts) -> Result<()> {
         anyhow!(
             "{}",
             crate::localization::cli_locale().format(
-                "Remote runner target requires EvalOps organization and access token.",
+                "Remote runner target requires Deixic organization and access token.",
                 &[]
             )
         )
@@ -995,7 +995,7 @@ fn retryable(status: StatusCode) -> bool {
 
 pub fn require_config(o: &ClientOpts) -> Result<Config> {
     resolve_config(o)?.ok_or_else(|| {
-        anyhow!("{}", crate::localization::cli_locale().format("Remote runner requires EvalOps organization and access token. Set MAESTRO_REMOTE_RUNNER_ORG_ID/MAESTRO_EVALOPS_ORG_ID and MAESTRO_REMOTE_RUNNER_TOKEN/MAESTRO_EVALOPS_ACCESS_TOKEN, or run EvalOps login.", &[]))
+        anyhow!("{}", crate::localization::cli_locale().format("Remote runner requires Deixic organization and access token. Set MAESTRO_REMOTE_RUNNER_ORG_ID/MAESTRO_EVALOPS_ORG_ID and MAESTRO_REMOTE_RUNNER_TOKEN/MAESTRO_EVALOPS_ACCESS_TOKEN, or run Deixic login.", &[]))
     })
 }
 

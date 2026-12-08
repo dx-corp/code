@@ -1422,16 +1422,16 @@ mod tests {
     #[test]
     fn model_capabilities_come_from_catalog_and_unknown_models_stay_unknown() {
         let (host, _) = test_host();
-        let known = host.model_capabilities("openai/gpt-4o");
+        let known = host.model_capabilities("openai/gpt-5.4-mini");
         assert_eq!(known.vision, Some(true));
         assert_eq!(known.tool_calling, Some(true));
-        assert_eq!(known.reasoning, Some(false));
+        assert_eq!(known.reasoning, Some(true));
         assert!(known.context_tokens.is_some_and(|tokens| tokens > 0));
         assert!(known.output_tokens.is_some_and(|tokens| tokens > 0));
         for model in [
-            "evalops/gpt-4o",
-            "maestro-managed/openai/gpt-4o",
-            "EVALOPS/openai/gpt-4o",
+            "evalops/gpt-5.4-mini",
+            "maestro-managed/openai/gpt-5.4-mini",
+            "EVALOPS/openai/gpt-5.4-mini",
         ] {
             assert_eq!(host.model_capabilities(model), known, "{model}");
         }

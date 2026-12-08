@@ -301,6 +301,7 @@ pub(crate) fn host_header_allowed(head: &RequestHead, config: &Config) -> bool {
 #[derive(Debug, Clone)]
 pub struct RuntimeGatewayConfig {
     native_code_hosted: bool,
+    live_workspace: bool,
     listen_host: String,
     listen_port: u16,
     api_key: Option<String>,
@@ -376,6 +377,7 @@ impl RuntimeGatewayConfig {
 
         Self {
             native_code_hosted,
+            live_workspace: false,
             listen_host,
             listen_port,
             api_key: if native_code_hosted {
@@ -434,6 +436,7 @@ impl RuntimeGatewayConfig {
         ));
         Self {
             native_code_hosted: false,
+            live_workspace: false,
             listen_host: "127.0.0.1".into(),
             listen_port: 0,
             api_key: None,
@@ -461,6 +464,30 @@ impl RuntimeGatewayConfig {
         self
     }
 
+    /// A local workspace owner shared by CLI and Desktop on the same machine.
+    pub fn live_workspace(cwd: PathBuf, state_dir: &Path, token: String) -> Self {
+        Self {
+            native_code_hosted: false,
+            live_workspace: true,
+            listen_host: "127.0.0.1".into(),
+            listen_port: 0,
+            api_key: Some(token),
+            allowed_hosts: Vec::new(),
+            require_key: true,
+            require_key_explicitly_disabled: false,
+            csrf_token: None,
+            require_csrf: false,
+            cwd,
+            session_store_path: state_dir.join("sessions.json"),
+            session_messages_path: state_dir.join("session-messages.json"),
+            command_prefs_path: state_dir.join("command-preferences.json"),
+            usage_file_path: state_dir.join("usage.jsonl"),
+            a2a_tasks_file_path: state_dir.join("a2a-tasks.json"),
+            automation_file_path: state_dir.join("automations.json"),
+            ..Self::from_env()
+        }
+    }
+
     pub fn listen_addr(&self) -> String {
         format!("{}:{}", self.listen_host, self.listen_port)
     }
@@ -470,6 +497,9 @@ impl RuntimeGatewayConfig {
     }
 
     fn validate_startup(&self) -> anyhow::Result<()> {
+        if self.live_workspace && auth::tenant_enforcement_active(self) {
+            anyhow::bail!("A local live workspace cannot run under tenant gateway authentication");
+        }
         if self.native_code_hosted {
             if !self.listen_host_is_loopback()
                 || trimmed_env("MAESTRO_WEB_TRUST_PROXY_AUTH_TOKEN").is_none()
@@ -809,10 +839,14 @@ pub async fn serve_listener(
     config: RuntimeGatewayConfig,
 ) -> anyhow::Result<()> {
     config.validate_startup()?;
-    let ownership_watch = parse_ownership_watch(
-        env::var("MAESTRO_PARENT_PID").ok().as_deref(),
-        env::var("MAESTRO_LIVENESS_FD").ok().as_deref(),
-    )?;
+    let ownership_watch = if config.live_workspace {
+        None
+    } else {
+        parse_ownership_watch(
+            env::var("MAESTRO_PARENT_PID").ok().as_deref(),
+            env::var("MAESTRO_LIVENESS_FD").ok().as_deref(),
+        )?
+    };
     let _telemetry = TelemetryGuard::init(TelemetryConfig::new(
         "maestro-runtime-gateway",
         env!("CARGO_PKG_VERSION"),
@@ -884,15 +918,17 @@ pub async fn serve_listener(
         a2a_cancel_senders: Arc::new(Mutex::new(HashMap::new())),
         extended_api: Arc::new(Mutex::new(extended_api)),
     };
-    automations::spawn_scheduler(
-        state.extended_api.clone(),
-        state.config.cwd.clone(),
-        state.selected_model.clone(),
-        state.lifecycle().clone(),
-    );
     pull_request_watch::spawn_scheduler(state.clone());
-    monitor_wake::spawn_scheduler(state.clone());
-    maybe_spawn_a2a_platform_registration_loop(config.clone());
+    if !config.live_workspace {
+        automations::spawn_scheduler(
+            state.extended_api.clone(),
+            state.config.cwd.clone(),
+            state.selected_model.clone(),
+            state.lifecycle().clone(),
+        );
+        monitor_wake::spawn_scheduler(state.clone());
+        maybe_spawn_a2a_platform_registration_loop(config.clone());
+    }
 
     let owner_loss = Box::pin(async move {
         match ownership_watch {

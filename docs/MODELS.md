@@ -257,7 +257,7 @@ as `llamacpp/Qwen3.8-27B`, `lmstudio/my-model`, and `ollama/qwen3.6:27b` preserv
 the chosen runtime even when multiple servers expose the same model ID.
 
 These explicit local routes are airplane-safe. Deixic Code does not refresh or
-introspect a stored EvalOps Identity session during startup or local-client
+introspect a stored Deixic Identity session during startup or local-client
 construction, and it does not attach cached organization or workspace scope to
 the turn. An expired stored login therefore cannot block the local model. A
 managed `evalops/...` route still requires live Identity and llm-gateway access;
@@ -466,7 +466,7 @@ Business workspace or that Deixic Identity has verified an OpenAI account link.
 Hosted, unattended work needs a separately approved credential path; a local
 employee subscription connection is not a shared organization credential.
 
-For EvalOps managed gateway models, run `maestro evalops login` locally. The
+For Deixic managed gateway models, run `maestro evalops login` locally. The
 login flow uses the Identity Google callback, stores the returned organization
 metadata with the local OAuth credential, and then routes models such as
 `evalops/gpt-4o-mini` through `MAESTRO_LLM_GATEWAY_URL`.

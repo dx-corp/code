@@ -119,6 +119,7 @@
 pub mod activity;
 mod approval;
 pub(crate) mod auto_chart;
+pub use auto_chart::{CHANGE_LABEL, LAST_LABEL, NEGATIVE_SIGN, TIMESTAMPS_TEMPLATE};
 mod command_palette;
 mod config_selector;
 mod context_indicator;
@@ -157,10 +158,7 @@ pub use approval::{
 pub use command_palette::CommandPalette;
 pub use config_selector::{ConfigCategory, ConfigChangeEvent, ConfigOption, ConfigSelector};
 pub use context_indicator::{ContextIndicator, ContextIndicatorBuilder, UsageLevel};
-pub use deixic_logo::{
-    LOGO_COMPACT, LOGO_FULL, LOGO_MICRO, LOGO_TINY, logo_line_count, logo_visual_width, pick_logo,
-    render_welcome, welcome_content_lines,
-};
+pub use deixic_logo::{logo_line_count, logo_visual_width, render_welcome, welcome_content_lines};
 pub use detail_view::DetailView;
 pub use file_search::FileSearchModal;
 pub use input::{EditorWidget, InputWidget};

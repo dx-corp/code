@@ -21,6 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::model_facts_generated::model_facts;
+use maestro_runtime_contracts::DefaultModel;
 use std::sync::LazyLock;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -256,19 +257,19 @@ fn now_epoch_secs() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// Hand-maintained default model per catalog provider. Ids must exist in the
-/// bundled snapshot; regeneration keeps dead ids out of the catalog itself.
+/// Default model per catalog provider. Ids must exist in the bundled
+/// snapshot; regeneration keeps dead ids out of the catalog itself.
 #[must_use]
 pub fn default_model_for_provider(provider: &str) -> Option<&'static str> {
     match provider.trim().to_ascii_lowercase().as_str() {
-        "anthropic" | "claude" => Some("claude-opus-5-5"),
-        "openai" => Some("gpt-5.6"),
-        "openai-codex" | "codex" => Some("gpt-5.6"),
+        "anthropic" | "claude" => Some(DefaultModel::AnthropicFlagship.id()),
+        "openai" => Some(DefaultModel::OpenAiBalanced.id()),
+        "openai-codex" | "codex" => Some(DefaultModel::OpenAiCodex.id()),
         "claude-code" => Some("sonnet"),
         "github-copilot" | "copilot" => Some("auto"),
-        "google" | "gemini" | "vertex-ai" | "vertex" => Some("gemini-2.5-pro"),
+        "google" | "gemini" | "vertex-ai" | "vertex" => Some(DefaultModel::GoogleFlagship.id()),
         "xai" | "grok" => Some("grok-4.5"),
-        "openrouter" => Some("openai/gpt-4o-mini"),
+        "openrouter" => Some("openai/gpt-5.4-mini"),
         "llamacpp" | "llama.cpp" | "llama-cpp" => Some("Qwen3.8-27B"),
         _ => None,
     }
@@ -711,6 +712,14 @@ fn select_models<'a>(
 }
 
 fn catalog_cache_path() -> Option<PathBuf> {
+    // Test builds (this crate's tests, and dependents that enable
+    // `test-support`) use the bundled snapshot only. Reading or refreshing the
+    // real `~/.composer` cache made results depend on whatever models.dev
+    // served on the machine that ran them, and the background refresh wrote
+    // that data back for the next run on a shared CI drone.
+    if cfg!(any(test, feature = "test-support")) {
+        return None;
+    }
     crate::path_utils::legacy_composer_home_dir().map(|dir| dir.join("models-catalog.json"))
 }
 
@@ -1560,8 +1569,6 @@ mod tests {
     /// defaulted to Opus 4.6.
     #[test]
     fn default_models_are_catalogued() {
-        use maestro_runtime_contracts::DefaultModel;
-
         let ids: std::collections::HashSet<&str> =
             bundled_models().iter().map(|m| m.id.as_str()).collect();
         let mut missing = Vec::new();
@@ -2121,24 +2128,30 @@ mod tests {
         assert_eq!(default_model_for_provider("nope"), None);
         assert_eq!(
             default_model_for_provider("vertex-ai"),
-            Some("gemini-2.5-pro")
+            Some("gemini-3.1-pro-preview")
         );
-        assert_eq!(default_model_for_provider("vertex"), Some("gemini-2.5-pro"));
+        assert_eq!(
+            default_model_for_provider("vertex"),
+            Some("gemini-3.1-pro-preview")
+        );
     }
 
     #[test]
     fn catalog_mirrors_google_gemini_models_for_vertex_routes() {
-        let google = find_model("google/gemini-2.5-pro").expect("Google Gemini catalog row");
-        let vertex = find_model("vertex-ai/gemini-2.5-pro").expect("Vertex Gemini catalog row");
-        let vertex_alias = find_model("vertex/gemini-2.5-pro").expect("Vertex alias catalog row");
+        let google =
+            find_model("google/gemini-3.1-pro-preview").expect("Google Gemini catalog row");
+        let vertex =
+            find_model("vertex-ai/gemini-3.1-pro-preview").expect("Vertex Gemini catalog row");
+        let vertex_alias =
+            find_model("vertex/gemini-3.1-pro-preview").expect("Vertex alias catalog row");
 
         assert_eq!(vertex.provider, "vertex-ai");
         assert_eq!(vertex_alias.provider, "vertex-ai");
         assert_eq!(vertex.id, google.id);
         assert_eq!(vertex.capabilities, google.capabilities);
         assert_eq!(vertex.verification, google.verification);
-        assert!(!has_provider_mismatch("vertex-ai/gemini-2.5-pro"));
-        assert!(!has_provider_mismatch("vertex/gemini-2.5-pro"));
+        assert!(!has_provider_mismatch("vertex-ai/gemini-3.1-pro-preview"));
+        assert!(!has_provider_mismatch("vertex/gemini-3.1-pro-preview"));
         assert!(find_model("vertex-ai/future-gemini").is_none());
     }
 
@@ -2289,10 +2302,10 @@ mod tests {
             generated_at: 1_000,
             models: vec![catalog_model("gpt-5.5")],
         };
-        let newer = cache_with(1_000, vec![catalog_model("gpt-4o")]);
-        assert_eq!(select_models(&bundled, Some(&newer))[0].id, "gpt-4o");
+        let newer = cache_with(1_000, vec![catalog_model("gpt-5.4-mini")]);
+        assert_eq!(select_models(&bundled, Some(&newer))[0].id, "gpt-5.4-mini");
 
-        let older = cache_with(999, vec![catalog_model("gpt-4o")]);
+        let older = cache_with(999, vec![catalog_model("gpt-5.4-mini")]);
         assert_eq!(select_models(&bundled, Some(&older))[0].id, "gpt-5.5");
 
         let empty = cache_with(5_000, Vec::new());
@@ -2324,7 +2337,7 @@ mod tests {
         runtime
             .block_on(write_cache_atomic(
                 &path,
-                &cache_with(21, vec![catalog_model("gpt-4o")]),
+                &cache_with(21, vec![catalog_model("gpt-5.4-mini")]),
             ))
             .expect("initial write");
         runtime
@@ -2554,8 +2567,8 @@ mod tests {
 
     #[test]
     fn catalog_rejects_provider_model_mismatches() {
-        assert!(find_model("anthropic/gpt-4o").is_none());
-        assert!(has_provider_mismatch("anthropic/gpt-4o"));
+        assert!(find_model("anthropic/gpt-5.4-mini").is_none());
+        assert!(has_provider_mismatch("anthropic/gpt-5.4-mini"));
         assert!(find_model("anthropic/claude-sonnet-4-6").is_some());
         assert!(!has_provider_mismatch("anthropic/claude-sonnet-4-6"));
         assert!(find_model("claude/claude-sonnet-4-6").is_some());
@@ -2823,9 +2836,13 @@ mod tests {
             bundled_limits("anthropic/claude-sonnet-4.5").map(|(context, _)| context),
             Some(200_000)
         );
-        // A bare name the catalog holds only as a route resolves to it.
-        assert_eq!(bundled_limits("gpt-4"), bundled_limits("openai/gpt-4"));
-        assert!(bundled_limits("gpt-4").is_some());
+        // A bare name the catalog holds as both a native row and a route
+        // resolves to the same generated limits.
+        assert_eq!(
+            bundled_limits("gpt-5.4-mini"),
+            bundled_limits("openai/gpt-5.4-mini")
+        );
+        assert!(bundled_limits("gpt-5.4-mini").is_some());
         assert_eq!(bundled_limits(""), None);
         assert_eq!(bundled_limits("anthropic/"), None);
         assert_eq!(bundled_limits("not-a-real-model"), None);

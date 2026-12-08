@@ -295,7 +295,7 @@ pub async fn run_init(args: &[String]) -> Result<i32> {
 }
 
 fn help() -> &'static str {
-    crate::localization::cli_locale().translate("deixic-code init\n  deixic-code init                         Login, create or reuse an API key, and register this agent\n  deixic-code init --rotate-key           Replace the stored agent MCP API key\n  deixic-code init --mcp-url <url>        Override the EvalOps agent MCP endpoint\n  deixic-code init --json                 Emit machine-readable bootstrap output\n\nOptions\n  --agent-type <type>                 Agent type to register, defaults to maestro\n  --surface <surface>                 Surface to register, defaults to cli\n  --integration-profile <profile>     mcp_only, mcp_otlp, managed_runtime, sdk_integrated, or provider_proxy\n  --shim-type <type>                  native_mcp, command_wrapper, hook, provider_proxy, sdk, or mcp_firewall_proxy\n  --trace-mode <mode>                 none, mcp_events, or otlp\n  --memory-mode <mode>                none, read_only, durable, or cerebro\n  --runtime-owner <owner>             external or evalops\n  --capability <cap[,cap...]>         Agent capability to declare; repeatable\n  --workspace, --workspace-id <id>    Workspace to associate with the registration\n  --scope <scope[,scope...]>          Registration scopes to request\n  --key-scope <scope[,scope...]>      API key scopes to request\n  --expires-in-days <days>            API key TTL in days\n  --force-login                       Re-run EvalOps OAuth before bootstrapping\n  --manifest-url <url>                Override the agent MCP manifest URL\n  --ttl-seconds <seconds>             Registration TTL in seconds")
+    crate::localization::cli_locale().translate("deixic-code init\n  deixic-code init                         Login, create or reuse an API key, and register this agent\n  deixic-code init --rotate-key           Replace the stored agent MCP API key\n  deixic-code init --mcp-url <url>        Override the Deixic agent MCP endpoint\n  deixic-code init --json                 Emit machine-readable bootstrap output\n\nOptions\n  --agent-type <type>                 Agent type to register, defaults to maestro\n  --surface <surface>                 Surface to register, defaults to cli\n  --integration-profile <profile>     mcp_only, mcp_otlp, managed_runtime, sdk_integrated, or provider_proxy\n  --shim-type <type>                  native_mcp, command_wrapper, hook, provider_proxy, sdk, or mcp_firewall_proxy\n  --trace-mode <mode>                 none, mcp_events, or otlp\n  --memory-mode <mode>                none, read_only, durable, or cerebro\n  --runtime-owner <owner>             external or evalops\n  --capability <cap[,cap...]>         Agent capability to declare; repeatable\n  --workspace, --workspace-id <id>    Workspace to associate with the registration\n  --scope <scope[,scope...]>          Registration scopes to request\n  --key-scope <scope[,scope...]>      API key scopes to request\n  --expires-in-days <days>            API key TTL in days\n  --force-login                       Re-run Deixic OAuth before bootstrapping\n  --manifest-url <url>                Override the agent MCP manifest URL\n  --ttl-seconds <seconds>             Registration TTL in seconds")
 }
 
 fn parse_args(args: &[String]) -> Result<InitOptions> {
@@ -398,7 +398,7 @@ async fn bootstrap(options: &InitOptions) -> Result<InitResult> {
     let client = Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
-        .context("create EvalOps HTTP client")?;
+        .context("create Deixic HTTP client")?;
     let loaded_credentials = if options.force_login {
         None
     } else {
@@ -408,8 +408,8 @@ async fn bootstrap(options: &InitOptions) -> Result<InitResult> {
         .as_ref()
         .is_some_and(|credentials| can_reuse_stored_agent(options, credentials))
     {
-        status(options, "Reusing stored EvalOps agent credentials");
-        loaded_credentials.context("missing stored EvalOps credentials")?
+        status(options, "Reusing stored Deixic agent credentials");
+        loaded_credentials.context("missing stored Deixic credentials")?
     } else {
         ensure_login(options, &client).await?
     };
@@ -426,7 +426,7 @@ async fn bootstrap(options: &InitOptions) -> Result<InitResult> {
     };
     let mut api_key_created = false;
     if api_key.is_none() {
-        status(options, "Creating EvalOps agent API key");
+        status(options, "Creating Deixic agent API key");
         let created = create_api_key(
             options,
             &client,
@@ -439,21 +439,19 @@ async fn bootstrap(options: &InitOptions) -> Result<InitResult> {
         key_output = Some(created);
         api_key_created = true;
     } else {
-        status(options, "Reusing stored EvalOps agent API key");
+        status(options, "Reusing stored Deixic agent API key");
     }
 
-    status(options, "Registering Deixic Code with EvalOps agent MCP");
+    status(options, "Registering Deixic Code with Deixic agent MCP");
     let mut agent_client = AgentMcpClient::connect(
         &endpoint.endpoint,
-        api_key
-            .as_deref()
-            .context("missing EvalOps agent API key")?,
+        api_key.as_deref().context("missing Deixic agent API key")?,
     )
     .await;
     if agent_client.is_err() && !api_key_created {
         status(
             options,
-            "Stored EvalOps agent API key failed; rotating and retrying",
+            "Stored Deixic agent API key failed; rotating and retrying",
         );
         credentials = ensure_login(options, &client).await?;
         identity_base_url = resolve_identity_base_url(&endpoint, &credentials)?;
@@ -478,12 +476,12 @@ async fn bootstrap(options: &InitOptions) -> Result<InitResult> {
     let register: RegisterOutput = agent_client
         .call_tool("evalops_register", register_args(options))
         .await
-        .context("EvalOps agent registration failed")?;
+        .context("Deixic agent registration failed")?;
     if register.registered != Some(true) || register.agent_id.as_deref().unwrap_or("").is_empty() {
         bail!(
             "{}",
             crate::localization::cli_locale()
-                .format("EvalOps agent registration did not return an agent_id", &[])
+                .format("Deixic agent registration did not return an agent_id", &[])
         );
     }
 
@@ -504,13 +502,13 @@ async fn bootstrap(options: &InitOptions) -> Result<InitResult> {
             status(
                 options,
                 &format!(
-                    "EvalOps governed inference check unavailable; continuing bootstrap ({error:#})"
+                    "Deixic governed inference check unavailable; continuing bootstrap ({error:#})"
                 ),
             );
             json!({})
         }
     };
-    status(options, "Loading EvalOps control-plane status");
+    status(options, "Loading Deixic control-plane status");
     let summary = match agent_client
         .call_tool::<Value>("evalops_control_plane_summary", json!({}))
         .await
@@ -520,7 +518,7 @@ async fn bootstrap(options: &InitOptions) -> Result<InitResult> {
             status(
                 options,
                 &format!(
-                    "EvalOps control-plane status unavailable; continuing bootstrap ({error:#})"
+                    "Deixic control-plane status unavailable; continuing bootstrap ({error:#})"
                 ),
             );
             json!({})
@@ -681,16 +679,16 @@ async fn ensure_login(options: &InitOptions, client: &Client) -> Result<OAuthCre
             return Ok(existing.clone());
         }
         if !existing.refresh.trim().is_empty() {
-            status(options, "Refreshing EvalOps login");
+            status(options, "Refreshing Deixic login");
             if let Ok(refreshed) = refresh_credentials(existing, client).await {
                 save_credentials(&refreshed)?;
                 return Ok(refreshed);
             }
         }
     }
-    status(options, "Opening EvalOps login");
+    status(options, "Opening Deixic login");
     credentials = Some(login(options, client).await?);
-    let credentials = credentials.context("EvalOps login did not produce credentials")?;
+    let credentials = credentials.context("Deixic login did not produce credentials")?;
     save_credentials(&credentials)?;
     Ok(credentials)
 }
@@ -729,7 +727,7 @@ async fn login_with_scopes(
         bail!(
             "{}",
             crate::localization::cli_locale().format(
-                "EvalOps OAuth client registration failed (HTTP {0}): {1}",
+                "Deixic OAuth client registration failed (HTTP {0}): {1}",
                 &[
                     (registration_status.as_u16()).to_string(),
                     (response_detail(&registration_body)).clone()
@@ -738,7 +736,7 @@ async fn login_with_scopes(
         );
     }
     let registration: OAuthClientRegistration = serde_json::from_str(&registration_body)
-        .context("parse EvalOps OAuth client registration")?;
+        .context("parse Deixic OAuth client registration")?;
     let verifier = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let state = Uuid::new_v4().simple().to_string();
@@ -771,13 +769,13 @@ async fn login_with_scopes(
         // before launching the browser so it can offer a manual fallback.
         sender
             .send(authorization_url.to_string())
-            .map_err(|_| anyhow::anyhow!("EvalOps login screen closed"))?;
+            .map_err(|_| anyhow::anyhow!("Deixic login screen closed"))?;
     } else if options.json {
-        status(options, "Waiting for EvalOps identity callback...");
+        status(options, "Waiting for Deixic identity callback...");
         eprintln!(
             "{}",
             crate::localization::cli_locale().format(
-                "Open this URL in your browser to authenticate with EvalOps:",
+                "Open this URL in your browser to authenticate with Deixic:",
                 &[]
             )
         );
@@ -789,11 +787,11 @@ async fn login_with_scopes(
                 ));
         }
     } else {
-        status(options, "Waiting for EvalOps identity callback...");
+        status(options, "Waiting for Deixic identity callback...");
         println!(
             "{}",
             crate::localization::cli_locale().format(
-                "Open this URL in your browser to authenticate with EvalOps:",
+                "Open this URL in your browser to authenticate with Deixic:",
                 &[]
             )
         );
@@ -817,7 +815,7 @@ async fn login_with_scopes(
     };
     let callback = tokio::time::timeout(Duration::from_mins(5), callback)
         .await
-        .context("EvalOps login timed out after 5 minutes")??;
+        .context("Deixic login timed out after 5 minutes")??;
     let token_body = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("grant_type", "authorization_code")
         .append_pair("code", &callback.code)
@@ -831,14 +829,14 @@ async fn login_with_scopes(
         .body(token_body)
         .send()
         .await
-        .context("exchange EvalOps authorization code")?;
+        .context("exchange Deixic authorization code")?;
     let token_status = token_response.status();
     let token_response_body = token_response.text().await.unwrap_or_default();
     if !token_status.is_success() {
         bail!(
             "{}",
             crate::localization::cli_locale().format(
-                "EvalOps authorization-code exchange failed (HTTP {0}): {1}",
+                "Deixic authorization-code exchange failed (HTTP {0}): {1}",
                 &[
                     (token_status.as_u16()).to_string(),
                     (response_detail(&token_response_body)).clone()
@@ -847,7 +845,7 @@ async fn login_with_scopes(
         );
     }
     let token: OAuthTokenExchange = serde_json::from_str(&token_response_body)
-        .context("parse EvalOps authorization-code exchange")?;
+        .context("parse Deixic authorization-code exchange")?;
     Ok(device_login::credentials_from_token(identity, token))
 }
 
@@ -884,7 +882,7 @@ async fn accept_pasted_callback(
             return Ok(callback);
         }
         eprintln!("{}", crate::localization::cli_locale().format(
-                "That is not the EvalOps login callback address. Paste the full address from your browser's address bar:",
+                "That is not the Deixic login callback address. Paste the full address from your browser's address bar:",
                 &[],
             ));
     }
@@ -907,7 +905,7 @@ fn pasted_callback(input: &str, expected_state: &str) -> Result<Option<CallbackR
         bail!(
             "{}",
             crate::localization::cli_locale().format(
-                "EvalOps identity login failed: {0}",
+                "Deixic identity login failed: {0}",
                 std::slice::from_ref(error)
             )
         );
@@ -963,13 +961,13 @@ async fn read_callback(
         write_http(
             stream,
             400,
-            "EvalOps login failed. You can close this window.",
+            "Deixic login failed. You can close this window.",
         )
         .await?;
         bail!(
             "{}",
             crate::localization::cli_locale().format(
-                "EvalOps identity login failed: {0}",
+                "Deixic identity login failed: {0}",
                 std::slice::from_ref(error)
             )
         );
@@ -997,21 +995,19 @@ fn validated_callback_code(
     let state = query
         .get("state")
         .filter(|value| !value.is_empty())
-        .context("EvalOps callback was missing state")?;
+        .context("Deixic callback was missing state")?;
     if state != expected_state {
         bail!(
             "{}",
-            crate::localization::cli_locale().format(
-                "EvalOps callback state did not match the login request",
-                &[]
-            )
+            crate::localization::cli_locale()
+                .format("Deixic callback state did not match the login request", &[])
         );
     }
     query
         .get("code")
         .filter(|value| !value.is_empty())
         .cloned()
-        .context("EvalOps callback was missing authorization code")
+        .context("Deixic callback was missing authorization code")
 }
 
 async fn write_http(stream: &mut TcpStream, status: u16, body: &str) -> Result<()> {
@@ -1052,11 +1048,11 @@ async fn refresh_credentials(
             payload
                 .get("error")
                 .and_then(Value::as_str)
-                .unwrap_or("EvalOps token refresh failed")
+                .unwrap_or("Deixic token refresh failed")
         );
     }
     let access =
-        string_at(&payload, "access_token").context("EvalOps refresh missing access_token")?;
+        string_at(&payload, "access_token").context("Deixic refresh missing access_token")?;
     let expires = refresh_expiry(&payload, Utc::now().timestamp_millis())?;
     let mut metadata = existing.metadata.clone();
     metadata.insert(
@@ -1074,7 +1070,7 @@ async fn refresh_credentials(
     if let Some(scope) = payload.get("scope") {
         let scope = scope
             .as_str()
-            .context("Invalid scope in EvalOps refresh response")?;
+            .context("Invalid scope in Deixic refresh response")?;
         metadata.insert(
             "scopes".to_owned(),
             Value::Array(
@@ -1162,7 +1158,7 @@ async fn endpoint_from_manifest(client: &Client, manifest_url: &str) -> Result<E
         bail!(
             "{}",
             crate::localization::cli_locale().format(
-                "Failed to fetch EvalOps MCP manifest ({0} {1})",
+                "Failed to fetch Deixic MCP manifest ({0} {1})",
                 &[
                     (response.status().as_u16()).to_string(),
                     response
@@ -1179,7 +1175,7 @@ async fn endpoint_from_manifest(client: &Client, manifest_url: &str) -> Result<E
         .pointer("/protocol/endpoint")
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
-        .context("EvalOps MCP manifest did not include protocol.endpoint")?;
+        .context("Deixic MCP manifest did not include protocol.endpoint")?;
     let identity_base_url = [
         "/identity/base_url",
         "/identity/baseUrl",
@@ -1327,12 +1323,12 @@ async fn create_api_key(
             payload
                 .get("error")
                 .and_then(Value::as_str)
-                .unwrap_or("EvalOps API key creation failed")
+                .unwrap_or("Deixic API key creation failed")
         );
     }
     let nested = payload.get("key").unwrap_or(&Value::Null);
-    let api_key = string_at(&payload, "api_key")
-        .context("EvalOps API key creation did not return api_key")?;
+    let api_key =
+        string_at(&payload, "api_key").context("Deixic API key creation did not return api_key")?;
     Ok(ApiKeyOutput {
         api_key,
         expires_at: string_at(&payload, "expires_at").or_else(|| string_at(nested, "expires_at")),
@@ -1632,12 +1628,12 @@ fn load_credentials_uncached(
                 Ok(raw) => return Ok(Some(serde_json::from_str(&raw)?)),
                 Err(keyring::Error::NoEntry) => {}
                 Err(error) if context.force_keychain => {
-                    return Err(error).context("read forced EvalOps keychain storage");
+                    return Err(error).context("read forced Deixic keychain storage");
                 }
                 Err(_) => {}
             },
             Err(error) if context.force_keychain => {
-                return Err(error).context("open forced EvalOps keychain storage");
+                return Err(error).context("open forced Deixic keychain storage");
             }
             Err(_) => {}
         }
@@ -1653,7 +1649,7 @@ fn load_credentials_uncached(
         .cloned()
         .map(serde_json::from_value)
         .transpose()
-        .context("decode EvalOps OAuth credentials")
+        .context("decode Deixic OAuth credentials")
 }
 
 fn save_credentials(credentials: &OAuthCredentials) -> Result<()> {
@@ -1663,10 +1659,10 @@ fn save_credentials(credentials: &OAuthCredentials) -> Result<()> {
         let keychain_result = (|| -> Result<()> {
             migrate_plaintext_credentials_to_keychain("evalops")?;
             let entry = crate::native_credentials::entry("maestro-oauth", "evalops")
-                .context("open EvalOps keychain storage")?;
+                .context("open Deixic keychain storage")?;
             entry
                 .set_password(&serialized)
-                .context("write EvalOps keychain storage")?;
+                .context("write Deixic keychain storage")?;
             update_provider_registry("evalops")?;
             finish_keychain_migration()?;
             Ok(())
@@ -1677,7 +1673,7 @@ fn save_credentials(credentials: &OAuthCredentials) -> Result<()> {
                 return Ok(());
             }
             Err(error) if context.force_keychain => {
-                return Err(error).context("forced EvalOps keychain storage failed");
+                return Err(error).context("forced Deixic keychain storage failed");
             }
             Err(_) => {}
         }
@@ -1896,7 +1892,7 @@ fn format_success(result: &InitResult) -> String {
     } else {
         "Reused"
     };
-    let authenticated_as = result.authenticated_as.as_deref().unwrap_or("EvalOps");
+    let authenticated_as = result.authenticated_as.as_deref().unwrap_or("Deixic");
     [
         "Deixic Code bootstrap".to_owned(),
         String::new(),
@@ -2056,12 +2052,12 @@ fn refresh_expiry(payload: &Value, now_ms: i64) -> Result<i64> {
         let seconds = value
             .as_u64()
             .filter(|seconds| *seconds > 0)
-            .context("Invalid expires_in in EvalOps refresh response")?;
+            .context("Invalid expires_in in Deixic refresh response")?;
         return i64::try_from(seconds)
             .ok()
             .and_then(|seconds| seconds.checked_mul(1_000))
             .and_then(|milliseconds| now_ms.checked_add(milliseconds))
-            .context("EvalOps refresh expiry is out of range");
+            .context("Deixic refresh expiry is out of range");
     }
     let expires = parse_timestamp(
         payload.get("expires_at").and_then(Value::as_str),
@@ -2071,7 +2067,7 @@ fn refresh_expiry(payload: &Value, now_ms: i64) -> Result<i64> {
         bail!(
             "{}",
             crate::localization::cli_locale()
-                .format("EvalOps refresh expiry is not in the future", &[])
+                .format("Deixic refresh expiry is not in the future", &[])
         );
     }
     Ok(expires)
@@ -2082,12 +2078,12 @@ fn parse_timestamp(value: Option<&str>, field: &str) -> Result<i64> {
         anyhow!(
             "{}",
             crate::localization::cli_locale()
-                .format("Missing {0} in EvalOps response", &[(field).to_string()])
+                .format("Missing {0} in Deixic response", &[(field).to_string()])
         )
     })?;
     DateTime::parse_from_rfc3339(value)
         .map(|date| date.timestamp_millis())
-        .with_context(|| format!("Invalid {field} in EvalOps response: {value}"))
+        .with_context(|| format!("Invalid {field} in Deixic response: {value}"))
 }
 
 fn provider_ref() -> Value {
@@ -2360,7 +2356,7 @@ async fn load_current_evalops_snapshot_async() -> Result<Option<EvalOpsCredentia
         bail!(
             "{}",
             crate::localization::cli_locale().format(
-                "EvalOps login expired and cannot be refreshed; run `maestro login`",
+                "Deixic login expired and cannot be refreshed; run `maestro login`",
                 &[]
             )
         );
@@ -2370,10 +2366,10 @@ async fn load_current_evalops_snapshot_async() -> Result<Option<EvalOpsCredentia
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .context("build EvalOps refresh client")?;
+        .context("build Deixic refresh client")?;
     let refreshed = refresh_credentials(&credentials, &client)
         .await
-        .context("refresh EvalOps login; run `maestro login` if the session was revoked")?;
+        .context("refresh Deixic login; run `maestro login` if the session was revoked")?;
     save_credentials(&refreshed)?;
     Ok(Some(snapshot_from_credentials(&refreshed)))
 }
@@ -2391,7 +2387,7 @@ pub(crate) fn load_current_evalops_snapshot() -> Result<Option<EvalOpsCredential
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
-            .context("build EvalOps refresh runtime")?
+            .context("build Deixic refresh runtime")?
             .block_on(load_current_evalops_snapshot_async())
     })
     .join()
@@ -2399,7 +2395,7 @@ pub(crate) fn load_current_evalops_snapshot() -> Result<Option<EvalOpsCredential
         anyhow!(
             "{}",
             crate::localization::cli_locale()
-                .format("EvalOps credential refresh thread panicked", &[])
+                .format("Deixic credential refresh thread panicked", &[])
         )
     })?
 }
@@ -2432,14 +2428,14 @@ pub fn evalops_identity_base_url(
 
 fn validate_identity_authority(candidate: &str, allow_test_loopback: bool) -> Result<String> {
     let normalized = normalize_identity(candidate);
-    let url = Url::parse(&normalized).context("invalid EvalOps Identity authority")?;
+    let url = Url::parse(&normalized).context("invalid Deixic Identity authority")?;
     if !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
         || url.fragment().is_some()
         || !matches!(url.path(), "" | "/")
     {
-        bail!("{}", crate::localization::cli_locale().format("EvalOps Identity authority must be an origin without credentials, path, query, or fragment", &[]));
+        bail!("{}", crate::localization::cli_locale().format("Deixic Identity authority must be an origin without credentials, path, query, or fragment", &[]));
     }
 
     let host = url.host_str().unwrap_or_default();
@@ -2461,7 +2457,7 @@ fn validate_identity_authority(candidate: &str, allow_test_loopback: bool) -> Re
         return Ok(normalized);
     }
 
-    bail!("{}", crate::localization::cli_locale().format("untrusted EvalOps Identity authority; model admission requires a first-party HTTPS Identity endpoint", &[]))
+    bail!("{}", crate::localization::cli_locale().format("untrusted Deixic Identity authority; model admission requires a first-party HTTPS Identity endpoint", &[]))
 }
 
 /// True only for a first-party production Identity authority (HTTPS on 443
@@ -2498,7 +2494,7 @@ pub fn store_evalops_provider_ref(provider_ref: Value) -> Result<()> {
         bail!(
             "{}",
             crate::localization::cli_locale()
-                .format("no EvalOps session; run `deixic-code evalops login`", &[])
+                .format("no Deixic session; run `deixic-code evalops login`", &[])
         );
     };
     credentials
@@ -2531,13 +2527,13 @@ pub async fn perform_evalops_login() -> Result<()> {
     let client = Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
-        .context("build EvalOps HTTP client")?;
+        .context("build Deixic HTTP client")?;
     let options = InitOptions {
         force_login: true,
         accept_pasted_callback: true,
         ..InitOptions::default()
     };
-    status(&options, "Opening EvalOps login");
+    status(&options, "Opening Deixic login");
     let credentials = login(&options, &client).await?;
     save_credentials(&credentials)?;
     Ok(())
@@ -2556,14 +2552,14 @@ pub async fn perform_evalops_login_with_scopes(extra_scopes: &str) -> Result<()>
     let client = Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
-        .context("build EvalOps HTTP client")?;
+        .context("build Deixic HTTP client")?;
     let options = InitOptions {
         force_login: true,
         accept_pasted_callback: true,
         ..InitOptions::default()
     };
     let scopes = merge_login_scopes(REQUIRED_LOGIN_SCOPES, extra_scopes);
-    status(&options, "Opening EvalOps login");
+    status(&options, "Opening Deixic login");
     let credentials = login_with_scopes(&options, &client, &scopes, None).await?;
     save_credentials(&credentials)?;
     Ok(())
@@ -2590,7 +2586,7 @@ pub async fn perform_evalops_login_in_tui(
     let client = Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
-        .context("build EvalOps HTTP client")?;
+        .context("build Deixic HTTP client")?;
     let options = InitOptions {
         force_login: true,
         ..InitOptions::default()
@@ -2613,12 +2609,12 @@ pub async fn perform_evalops_logout() -> Result<()> {
             let client = Client::builder()
                 .timeout(Duration::from_secs(30))
                 .build()
-                .context("build EvalOps HTTP client")?;
+                .context("build Deixic HTTP client")?;
             if let Err(error) = revoke_refresh_token(&credentials, &client).await {
                 eprintln!(
                     "{}",
                     crate::localization::cli_locale().format(
-                        "Warning: failed to revoke EvalOps refresh token: {0}",
+                        "Warning: failed to revoke Deixic refresh token: {0}",
                         &[format!("{:#}", error)]
                     )
                 );
@@ -2687,13 +2683,13 @@ async fn revoke_refresh_token(credentials: &OAuthCredentials, client: &Client) -
         .json(&json!({ "token": credentials.refresh }))
         .send()
         .await
-        .context("revoke EvalOps refresh token")?;
+        .context("revoke Deixic refresh token")?;
     if !response.status().is_success() {
         let body = response.text().await.unwrap_or_default();
         bail!(
             "{}",
             crate::localization::cli_locale().format(
-                "EvalOps token revoke failed: {0}",
+                "Deixic token revoke failed: {0}",
                 &[(response_detail(&body)).clone()]
             )
         );
@@ -2708,12 +2704,12 @@ fn delete_credentials() -> Result<()> {
             Ok(entry) => match entry.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => {}
                 Err(error) if force_keychain_storage() => {
-                    return Err(error).context("delete forced EvalOps keychain storage");
+                    return Err(error).context("delete forced Deixic keychain storage");
                 }
                 Err(_) => {}
             },
             Err(error) if force_keychain_storage() => {
-                return Err(error).context("open forced EvalOps keychain storage for delete");
+                return Err(error).context("open forced Deixic keychain storage for delete");
             }
             Err(_) => {}
         }

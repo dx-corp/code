@@ -1,12 +1,16 @@
-//! Dex's warm orb, drawn with foreground dots so it works in ordinary terminals.
-//! The desktop SVG and this terminal mark share the same silhouette and blue orbit.
+//! Dex's mark for the launch surfaces: the pixel sprite from `maestro_ui::pixel_art`,
+//! the same Dex the device sign-in pages draw, in the same colors.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
-use unicode_width::UnicodeWidthStr;
+
+use maestro_ui::pixel_art::{
+    ColorDepth, DEX_SPRITE, DEX_SPRITE_SMALL, MIN_ART_WIDTH, PixelCanvas, PixelPalette, Surface,
+    Tone,
+};
 
 use crate::shimmer::{
     DEIXIC_LOGO_BASE, DEIXIC_LOGO_HILITE, DEIXIC_MUTED, DEIXIC_TEXT, shimmer_spans,
@@ -17,53 +21,13 @@ pub const PRODUCT_TITLE: &str = "Dex Code";
 /// Empty-composer hint shared by the welcome and status surfaces.
 pub const COMPOSER_HINT: &str = "Type a message or press ? for commands.";
 
-/// A transparent dot silhouette with staggered negative-space eyes and a blue
-/// arc across the lower edge. Each glyph occupies one terminal cell.
-pub const LOGO_FULL: &str = r"
-        ·••●••·
-     ·••●••●•●•••·
-   ·•●••●•●••●•●•••·
-  •••●•●••●•●••●•●••
- •●•●••●  ●●●•●●●●•●•
- •••●•●••●•●  ••●••••
-  •●••●•●••●•●••●••·
-   ·•●••●•●••●•●••·
-     ·•●••●•●•••·
-        ·•••••·
-";
-
-const LOGO_FULL_WORKING: &str = LOGO_FULL;
-
-/// Four-row mark for ordinary short panes.
-pub const LOGO_COMPACT: &str = r"
-    ·••●••·
-  •●●●●●●●●•
- •●●  ●  ●●●••
-   ·•●●●●●•·
-";
-const LOGO_COMPACT_WORKING: &str = LOGO_COMPACT;
-
-/// Two-row mark when there is little vertical room.
-pub const LOGO_TINY: &str = r"
-  ·•●●●•·
-  ·•●●●•·
-";
-const LOGO_TINY_WORKING: &str = LOGO_TINY;
-
-/// One-line fallback that remains legible without color.
-pub const LOGO_MICRO: &str = "  ·•●•·";
-const LOGO_MICRO_WORKING: &str = LOGO_MICRO;
-
-/// Minimum area height (rows) to show the one-line mark.
-pub const MICRO_MIN_HEIGHT: u16 = 4;
-/// Minimum area height (rows) to show the tiny mark.
-pub const TINY_MIN_HEIGHT: u16 = 7;
-/// Minimum area height for the compact mark.
+/// Minimum area height for the four-row mark.
 pub const COMPACT_MIN_HEIGHT: u16 = 10;
-/// Minimum area height for the full mark.
+/// Minimum area height for the eight-row mark.
 pub const FULL_MIN_HEIGHT: u16 = 14;
 
-/// Reserve enough rows for the orb and the prompt; short panes use four dots rows.
+/// The mark tier the startup summary reserves: the eight-row sprite when the
+/// pane is tall, else the four-row one.
 #[must_use]
 pub const fn welcome_logo_height(area_height: u16) -> u16 {
     if area_height >= FULL_MIN_HEIGHT {
@@ -73,165 +37,79 @@ pub const fn welcome_logo_height(area_height: u16) -> u16 {
     }
 }
 
-/// The first row below the portrait and its breathing room.
+/// The first row below the mark and its breathing room.
 #[must_use]
 pub fn welcome_prompt_row(area: Rect) -> u16 {
-    area.y + logo_line_count(welcome_logo_height(area.height)) + 2
+    area.y + logo_line_count(welcome_logo_height(area.height)).max(4) + 2
 }
 
-/// Preserve the stable orb silhouette across activity states.
+/// Whether a pane this wide shows the mark; narrower ones show text only.
+/// It reads no environment, so tests and previews draw the same thing in any
+/// shell; command output checks `TERM=dumb` in
+/// [`maestro_ui::pixel_art::art_depth`].
 #[must_use]
-pub fn portrait_expression(line: &str, eyes: &str) -> String {
-    let _ = eyes;
-    line.to_owned()
+pub const fn shows_mark(area_width: u16) -> bool {
+    area_width >= MIN_ART_WIDTH
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LaunchState {
-    Idle,
-    Working,
-}
-
-fn pick_logo_for_state(area_height: u16, state: LaunchState) -> Option<&'static str> {
-    if area_height < MICRO_MIN_HEIGHT {
+fn mark(area_height: u16) -> Option<PixelCanvas> {
+    let bitmap = if area_height >= FULL_MIN_HEIGHT {
+        DEX_SPRITE
+    } else if area_height >= COMPACT_MIN_HEIGHT {
+        DEX_SPRITE_SMALL
+    } else {
         return None;
-    }
-
-    Some(match (area_height, state) {
-        (height, LaunchState::Idle) if height < TINY_MIN_HEIGHT => LOGO_MICRO,
-        (height, LaunchState::Working) if height < TINY_MIN_HEIGHT => LOGO_MICRO_WORKING,
-        (height, LaunchState::Idle) if height < COMPACT_MIN_HEIGHT => LOGO_TINY,
-        (height, LaunchState::Working) if height < COMPACT_MIN_HEIGHT => LOGO_TINY_WORKING,
-        (height, LaunchState::Idle) if height < FULL_MIN_HEIGHT => LOGO_COMPACT,
-        (height, LaunchState::Working) if height < FULL_MIN_HEIGHT => LOGO_COMPACT_WORKING,
-        (_, LaunchState::Idle) => LOGO_FULL,
-        (_, LaunchState::Working) => LOGO_FULL_WORKING,
-    })
+    };
+    Some(PixelCanvas::sprite(
+        bitmap,
+        1,
+        Tone::Ink,
+        Some(Tone::Signal),
+    ))
 }
 
-/// Pick idle logo art for the given available height. `None` if too short.
-#[must_use]
-pub fn pick_logo(area_height: u16) -> Option<&'static str> {
-    pick_logo_for_state(area_height, LaunchState::Idle)
-}
-
-/// Non-empty lines of a logo string.
-#[must_use]
-pub fn logo_lines(logo: &str) -> Vec<&str> {
-    logo.lines().filter(|line| !line.is_empty()).collect()
-}
-
-/// Line count of the selected logo (0 when hidden).
+/// Rows of the mark chosen for `area_height` (0 when the pane is too short).
 #[must_use]
 pub fn logo_line_count(area_height: u16) -> u16 {
-    pick_logo(area_height)
-        .map(|logo| logo_lines(logo).len() as u16)
-        .unwrap_or(0)
+    mark(area_height).map_or(0, |canvas| canvas.rows() as u16)
 }
 
-/// Visual width of the selected logo (display columns).
+/// Columns of the mark chosen for `area_height`.
 #[must_use]
 pub fn logo_visual_width(area_height: u16) -> u16 {
-    pick_logo(area_height)
-        .map(|logo| {
-            logo_lines(logo)
-                .iter()
-                .map(|line| UnicodeWidthStr::width(*line))
-                .max()
-                .unwrap_or(12) as u16
-        })
-        .unwrap_or(12)
+    mark(area_height).map_or(0, |canvas| canvas.columns() as u16)
 }
 
-/// Keep working-state art stable while status text reports activity.
+/// The shared sprite colors for a theme: ink in the theme's text color, the
+/// signal in the screen violet for the theme's side. With no theme the ink is
+/// the terminal's own foreground.
 #[must_use]
-pub fn shimmered_logo_lines(area_height: u16) -> Vec<Line<'static>> {
-    static_logo_lines_for_state(area_height, LaunchState::Working)
+pub fn pixel_palette(theme: Option<maestro_ui::UiTheme>, depth: ColorDepth) -> PixelPalette {
+    let surface = theme
+        .and_then(|theme| Surface::of(theme.surface))
+        .unwrap_or(Surface::Dark);
+    PixelPalette::new(surface, depth).ink(theme.map_or(Color::Reset, |theme| theme.text))
 }
 
-/// Static idle orb lines.
+/// Color depth of this terminal, read once.
+#[must_use]
+pub fn terminal_depth() -> ColorDepth {
+    static DEPTH: std::sync::OnceLock<ColorDepth> = std::sync::OnceLock::new();
+    *DEPTH.get_or_init(|| ColorDepth::from_env(|name| std::env::var(name).ok()))
+}
+
+/// The mark with no theme: ink in the terminal's own foreground.
 #[must_use]
 pub fn static_logo_lines(area_height: u16) -> Vec<Line<'static>> {
-    static_logo_lines_for_state(area_height, LaunchState::Idle)
+    dex_mark_lines(area_height, None)
 }
 
-fn static_logo_lines_for_state(area_height: u16, state: LaunchState) -> Vec<Line<'static>> {
-    let _ = state;
-    orb_logo_lines(area_height, None)
-}
-
-/// Render the orb with warm dots on dark surfaces and deeper ochre on light ones.
+/// Dex for a pane `area_height` rows tall, in the shared sprite colors.
 #[must_use]
-pub fn orb_logo_lines(area_height: u16, theme: Option<maestro_ui::UiTheme>) -> Vec<Line<'static>> {
-    let Some(logo) = pick_logo(area_height) else {
-        return Vec::new();
-    };
-    logo_lines(logo)
-        .into_iter()
-        .enumerate()
-        .map(|(row, line)| {
-            let spans = line
-                .chars()
-                .enumerate()
-                .map(|(col, glyph)| {
-                    if glyph == ' ' {
-                        Span::raw(" ")
-                    } else {
-                        Span::styled(
-                            glyph.to_string(),
-                            Style::default().fg(orb_color(row, col, theme)),
-                        )
-                    }
-                })
-                .collect::<Vec<_>>();
-            Line::from(spans)
-        })
-        .collect()
-}
-
-fn orb_color(row: usize, col: usize, theme: Option<maestro_ui::UiTheme>) -> Color {
-    let light_surface = matches!(theme.map(|t| t.surface), Some(Color::Rgb(r, g, b)) if u16::from(r) + u16::from(g) + u16::from(b) > 480);
-    let blue_arc = (row == 6 && (2..=6).contains(&col))
-        || (row == 7 && (4..=15).contains(&col))
-        || (row == 8 && (13..=18).contains(&col));
-    if blue_arc {
-        return if light_surface {
-            Color::Rgb(23, 112, 161)
-        } else {
-            Color::Rgb(97, 206, 255)
-        };
-    }
-    if light_surface {
-        const WARM: [(u8, u8, u8); 10] = [
-            (144, 86, 10),
-            (151, 91, 10),
-            (158, 95, 12),
-            (165, 99, 15),
-            (174, 101, 17),
-            (181, 103, 18),
-            (181, 97, 17),
-            (172, 85, 17),
-            (159, 74, 20),
-            (146, 66, 22),
-        ];
-        let (r, g, b) = WARM[row.min(9)];
-        Color::Rgb(r, g, b)
-    } else {
-        const WARM: [(u8, u8, u8); 10] = [
-            (255, 236, 155),
-            (255, 227, 132),
-            (255, 217, 103),
-            (255, 207, 79),
-            (255, 199, 70),
-            (255, 185, 62),
-            (252, 167, 54),
-            (246, 150, 49),
-            (238, 134, 44),
-            (224, 119, 41),
-        ];
-        let (r, g, b) = WARM[row.min(9)];
-        Color::Rgb(r, g, b)
-    }
+pub fn dex_mark_lines(area_height: u16, theme: Option<maestro_ui::UiTheme>) -> Vec<Line<'static>> {
+    mark(area_height).map_or_else(Vec::new, |canvas| {
+        canvas.lines(&pixel_palette(theme, terminal_depth()))
+    })
 }
 
 /// Canonical product title line.
@@ -307,26 +185,16 @@ pub fn welcome_content_lines_with_metadata(
     ready: bool,
 ) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
-    let state = if ready {
-        LaunchState::Idle
-    } else {
-        LaunchState::Working
-    };
-    let should_animate = animate && state == LaunchState::Working;
-    let micro_logo = area_height < TINY_MIN_HEIGHT;
-
-    let logo = if should_animate {
-        shimmered_logo_lines(area_height)
-    } else {
-        static_logo_lines_for_state(area_height, state)
-    };
+    // Motion is a sheen on the title while work runs; the mark itself is still.
+    let should_animate = animate && !ready;
+    let logo = static_logo_lines(area_height);
     if !logo.is_empty() {
-        for line in logo {
-            lines.push(line.alignment(Alignment::Center));
-        }
-        if !micro_logo {
-            lines.push(Line::from(""));
-        }
+        // Center the sprite as one block; its rows are all the same width.
+        lines.extend(
+            logo.into_iter()
+                .map(|line| line.alignment(Alignment::Center)),
+        );
+        lines.push(Line::from(""));
     }
 
     lines.push(product_title_line(should_animate));
@@ -384,7 +252,12 @@ pub fn render_welcome_with_theme(
     }
     if area.width >= 44 && area.height >= 5 {
         let logo_height = welcome_logo_height(area.height);
-        let logo = orb_logo_lines(logo_height, theme);
+        // Under the art width the summary stands alone, as plain text.
+        let logo = if shows_mark(area.width) {
+            dex_mark_lines(logo_height, theme)
+        } else {
+            Vec::new()
+        };
         let mut summary = [
             product_title_line(false).alignment(Alignment::Left),
             facts.map_or_else(
@@ -455,7 +328,11 @@ pub fn render_welcome_with_theme(
                     buf,
                 );
         }
-        let logo_width = logo_visual_width(logo_height) + 3;
+        let logo_width = if logo.is_empty() {
+            0
+        } else {
+            logo_visual_width(logo_height) + 3
+        };
         for (row, line) in logo.into_iter().enumerate() {
             Paragraph::new(line).render(
                 Rect::new(area.x + 1, area.y + 1 + row as u16, logo_width, 1),
@@ -475,7 +352,8 @@ pub fn render_welcome_with_theme(
         }
         return;
     }
-    let mut content = welcome_content_lines_with_metadata(area.height, animate, session_id, ready);
+    // This narrow column is under the art width: title and hint only.
+    let mut content = welcome_content_lines_with_metadata(0, animate, session_id, ready);
     if let Some(theme) = theme {
         for line in &mut content {
             line.style = line.style.fg(theme.text);
@@ -505,43 +383,21 @@ pub fn render_welcome_with_theme(
 mod tests {
     use super::*;
 
-    #[test]
-    fn expressions_keep_sprite_dimensions_for_all_supported_eyes() {
-        for height in [
-            MICRO_MIN_HEIGHT,
-            TINY_MIN_HEIGHT,
-            COMPACT_MIN_HEIGHT,
-            FULL_MIN_HEIGHT,
-        ] {
-            let original = logo_lines(pick_logo(height).unwrap());
-            for eyes in [
-                "• •", "¬ ¬", "• ?", "− −", "^ ^", "⠶ ⠶", "⠂ ⠕", "o-o", "• O", "o o", "^ −",
-            ] {
-                for line in &original {
-                    let posed = portrait_expression(line, eyes);
-                    assert_eq!(
-                        posed.width(),
-                        line.width(),
-                        "height {height}, eyes {eyes}: {posed}"
-                    );
-                }
-            }
-        }
-        assert_eq!(
-            logo_lines(LOGO_FULL).len(),
-            logo_lines(LOGO_FULL_WORKING).len()
-        );
-        for (idle, working) in logo_lines(LOGO_FULL)
+    fn text(lines: &[Line<'_>]) -> String {
+        lines
             .iter()
-            .zip(logo_lines(LOGO_FULL_WORKING))
-        {
-            assert_eq!(idle.width(), working.width());
-        }
+            .map(Line::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn row(buf: &Buffer, y: u16, from: u16, to: u16) -> String {
+        (from..to).map(|x| buf[(x, y)].symbol()).collect()
     }
 
     #[test]
     fn welcome_geometry_keeps_art_and_prompt_clear_of_summary_and_input() {
-        for width in [44, 60, 100] {
+        for width in [MIN_ART_WIDTH, 80, 100] {
             for height in 5..=30 {
                 let area = Rect::new(2, 3, width, height);
                 let mut buf = Buffer::empty(Rect::new(0, 0, 110, 40));
@@ -556,10 +412,8 @@ mod tests {
                 let mark = crate::dex_delight::welcome_portrait_area(area).unwrap();
                 assert!(mark.right() < area.right());
                 assert!(mark.bottom() <= area.bottom());
-                assert_eq!(mark.height, if height >= FULL_MIN_HEIGHT { 10 } else { 4 });
-                let summary_row: String = (mark.right()..area.right())
-                    .map(|x| buf[(x, area.y + 1)].symbol())
-                    .collect();
+                assert_eq!(mark.height, if height >= FULL_MIN_HEIGHT { 8 } else { 4 });
+                let summary_row = row(&buf, area.y + 1, mark.right(), area.right());
                 assert!(summary_row.contains(PRODUCT_TITLE));
                 for y in area.bottom()..40 {
                     assert!((0..110).all(|x| buf[(x, y)].symbol() == " "));
@@ -567,186 +421,148 @@ mod tests {
                 let prompt_y = welcome_prompt_row(area);
                 assert!(prompt_y > mark.bottom());
                 if prompt_y < area.bottom() {
-                    let row: String = (area.x..area.right())
-                        .map(|x| buf[(x, prompt_y)].symbol())
-                        .collect();
-                    assert!(row.contains("Objective?"));
+                    assert!(row(&buf, prompt_y, area.x, area.right()).contains("Objective?"));
                 }
             }
         }
     }
 
     #[test]
-    fn welcome_summary_sits_beside_small_mark_at_top() {
+    fn under_the_art_width_the_summary_stands_alone_as_text() {
+        for width in [44, MIN_ART_WIDTH - 1] {
+            let area = Rect::new(0, 0, width, 20);
+            let mut buf = Buffer::empty(area);
+            render_welcome_with_summary(
+                area,
+                &mut buf,
+                false,
+                None,
+                true,
+                Some(("runtime", "workspace")),
+            );
+            assert!(crate::dex_delight::welcome_portrait_area(area).is_none());
+            assert!(row(&buf, 1, 0, width).starts_with(&format!(" {PRODUCT_TITLE}")));
+            assert!(row(&buf, 2, 0, width).starts_with(" runtime"));
+            let all: String = buf.content.iter().map(|cell| cell.symbol()).collect();
+            assert!(!all.contains(['▀', '▄', '█']));
+            assert!(all.contains("Objective?"));
+        }
+        // The centered column for very narrow panes is text only as well.
+        let area = Rect::new(0, 0, 30, 20);
+        let mut buf = Buffer::empty(area);
+        render_welcome(area, &mut buf, false);
+        let all: String = buf.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(all.contains(PRODUCT_TITLE));
+        assert!(!all.contains(['▀', '▄', '█']));
+    }
+
+    #[test]
+    fn welcome_summary_sits_beside_the_sprite_at_top() {
         let area = Rect::new(0, 0, 100, 30);
         let mut buffer = Buffer::empty(area);
         render_welcome_with_metadata(area, &mut buffer, false, Some("session-1"), true);
-        let row = |y| {
-            (0..area.width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect::<String>()
-        };
+        let row = |y| row(&buffer, y, 0, area.width);
         assert!(row(1).contains(PRODUCT_TITLE));
         assert!(row(3).contains("session session-1"));
-        let crown = logo_lines(LOGO_FULL)[0].trim();
-        assert!(row(1).find(crown).unwrap() < row(1).find(PRODUCT_TITLE).unwrap());
+        let crown = static_logo_lines(FULL_MIN_HEIGHT)[0].to_string();
+        assert!(row(1).find(crown.trim()).unwrap() < row(1).find(PRODUCT_TITLE).unwrap());
         assert!(row(15).trim().is_empty());
     }
 
     #[test]
-    fn logo_tiers_by_height() {
-        assert!(pick_logo(MICRO_MIN_HEIGHT - 1).is_none());
-        assert_eq!(pick_logo(MICRO_MIN_HEIGHT), Some(LOGO_MICRO));
-        assert_eq!(pick_logo(TINY_MIN_HEIGHT - 1), Some(LOGO_MICRO));
-        assert_eq!(pick_logo(TINY_MIN_HEIGHT), Some(LOGO_TINY));
-        assert_eq!(pick_logo(COMPACT_MIN_HEIGHT), Some(LOGO_COMPACT));
-        assert_eq!(pick_logo(FULL_MIN_HEIGHT), Some(LOGO_FULL));
+    fn mark_tiers_by_height() {
+        assert_eq!(logo_line_count(COMPACT_MIN_HEIGHT - 1), 0);
+        assert_eq!(logo_line_count(COMPACT_MIN_HEIGHT), 4);
+        assert_eq!(logo_visual_width(COMPACT_MIN_HEIGHT), 10);
+        assert_eq!(logo_line_count(FULL_MIN_HEIGHT), 8);
+        assert_eq!(logo_visual_width(FULL_MIN_HEIGHT), 16);
+        for height in [COMPACT_MIN_HEIGHT, FULL_MIN_HEIGHT] {
+            let lines = static_logo_lines(height);
+            assert_eq!(lines.len() as u16, logo_line_count(height));
+            assert!(
+                lines
+                    .iter()
+                    .all(|line| line.width() as u16 == logo_visual_width(height))
+            );
+        }
     }
 
     #[test]
-    fn full_logo_is_taller_than_compact() {
-        assert!(logo_lines(LOGO_FULL).len() > logo_lines(LOGO_COMPACT).len());
-        assert!(logo_lines(LOGO_COMPACT).len() > logo_lines(LOGO_TINY).len());
-        assert!(logo_lines(LOGO_TINY).len() > logo_lines(LOGO_MICRO).len());
+    fn the_mark_is_the_shared_sprite_in_the_shared_colors() {
+        let theme = |surface| maestro_ui::UiTheme {
+            surface,
+            text: Color::Rgb(1, 2, 3),
+            ..Default::default()
+        };
+        let dark = pixel_palette(
+            Some(theme(Color::Rgb(0x17, 0x16, 0x24))),
+            ColorDepth::TrueColor,
+        );
+        assert_eq!(dark.color(Tone::Ink), Some(Color::Rgb(1, 2, 3)));
+        assert_eq!(dark.color(Tone::Signal), Some(Color::Rgb(0x8f, 0x83, 0xff)));
+        let light = pixel_palette(
+            Some(theme(Color::Rgb(255, 255, 255))),
+            ColorDepth::TrueColor,
+        );
+        assert_eq!(
+            light.color(Tone::Signal),
+            Some(Color::Rgb(0x68, 0x57, 0xfe))
+        );
+        // No theme: the terminal's own foreground, so it reads on any background.
+        assert_eq!(
+            pixel_palette(None, ColorDepth::TrueColor).color(Tone::Ink),
+            Some(Color::Reset)
+        );
+        assert_eq!(
+            PixelCanvas::sprite(DEX_SPRITE, 1, Tone::Ink, Some(Tone::Signal)).rows() as u16,
+            logo_line_count(FULL_MIN_HEIGHT)
+        );
     }
 
     #[test]
     fn welcome_content_uses_dex_code_title_and_hint() {
-        let lines = welcome_content_lines(24, false);
-        let text = lines
-            .iter()
-            .map(Line::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = text(&welcome_content_lines(24, false));
         assert!(text.contains("Dex Code"));
         assert!(!text.contains("Maestro"));
         assert!(text.contains(COMPOSER_HINT));
     }
 
     #[test]
-    fn every_pose_preserves_row_widths() {
-        for height in [
-            MICRO_MIN_HEIGHT,
-            TINY_MIN_HEIGHT,
-            COMPACT_MIN_HEIGHT,
-            FULL_MIN_HEIGHT,
-        ] {
-            let widths = |state| {
-                logo_lines(pick_logo_for_state(height, state).unwrap())
-                    .into_iter()
-                    .map(UnicodeWidthStr::width)
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(widths(LaunchState::Idle), widths(LaunchState::Working));
-        }
-    }
-
-    #[test]
-    fn full_mark_keeps_round_orb_and_staggered_eyes() {
-        assert_eq!(logo_lines(LOGO_FULL).len(), 10);
-        assert!(logo_lines(LOGO_FULL)[4].contains("  ●●"));
-        assert!(logo_lines(LOGO_FULL)[5].contains("●  •"));
-        assert!(LOGO_FULL.contains("•••"));
-        assert_eq!(logo_lines(LOGO_COMPACT).len(), 4);
-    }
-
-    #[test]
     fn full_welcome_includes_quiet_session_metadata() {
-        let lines =
-            welcome_content_lines_with_metadata(FULL_MIN_HEIGHT, false, Some("restore-42"), true);
-        let text = lines
-            .iter()
-            .map(Line::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = text(&welcome_content_lines_with_metadata(
+            FULL_MIN_HEIGHT,
+            false,
+            Some("restore-42"),
+            true,
+        ));
         assert!(text.contains("ready"));
         assert!(text.contains("session restore-42"));
         assert!(!text.contains("session 01"));
     }
 
     #[test]
-    fn launch_motion_and_inspection_layer_follow_working_state() {
+    fn the_mark_stays_still_while_the_status_reports_work() {
         let idle =
             welcome_content_lines_with_metadata(FULL_MIN_HEIGHT, true, Some("restore-42"), true);
         let working =
             welcome_content_lines_with_metadata(FULL_MIN_HEIGHT, true, Some("restore-42"), false);
-        let idle_text = idle
-            .iter()
-            .map(Line::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
-        let working_text = working
-            .iter()
-            .map(Line::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        assert_eq!(logo_lines(LOGO_FULL), logo_lines(LOGO_FULL_WORKING));
-        assert!(idle_text.contains("• ready"));
-        assert!(working_text.contains("• working"));
-    }
-
-    #[test]
-    fn convenience_welcome_keeps_orb_stable_during_work() {
-        let idle = welcome_content_lines(FULL_MIN_HEIGHT, false)
-            .iter()
-            .map(Line::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
-        let working = welcome_content_lines(FULL_MIN_HEIGHT, true)
-            .iter()
-            .map(Line::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        assert!(idle.contains("·••●••·"));
-        assert!(working.contains("·••●••·"));
+        assert_eq!(idle[..8], working[..8]);
+        assert!(text(&idle).contains("• ready"));
+        assert!(text(&working).contains("• working"));
     }
 
     #[test]
     fn welcome_without_session_hides_session_metadata() {
-        let lines = welcome_content_lines(FULL_MIN_HEIGHT, false);
-        let text = lines
-            .iter()
-            .map(Line::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = text(&welcome_content_lines(FULL_MIN_HEIGHT, false));
         assert!(!text.contains("ready"));
         assert!(!text.contains("session "));
     }
 
     #[test]
-    fn welcome_short_height_hides_logo_keeps_title() {
-        let lines = welcome_content_lines(MICRO_MIN_HEIGHT - 1, false);
-        let text = lines
-            .iter()
-            .map(Line::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(text.contains(PRODUCT_TITLE));
-        assert!(text.contains(COMPOSER_HINT));
-    }
-
-    #[test]
-    fn welcome_micro_height_keeps_a_visible_mark() {
-        let lines = welcome_content_lines(MICRO_MIN_HEIGHT, false);
-        let text = lines
-            .iter()
-            .map(Line::to_string)
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(text.contains("·•●•·"));
-        assert!(text.contains(PRODUCT_TITLE));
-        assert!(text.contains(COMPOSER_HINT));
-        assert_eq!(lines.len(), 3);
-    }
-
-    #[test]
-    fn logo_line_count_matches_art() {
-        assert_eq!(
-            logo_line_count(FULL_MIN_HEIGHT),
-            logo_lines(LOGO_FULL).len() as u16
-        );
-        assert_eq!(logo_line_count(0), 0);
+    fn welcome_short_height_hides_the_mark_and_keeps_the_title() {
+        let lines = welcome_content_lines(COMPACT_MIN_HEIGHT - 1, false);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].to_string(), PRODUCT_TITLE);
+        assert_eq!(lines[1].to_string(), COMPOSER_HINT);
     }
 }

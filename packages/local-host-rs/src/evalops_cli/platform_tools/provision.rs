@@ -103,7 +103,7 @@ pub(super) async fn revoke_provisioned_credential() -> Result<()> {
         };
     };
     let snapshot = load_evalops_snapshot()?
-        .context("stored EvalOps login is required to revoke the Platform tools key")?;
+        .context("stored Deixic login is required to revoke the Platform tools key")?;
     let url = api_key_url(&credential.identity_base_url, &credential.key_id)?;
     let response = Client::builder()
         .timeout(Duration::from_secs(30))
@@ -319,16 +319,16 @@ fn configured_identity(stored: Option<&str>) -> Result<String> {
 }
 
 fn validate_identity_url(identity: &str) -> Result<Url> {
-    let url = Url::parse(identity).context("invalid EvalOps Identity URL")?;
+    let url = Url::parse(identity).context("invalid Deixic Identity URL")?;
     if !url.username().is_empty() || url.password().is_some() {
-        bail!("EvalOps Identity URL must not contain credentials");
+        bail!("Deixic Identity URL must not contain credentials");
     }
     if url.query().is_some() || url.fragment().is_some() {
-        bail!("EvalOps Identity URL must not contain query or fragment components");
+        bail!("Deixic Identity URL must not contain query or fragment components");
     }
     let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"));
     if url.scheme() != "https" && !(url.scheme() == "http" && loopback) {
-        bail!("EvalOps Identity URL must use HTTPS (loopback HTTP is allowed)");
+        bail!("Deixic Identity URL must use HTTPS (loopback HTTP is allowed)");
     }
     Ok(url)
 }
@@ -338,7 +338,7 @@ fn api_key_url(identity: &str, key_id: &str) -> Result<Url> {
     {
         let mut segments = url
             .path_segments_mut()
-            .map_err(|()| anyhow::anyhow!("EvalOps Identity URL cannot be a base URL"))?;
+            .map_err(|()| anyhow::anyhow!("Deixic Identity URL cannot be a base URL"))?;
         segments.pop_if_empty();
         segments.push("v1").push("api-keys").push(key_id);
     }
@@ -426,7 +426,7 @@ async fn read_callback(
     if let Some(error) = query.get("error") {
         write_http(stream, 400, "Platform tools authorization failed.").await?;
         bail!(
-            "EvalOps Identity authorization failed: {}",
+            "Deixic Identity authorization failed: {}",
             safe_detail(error)
         );
     }

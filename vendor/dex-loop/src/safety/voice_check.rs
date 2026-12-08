@@ -13,9 +13,8 @@
 //! deadline with no date; a catalog test id or a record's numeric id.
 //!
 //! The checks live in the loop because every message Dex writes leaves
-//! through it, whatever surface delivers it: [`standard`] is what the shared
-//! reply path applies, by [`Occasion`], and [`rewrite`] is what it can repair
-//! without a model.
+//! through it, whatever surface delivers it: [`standard`] grades a message by
+//! [`Occasion`]. Delivery never rewrites Dex's words with it.
 //!
 //! [`check`] reports each defect once, in the order of [`Defect`].
 //! [`check_answer`] also grades a reply against the question it answers: asked
@@ -456,84 +455,119 @@ fn check_turn(text: &str, outputs: &[crate::TurnOutput]) -> Vec<Defect> {
     found
 }
 
-/// `text` with the defects a rewrite can remove without changing what it
-/// says about the person's records: a machine timestamp and a field name as
-/// a person says them ([`crate::human_text::humanize`]), and no sentence
-/// that is only a disclaimer or an offer that names nothing. Every other
-/// sentence, link and line break is kept exactly. What is left is for
-/// [`standard`] to report: a rewrite never invents wording.
-pub fn rewrite(text: &str) -> String {
-    let text = crate::human_text::humanize(text);
-    let mut lines: Vec<String> = Vec::new();
-    for line in text.split('\n') {
-        let kept: Vec<&str> = line_sentences(line)
-            .into_iter()
-            .filter(|sentence| !is_filler(sentence))
-            .collect();
-        let rebuilt = kept.concat();
-        // A line that held only filler goes with it; a line that was
-        // already blank stays, so paragraphs keep their spacing.
-        if rebuilt.trim().is_empty() && !line.trim().is_empty() {
-            continue;
+/// Find the closing bracket of a Markdown link label. Start the iterator just
+/// after the opening bracket. The index comes from the supplied iterator, so
+/// callers can use either byte or character offsets.
+pub fn markdown_link_label_end(
+    label: impl Iterator<Item = (usize, char)> + Clone,
+) -> Option<usize> {
+    let mut chars = label.peekable();
+    let mut depth = 1usize;
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next_if(|(_, next)| next.is_ascii_punctuation());
+            }
+            '`' => {
+                let width = backticks_after_first(&mut chars);
+                let mut rest = chars.clone();
+                while let Some((_, next)) = rest.next() {
+                    if next == '`' && backticks_after_first(&mut rest) == width {
+                        chars = rest;
+                        break;
+                    }
+                }
+            }
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => {}
         }
-        lines.push(rebuilt.trim_end().to_owned());
     }
-    // Dropping a paragraph leaves no doubled or trailing blank lines.
-    let mut out: Vec<String> = Vec::new();
-    for line in lines {
-        if line.is_empty() && out.last().is_none_or(String::is_empty) {
-            continue;
-        }
-        out.push(line);
-    }
-    while out.last().is_some_and(String::is_empty) {
-        out.pop();
-    }
-    out.join("\n")
+    None
 }
 
-/// The disclaimers and nameless offers whose whole sentence says nothing
-/// about the person's records, so dropping it loses no fact. "Bottom line:"
-/// and "let me know if" can open a sentence that does state one, so those
-/// are reported, never dropped.
-const FILLER: [&str; 7] = [
-    "isn't a verdict",
-    "is not a verdict",
-    "want me to fix it?",
-    "want me to look?",
-    "anything else i can",
-    "happy to help",
-    "is there anything specific",
-];
-
-/// Whether a sentence is only a disclaimer or an offer that names nothing.
-/// A sentence that carries a link is never one: the link is a fact.
-pub(crate) fn is_filler(sentence: &str) -> bool {
-    if sentence.contains('<') || sentence.contains("](") || sentence.contains("http") {
-        return false;
+fn backticks_after_first(
+    chars: &mut std::iter::Peekable<impl Iterator<Item = (usize, char)>>,
+) -> usize {
+    let mut width = 1;
+    while chars.next_if(|(_, next)| *next == '`').is_some() {
+        width += 1;
     }
-    let lower = sentence.to_lowercase().replace('’', "'");
-    FILLER.iter().any(|phrase| lower.contains(phrase))
+    width
+}
+
+fn markdown_link_end(line: &str, start: usize) -> Option<usize> {
+    let label = &line[start + 1..];
+    let label_end = markdown_link_label_end(label.char_indices())?;
+    let destination = label[label_end + 1..].strip_prefix('(')?;
+    let destination_end = destination.find(')')?;
+    Some(start + label_end + destination_end + 4)
+}
+
+fn follows_abbreviation(before_dot: &str, next: char) -> bool {
+    let abbreviation = before_dot
+        .trim_end_matches(['*', '_'])
+        .rsplit(|c: char| !c.is_ascii_alphabetic() && c != '.')
+        .next()
+        .unwrap_or_default();
+    abbreviation.eq_ignore_ascii_case("e.g")
+        || abbreviation.eq_ignore_ascii_case("i.e")
+        || (abbreviation.eq_ignore_ascii_case("no") && next.is_ascii_digit())
 }
 
 /// One line as its sentences, each with the whitespace that follows it, so
-/// joining them gives the line back. A `.`, `?` or `!` followed by
-/// whitespace ends a sentence, except inside a Slack link (`<url|label>`).
-/// The end of a Slack link followed by whitespace ends one too: a link that
-/// closes a line of facts ("<url|Reconnect GitHub> Want me to fix it?") is
-/// not part of the offer after it.
+/// joining them gives the line back. A `.`, `?` or `!` followed by optional
+/// emphasis markers and whitespace ends a sentence, except after a known
+/// abbreviation or inside a link. A Slack link can also end a sentence, as in
+/// "<url|Reconnect GitHub> Want me to fix it?". Lowercase prose such as
+/// "**<url|GitHub>** timed out" can continue the sentence after a link.
 pub(crate) fn line_sentences(line: &str) -> Vec<&str> {
     let mut found = Vec::new();
     let mut start = 0;
     let mut in_link = false;
+    let mut markdown_link_through = None;
     let mut chars = line.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
+        if markdown_link_through.is_some_and(|end| at < end) {
+            continue;
+        }
+        markdown_link_through = None;
+        if c == '['
+            && let Some(end) = markdown_link_end(line, at)
+        {
+            markdown_link_through = Some(end);
+            continue;
+        }
         match c {
             '<' => in_link = true,
             '.' | '?' | '!' | '>' if !in_link || c == '>' => {
                 in_link = false;
-                if chars.peek().is_some_and(|(_, next)| next.is_whitespace()) {
-                    let mut end = at + c.len_utf8();
+                let mut end = at + c.len_utf8();
+                let mut after = chars.clone();
+                while after
+                    .peek()
+                    .is_some_and(|(_, next)| matches!(next, '*' | '_'))
+                {
+                    let (_, marker) = after.next().unwrap();
+                    end += marker.len_utf8();
+                }
+                let continues =
+                    line[end..]
+                        .trim_start()
+                        .chars()
+                        .next()
+                        .is_some_and(|next| match c {
+                            '.' => follows_abbreviation(&line[..at], next),
+                            '>' => next.is_lowercase(),
+                            _ => false,
+                        });
+                if !continues && after.peek().is_some_and(|(_, next)| next.is_whitespace()) {
+                    chars = after;
                     while let Some((space_at, space)) = chars.peek().copied() {
                         if !space.is_whitespace() {
                             break;
@@ -554,13 +588,65 @@ pub(crate) fn line_sentences(line: &str) -> Vec<&str> {
     found
 }
 
-/// Phrases about Dex's reads, never the person's records.
-const MACHINERY: [&str; 5] = [
+#[cfg(test)]
+mod sentence_boundary_tests {
+    use super::line_sentences;
+
+    #[test]
+    fn periods_split_before_numeric_and_lowercase_findings() {
+        let fault = "The directory lookup timed out. ";
+        for finding in ["2 devices are unencrypted.", "two devices are unencrypted."] {
+            let line = format!("{fault}{finding}");
+            assert_eq!(line_sentences(&line), [fault, finding]);
+        }
+    }
+
+    #[test]
+    fn known_abbreviations_keep_their_continuations() {
+        assert_eq!(
+            line_sentences("See ticket **no.** 742, e.g. this case. It is open."),
+            ["See ticket **no.** 742, e.g. this case. ", "It is open."]
+        );
+    }
+
+    #[test]
+    fn emphasized_slack_links_split_only_before_an_independent_sentence() {
+        let evidence = "Evidence: **<https://example.com/report|Quarterly report>** ";
+        let fault = "The directory lookup timed out.";
+        let line = format!("{evidence}{fault}");
+        assert_eq!(line_sentences(&line), [evidence, fault]);
+
+        let continuation = "The lookup for **<https://example.com/report|GitHub>** timed out.";
+        assert_eq!(line_sentences(continuation), [continuation]);
+    }
+
+    #[test]
+    fn punctuation_in_labels_stays_inside_links_with_literal_brackets() {
+        for fault in [
+            "The lookup for [Error guide. Search for `unexpected [`](https://example.com/errors) timed out.",
+            r"The lookup for [Error guide. Search for \[](https://example.com/errors) timed out.",
+            "The lookup for [Error guide. Search for ``unexpected `[``](https://example.com/errors) timed out.",
+        ] {
+            assert_eq!(line_sentences(fault), [fault]);
+        }
+    }
+}
+
+/// Phrases about Dex's reads, never the person's records. A note about how
+/// Dex assembled a message, what it did not re-check, or which of its own reads
+/// failed is about Deixic, not about their systems.
+const MACHINERY: [&str; 11] = [
     "read data",
     "your cutoff",
     "the data shows",
     "in the data",
     "tool call",
+    "summary i was given",
+    "haven't re-checked",
+    "have not re-checked",
+    "from my own records",
+    "my task index",
+    "couldn't load your",
 ];
 
 /// Boilerplate about what a message is not.
@@ -821,6 +907,49 @@ fn has_internal_id(prose: &str) -> bool {
     })
 }
 
+/// Model text as a Slack message reads it: `&`, and each `<` and `>` that
+/// does not open a Slack token (`<@..>`, `<#..>`, `<!..>`, or a `www.`,
+/// `http(s)://` or `mailto:` link), become entities, as the Slack surface
+/// writes them. Graded raw, "count < 10? latency > 20 ms?" would read the
+/// text between the operators as one link and hide the asks in it.
+pub fn escape_stray_angles(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(['<', '>', '&']) {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        if tail.starts_with('<')
+            && let Some(end) = tail.find('>')
+            && {
+                let lower = tail[..end].to_ascii_lowercase();
+                [
+                    "<@",
+                    "<#",
+                    "<!",
+                    "<www.",
+                    "<http://",
+                    "<https://",
+                    "<mailto:",
+                ]
+                .iter()
+                .any(|prefix| lower.starts_with(prefix))
+            }
+        {
+            out.push_str(&tail[..=end]);
+            rest = &tail[end + 1..];
+            continue;
+        }
+        out.push_str(match tail.as_bytes()[0] {
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            _ => "&amp;",
+        });
+        rest = &tail[1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Slack links (`<url|label>`, `<url>`) and the text with each replaced by
 /// its label, so URLs never read as prose.
 pub(crate) fn split_links(text: &str) -> (Vec<(String, String)>, String) {
@@ -963,6 +1092,9 @@ fn completion_claims(text: &str) -> Vec<CompletionClaim> {
                     && words[action_prefix - 2].0 == "i");
             let coordinated = first_person
                 && (matches!(previous, Some("and" | "but" | "then" | "also"))
+                    || matches!(previous, Some("afterwards" | "later"))
+                        && action_prefix >= 2
+                        && words[action_prefix - 2].0 == "and"
                     || action_prefix > 0
                         && sentence[words[action_prefix - 1].2..words[action_prefix].1]
                             .contains(','));
@@ -991,24 +1123,22 @@ fn completion_claims(text: &str) -> Vec<CompletionClaim> {
 }
 
 fn is_completion_prefix(word: &str) -> bool {
+    is_completion_adverb(word) || matches!(word, "been" | "had" | "has" | "have" | "not" | "ve")
+}
+
+fn is_completion_adverb(word: &str) -> bool {
     matches!(
         word,
         "already"
             | "also"
             | "actually"
-            | "been"
             | "finally"
-            | "had"
-            | "has"
-            | "have"
             | "indeed"
             | "just"
             | "now"
-            | "not"
             | "personally"
             | "recently"
             | "successfully"
-            | "ve"
     )
 }
 
@@ -1033,41 +1163,58 @@ fn negated_completion(
             *at >= subject_start && matches!(word.as_str(), "but" | "however" | "instead")
         })
         .map_or(subject_start, |(at, _)| at + 1);
-    let previous_action = preceding
-        .iter()
-        .enumerate()
-        .skip(clause_start)
-        .find(|(_, (word, _, _))| matches!(word.as_str(), "filed" | "fixed" | "sent"))
-        .map(|(at, _)| at);
-    let inherited_end = previous_action.unwrap_or(preceding.len());
-    let local_start = previous_action.map_or(clause_start, |at| at + 1);
-    // "did not sign and send it" shares one negation, but "and then" (or
-    // "and also", "and afterwards", "and later") after the negation starts a
-    // new action: in "did not file it and then sent it" the second verb is a
-    // positive claim of its own and still needs its receipt.
+    // Walk the clause's verb groups left to right. "did not sign and send it"
+    // shares one negation across bare coordinated verbs, but a coordinator
+    // followed by its own auxiliary ("and have sent", "and then have not
+    // signed") opens a new scope carrying only that auxiliary's negation. A
+    // sequencing coordinator ("and then", "and also", "and afterwards",
+    // "and later") before a bare verb starts a new, positive action: in "did
+    // not file it and then sent it" the second verb still needs its receipt.
     let clause = &preceding[clause_start..];
-    let negated_at = (0..clause.len()).find(|&at| has_negation_in_verb_prefix(&clause[at..=at]));
-    let sequenced = negated_at.is_some_and(|negated| {
-        clause.windows(2).enumerate().any(|(at, pair)| {
-            at > negated
-                && pair[0].0 == "and"
-                && matches!(pair[1].0.as_str(), "then" | "also" | "afterwards" | "later")
-        })
-    });
-    let inherited_negation =
-        !sequenced && has_negation_in_verb_prefix(&preceding[clause_start..inherited_end]);
-    let local_coordination = preceding
-        .iter()
-        .enumerate()
-        .rev()
-        .find(|(at, (word, _, _))| {
-            *at >= local_start && matches!(word.as_str(), "and" | "also" | "then")
-        })
-        .map(|(at, _)| at);
-    let local_start = local_coordination.map_or(local_start, |at| at + 1);
-    let local_negation = has_negation_in_verb_prefix(&preceding[local_start..]);
-    inherited_negation
-        || local_negation
+    let mut negated = has_negation_in_verb_prefix(clause);
+    let mut at = 0;
+    while at < clause.len() {
+        // "also" and "then" join two actions only after other content ("filed
+        // it then sent it"); inside a verb prefix ("have not also sent") they
+        // are adverbs of the same verb group and keep its negation.
+        let joins = match clause[at].0.as_str() {
+            "and" => true,
+            "also" | "then" => at > 0 && !is_verb_prefix_word(&clause[at - 1].0),
+            _ => false,
+        };
+        if !joins {
+            at += 1;
+            continue;
+        }
+        let run_start = at;
+        while at < clause.len() && is_coordinator_word(&clause[at].0) {
+            at += 1;
+        }
+        let sequencing = clause[run_start..at]
+            .iter()
+            .any(|(word, _, _)| word != "and");
+        let rest = &clause[at..];
+        let prefix_len = rest
+            .iter()
+            .take_while(|(word, _, _)| is_verb_prefix_word(word))
+            .count();
+        // An object modifier such as "not just the addendum" leaves the verb
+        // scope unchanged. An auxiliary in "have a copy" or "have not had the
+        // alert" starts a verb group with its own negation.
+        let object_modifier = rest[..prefix_len].iter().all(|(word, _, _)| {
+            VERB_NEGATIONS.contains(&word.as_str()) || is_completion_adverb(word)
+        }) && rest
+            .get(prefix_len)
+            .is_some_and(|(word, _, _)| is_determiner(word));
+        if prefix_len == 0 {
+            negated = negated && !sequencing;
+        } else if !object_modifier {
+            // "and have sent", "and then have not signed": a new verb group
+            // carrying its own auxiliary and only that auxiliary's negation.
+            negated = has_negation_in_verb_prefix(rest);
+        }
+    }
+    negated
         || words.get(action_index + 1).is_some_and(|(word, _, _)| {
             matches!(
                 word.as_str(),
@@ -1076,43 +1223,70 @@ fn negated_completion(
         })
 }
 
+const VERB_NEGATIONS: &[&str] = &[
+    "not", "never", "none", "nothing", "nobody", "nowhere", "don", "didn", "haven", "hasn", "isn",
+    "wasn", "won",
+];
+
 fn has_negation_in_verb_prefix(words: &[(String, usize, usize)]) -> bool {
-    const NEGATIONS: &[&str] = &[
-        "not", "never", "none", "nothing", "nobody", "nowhere", "don", "didn", "haven", "hasn",
-        "isn", "wasn", "won",
-    ];
-    for (word, _, _) in words {
-        if NEGATIONS.contains(&word.as_str()) {
-            return true;
-        }
-        if is_completion_prefix(word)
-            || matches!(
-                word.as_str(),
-                "am" | "are"
-                    | "be"
-                    | "being"
-                    | "can"
-                    | "could"
-                    | "did"
-                    | "do"
-                    | "does"
-                    | "is"
-                    | "may"
-                    | "might"
-                    | "must"
-                    | "shall"
-                    | "should"
-                    | "was"
-                    | "were"
-                    | "will"
-                    | "would"
-            )
-        {
-            continue;
-        }
-        break;
-    }
-    false
+    words
+        .iter()
+        .take_while(|(word, _, _)| is_verb_prefix_word(word))
+        .any(|(word, _, _)| VERB_NEGATIONS.contains(&word.as_str()))
+}
+
+/// A word that can sit between a subject or coordinator and the verb it
+/// governs: an auxiliary, a completion adverb or a negation.
+fn is_verb_prefix_word(word: &str) -> bool {
+    VERB_NEGATIONS.contains(&word)
+        || is_completion_prefix(word)
+        || matches!(
+            word,
+            "am" | "are"
+                | "be"
+                | "being"
+                | "can"
+                | "could"
+                | "did"
+                | "do"
+                | "does"
+                | "is"
+                | "may"
+                | "might"
+                | "must"
+                | "shall"
+                | "should"
+                | "was"
+                | "were"
+                | "will"
+                | "would"
+        )
+}
+
+fn is_determiner(word: &str) -> bool {
+    matches!(
+        word,
+        "a" | "an"
+            | "any"
+            | "her"
+            | "his"
+            | "its"
+            | "my"
+            | "our"
+            | "that"
+            | "the"
+            | "their"
+            | "these"
+            | "this"
+            | "those"
+            | "your"
+    )
+}
+
+/// Words that join one completion action to the next. "afterwards" and
+/// "later" only coordinate after "and" ("and afterwards sent").
+fn is_coordinator_word(word: &str) -> bool {
+    matches!(word, "and" | "also" | "then" | "afterwards" | "later")
 }
 
 fn word_spans(text: &str) -> Vec<(String, usize, usize)> {
@@ -1135,6 +1309,7 @@ fn is_target_filler(word: &str) -> bool {
     matches!(
         word,
         "a" | "about"
+            | "afterwards"
             | "already"
             | "also"
             | "an"
@@ -1162,6 +1337,7 @@ fn is_target_filler(word: &str) -> bool {
             | "it"
             | "its"
             | "just"
+            | "later"
             | "me"
             | "my"
             | "now"
@@ -1565,6 +1741,7 @@ mod completion_claim_tests {
                     voice: None,
                     approval_mode: ApprovalMode::Interactive,
                     page: None,
+                    specialist_profile: None,
                     asker: None,
                 },
             ),
@@ -1888,6 +2065,170 @@ mod completion_claim_tests {
         }
     }
 
+    fn sent_is_negated(claim: &str) -> bool {
+        let words = word_spans(claim);
+        let action_index = words
+            .iter()
+            .rposition(|(word, _, _)| word == "sent")
+            .expect("completion action");
+        negated_completion(claim, &words, action_index)
+    }
+
+    #[test]
+    fn a_new_affirmative_auxiliary_ends_a_shared_negation() {
+        // Devin review on #24086: "and have sent" repeats the auxiliary
+        // without its negation, so "sent" is a positive claim of its own.
+        for claim in [
+            "I have not filed the incident and have sent the alert.",
+            "I have not filed the incident and have filed the report and sent the update.",
+        ] {
+            assert!(!sent_is_negated(claim), "{claim}");
+            assert!(
+                check_turn(claim, &[]).contains(&Defect::UnreceiptedCompletionClaim),
+                "{claim}"
+            );
+        }
+        let claim = "I have not filed the incident and have filed the report and sent the update.";
+        let words = word_spans(claim);
+        let second_filed = words
+            .iter()
+            .rposition(|(word, _, _)| word == "filed")
+            .expect("completion action");
+        assert!(!negated_completion(claim, &words, second_filed));
+        assert_eq!(completion_claims(claim).len(), 2);
+    }
+
+    #[test]
+    fn a_new_negation_after_a_sequencing_coordinator_is_shared() {
+        // Devin review on #24092: the second "have not" governs both
+        // "signed" and "sent", even after "and then" ended the first scope.
+        for claim in [
+            "I have not filed it and then have not signed and sent the contract.",
+            "I have not filed it and then have not filed the report and sent the update.",
+            "I filed it and then did not sign and sent nothing else.",
+        ] {
+            assert!(sent_is_negated(claim), "{claim}");
+        }
+        for claim in [
+            "I have not filed it and then have not signed and sent the contract.",
+            "I have not filed it and then have not filed the report and sent the update.",
+        ] {
+            assert!(
+                !check_turn(claim, &[]).contains(&Defect::UnreceiptedCompletionClaim),
+                "{claim}"
+            );
+        }
+    }
+
+    #[test]
+    fn afterwards_and_later_coordinate_a_positive_claim() {
+        // Devin review on #24092: "and afterwards sent" and "and later sent"
+        // are positive claims and still need their receipts.
+        for claim in [
+            "I did not file the incident and afterwards sent the alert.",
+            "I did not file the incident and later sent the alert.",
+        ] {
+            assert!(!sent_is_negated(claim), "{claim}");
+            assert_eq!(completion_claims(claim).len(), 1, "{claim}");
+            assert!(
+                check_turn(claim, &[]).contains(&Defect::UnreceiptedCompletionClaim),
+                "{claim}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_negated_object_does_not_negate_a_later_verb() {
+        // Devin review on #24198: "not the addendum" negates an object, so
+        // the later "sent" is still a positive claim.
+        let claim = "I signed the contract and not the addendum and sent the alert.";
+        assert!(!sent_is_negated(claim));
+        assert!(check_turn(claim, &[]).contains(&Defect::UnreceiptedCompletionClaim));
+    }
+
+    #[test]
+    fn a_modified_negated_object_does_not_negate_a_later_verb() {
+        for claim in [
+            "I reviewed the contract and not just the addendum and sent the alert.",
+            "I reviewed the contract and not actually the addendum and sent the alert.",
+        ] {
+            assert!(!sent_is_negated(claim), "{claim}");
+            assert!(check_turn(claim, &[]).contains(&Defect::UnreceiptedCompletionClaim));
+        }
+    }
+
+    #[test]
+    fn an_auxiliary_before_a_determiner_opens_a_new_verb_scope() {
+        // Devin review on #24250: "and have a copy" is an affirmative verb
+        // group, so the later "sent" is a positive claim; "and have not had
+        // the alert" is a negated one, so the later "sent" is not a claim.
+        let claim = "I have not signed the contract and have a copy ready and sent the alert.";
+        assert!(!sent_is_negated(claim));
+        assert_eq!(completion_claims(claim).len(), 1);
+        assert!(check_turn(claim, &[]).contains(&Defect::UnreceiptedCompletionClaim));
+
+        let claim = "I signed the contract and have not had the alert reviewed and sent to Alex.";
+        assert!(sent_is_negated(claim));
+        assert!(completion_claims(claim).is_empty());
+        assert!(!check_turn(claim, &[]).contains(&Defect::UnreceiptedCompletionClaim));
+
+        // The object-negation exception still holds for a bare negation.
+        let claim = "I signed the contract and not the addendum and sent the alert.";
+        assert!(!sent_is_negated(claim));
+    }
+
+    #[test]
+    fn also_inside_a_negated_verb_prefix_keeps_the_negation() {
+        // Devin review on #24198: "have not also sent" denies the send.
+        for claim in [
+            "I have not also sent the alert.",
+            "I have also not sent the alert.",
+            "I did not then send the report and have not then sent the alert.",
+        ] {
+            assert!(sent_is_negated(claim), "{claim}");
+            assert!(
+                !check_turn(claim, &[]).contains(&Defect::UnreceiptedCompletionClaim),
+                "{claim}"
+            );
+        }
+        assert!(!sent_is_negated("I filed it then sent the alert."));
+    }
+
+    #[test]
+    fn afterwards_and_later_are_not_part_of_the_earlier_target() {
+        // Devin review on #24198: the filing claim's target must not absorb
+        // "afterwards" or "later", or its receipt never matches.
+        let filed = || {
+            output(
+                "pagerduty.incident.create",
+                pagerduty_create_args("billing incident", "billing-incident", "Investigate it."),
+                Some("receipt-billing"),
+            )
+        };
+        let sent = || {
+            output(
+                "microsoft-teams.message.send",
+                teams_send_args("Queue-lag alert: the worker is behind."),
+                Some("receipt-queue-lag"),
+            )
+        };
+        for claim in [
+            "I filed the billing incident and afterwards sent the queue-lag alert.",
+            "I filed the billing incident and later sent the queue-lag alert.",
+        ] {
+            assert_eq!(completion_claims(claim).len(), 2, "{claim}");
+            assert!(
+                check_turn(claim, &[sent()]).contains(&Defect::UnreceiptedCompletionClaim),
+                "{claim}"
+            );
+            assert!(
+                !check_turn(claim, &[filed(), sent()])
+                    .contains(&Defect::UnreceiptedCompletionClaim),
+                "{claim}"
+            );
+        }
+    }
+
     #[test]
     fn negation_after_a_contrast_is_scoped_to_the_new_clause() {
         let claim = "I have not yet signed but have not sent the contract.";
@@ -1962,5 +2303,25 @@ mod completion_claim_tests {
                 .expect("completion action");
             assert!(negated_completion(text, &words, action_index), "{text}");
         }
+    }
+}
+
+#[cfg(test)]
+mod stray_angle_tests {
+    use super::*;
+
+    #[test]
+    fn comparison_operators_do_not_hide_a_second_ask() {
+        let text = "Is the count < 10? Is the latency > 20 ms?";
+        assert_eq!(question_ask_count(text), 1);
+        assert_eq!(question_ask_count(&escape_stray_angles(text)), 2);
+    }
+
+    #[test]
+    fn slack_tokens_are_kept_and_stray_marks_escaped() {
+        assert_eq!(
+            escape_stray_angles("See <https://x.example|the doc> & <@U1>: a < b > c"),
+            "See <https://x.example|the doc> &amp; <@U1>: a &lt; b &gt; c"
+        );
     }
 }

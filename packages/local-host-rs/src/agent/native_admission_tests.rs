@@ -215,7 +215,7 @@ fn local_runtime_ignores_expired_stored_identity_but_managed_route_does_not() {
         Ok(_) => panic!("managed inference must not use an expired offline session"),
         Err(error) => error,
     };
-    assert!(format!("{managed:#}").contains("EvalOps login expired"));
+    assert!(format!("{managed:#}").contains("Deixic login expired"));
     crate::init_cli::invalidate_evalops_credentials_cache();
 }
 
@@ -391,7 +391,7 @@ fn injected_network_client_rejects_caller_selected_identity_authority() {
         Err(error) => error,
     };
     assert!(error.to_string().contains("deixic-code evalops login"));
-    assert!(format!("{error:#}").contains("untrusted EvalOps Identity authority"));
+    assert!(format!("{error:#}").contains("untrusted Deixic Identity authority"));
 }
 
 #[test]

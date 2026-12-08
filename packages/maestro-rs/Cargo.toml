@@ -28,15 +28,18 @@ test-support = ["maestro-tui/test-support"]
 rustls.workspace = true
 anyhow.workspace = true
 ctor.workspace = true
+dunce.workspace = true
+libc.workspace = true
 maestro-runtime-gateway.workspace = true
 maestro-local-host.workspace = true
 maestro-hosted-runner-lib.workspace = true
 maestro-runtime.workspace = true
 maestro-tui.workspace = true
+reqwest = { workspace = true, features = ["json"] }
+serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "process", "time", "net", "io-util"] }
 
 [dev-dependencies]
-dunce.workspace = true
-serde.workspace = true
 maestro-runtime-contracts.workspace = true

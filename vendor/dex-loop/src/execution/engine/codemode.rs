@@ -48,7 +48,7 @@ pub fn run_reference() -> ToolSpec {
 }
 
 /// What the script that stalls the turn is told after its own output.
-pub const IDLE_SCRIPTS_NOTICE: &str = "This is the second script in a row that called no tool, so no tools are offered now. Answer from what is established and say plainly what could not be found or confirmed.";
+pub const IDLE_SCRIPTS_NOTICE: &str = "This is the second script in a row that called no tool, so no tools are offered now. Answer from what is established; what could not be found or confirmed stays unconfirmed.";
 
 pub(super) fn spec(searcher: &str) -> ToolSpec {
     ToolSpec {
@@ -64,6 +64,67 @@ pub(super) fn spec(searcher: &str) -> ToolSpec {
     }
 }
 
+/// What a script is told about finding tools: on the search wrapper's script
+/// declaration, and as the refusal when a script asks anyway. Found tools are
+/// added from the conversation's next step, so a script cannot use them.
+const SCRIPT_SEARCH_NOTE: &str = "In a script, pass `scope`. Finding tools with only `query` is not available in a script: call this tool directly, outside the script, then script the tools it finds.";
+
+/// The search wrapper as a script sees it: the note first, `scope`
+/// required, and none of the wrapper's own guidance for finding tools with
+/// only `query` (a paragraph starting "With only `query`", the clause
+/// offering it, and the schema's "omit to find tools"), which would
+/// contradict the note.
+fn script_search_declaration(description: &str, mut schema: Value) -> (String, Value) {
+    let mut paragraphs = vec![SCRIPT_SEARCH_NOTE.to_owned()];
+    paragraphs.extend(
+        description
+            .split("\n\n")
+            .filter(|paragraph| !paragraph.starts_with("With only `query`"))
+            .map(|paragraph| {
+                paragraph
+                    .replace(", or only `query` to find tools", "")
+                    .replace("; with no scope, what you need to do", "")
+            }),
+    );
+    if let Some(object) = schema.as_object_mut() {
+        let mut required: Vec<Value> = object
+            .get("required")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if !required.iter().any(|field| field == "scope") {
+            required.push(Value::from("scope"));
+        }
+        object.insert("required".into(), Value::Array(required));
+        if let Some(properties) = object.get_mut("properties") {
+            if let Some(scope) = properties.get_mut("scope").and_then(Value::as_object_mut) {
+                scope.insert("description".into(), Value::from("Where to look."));
+            }
+            // `query` without a scope is the refused route; its description
+            // must not offer it either.
+            if let Some(description) = properties
+                .get_mut("query")
+                .and_then(|query| query.get_mut("description"))
+                && let Some(text) = description
+                    .as_str()
+                    .map(|text| text.replace("; with no scope, what you need to do", ""))
+            {
+                *description = Value::from(text);
+            }
+        }
+    }
+    (paragraphs.join("\n\n"), schema)
+}
+
+/// What ends work on a script's completed call: the turn's cancellation, the
+/// script's own token (the VM exited or the turn was cancelled) and its deadline.
+#[derive(Clone, Copy)]
+struct Stops<'a> {
+    cancel: &'a CancellationToken,
+    script: &'a CancellationToken,
+    deadline: Instant,
+}
+
 impl<L, M, T, E, S, C> Engine<L, M, T, E, S, C>
 where
     L: Log,
@@ -73,6 +134,84 @@ where
     S: Sanitizer,
     C: Compactor,
 {
+    /// Whether `name` is the declared wrapper with a route to `tools.search`.
+    fn routes_to_tool_search(&self, name: &ToolName) -> bool {
+        self.wrapper(name).is_some_and(|wrapper| {
+            wrapper
+                .routes
+                .iter()
+                .any(|route| route.tool.as_str() == TOOLS_SEARCH)
+        })
+    }
+
+    /// The retained-context limits a direct call passes before it runs
+    /// (`grc_context`, `context_pocket`), for the same call made by a script:
+    /// one graph read per context, counted across direct and scripted calls,
+    /// and case reads within their byte allowance.
+    fn script_context_admission(
+        &self,
+        ctx: &Context,
+        call: &ProposedCall,
+        graph_read_reserved: &mut bool,
+    ) -> Result<(), &'static str> {
+        if call.tool.as_str() == crate::GRC_GRAPH_TOOL_NAME {
+            let admitted = crate::grc_context::script_admission(ctx, call);
+            if *graph_read_reserved {
+                return Err(admitted.err().unwrap_or(crate::grc_context::STOP));
+            }
+            admitted?;
+            *graph_read_reserved = true;
+        }
+        if call.tool.as_str() == crate::CONTEXT_POCKET_TOOL_NAME {
+            crate::context_pocket::admission(ctx, call)?;
+        }
+        Ok(())
+    }
+
+    // formal: begin dex_turn_state/TurnStateMachine.NoOp
+    /// Why a fresh direct call does not run: the stall guard's refusal, or
+    /// "already done" for a duplicate of a change this turn already made.
+    /// A script (`run`) is not itself a change: each write it makes passes
+    /// this check as its own nested call, and a repeated script runs again.
+    pub(super) fn stalled_or_repeated(
+        &self,
+        ctx: &Context,
+        call: &ProposedCall,
+    ) -> Option<ToolResult> {
+        if let Some(refusal) = ctx.stalled_call_refusal(call) {
+            return Some(ToolResult::error(refusal));
+        }
+        if ctx.policy_blocked(call) {
+            return Some(ToolResult::error(crate::context::POLICY_BLOCKED));
+        }
+        self.repeated_change(ctx, call)
+    }
+
+    /// "Already done" for a call the host marks a duplicate when repeated
+    /// ([`Tools::repeat_is_duplicate`]) that already succeeded in this turn.
+    /// `act` and scripts are never duplicates themselves.
+    fn repeated_change(&self, ctx: &Context, call: &ProposedCall) -> Option<ToolResult> {
+        (call.tool.as_str() != ACT
+            && call.tool.as_str() != agent_codemode::TOOL_NAME
+            && self.tools.repeat_is_duplicate(&call.tool)
+            && ctx.repeats_succeeded_call(call))
+        .then(|| ToolResult::text(crate::context::REPEATED_CHANGE))
+    }
+    // formal: end dex_turn_state/TurnStateMachine.NoOp
+
+    /// A script's call of a declared wrapper (`tools.read`, `tools.search`),
+    /// as the call its route names (`unwrap_tool_call`, exactly as for a
+    /// direct call); any other call unchanged. `tools.call` is the VM's own
+    /// helper, which dispatches to the admitted `tools.<name>` function, so
+    /// a write keeps its own policy and nothing is redirected to `act`.
+    fn resolve_script_call(&self, ctx: &Context, name: &str, args: Value) -> (ToolName, Value) {
+        let tool = ToolName::new(name);
+        if self.wrapper(&tool).is_none() {
+            return (tool, args);
+        }
+        self.unwrap_tool_call(ctx, tool, args)
+    }
+
     pub(super) async fn run_codemode(
         &self,
         ctx: &mut Context,
@@ -89,10 +228,14 @@ where
         // tools; see `TOOLS_CALL`), so `tools.<name>` exists for each. Client
         // and User executors need an ordinary conversational call, not a VM
         // continuation; `tools.call` is the model's wrapper, not a script's.
+        // The declared wrappers stay callable by their own names
+        // (`tools.read`, `tools.search`): scripts reach for Dex's own tool
+        // names (production, 7 days to 2026-11-21: 83 of 110 failed scripts
+        // threw "not a function" on `tools.read`, `tools.call` or
+        // `tools.search`). Each such call is resolved to the tool its route
+        // names before it is proposed (`resolve_script_call`), so the log
+        // records that tool. `tools.call` stays the VM's helper.
         let mut callable = self.offered(ctx);
-        // A script calls a wrapper's routed tools by their own names; the
-        // wrapper itself is the model's routing, not a script's.
-        callable.retain(|entry| self.wrapper(&entry.name).is_none());
         for route in self
             .tools
             .wrappers()
@@ -133,22 +276,30 @@ where
                     && entry.name.as_str() != TOOLS_SEARCH
                     && entry.name.as_str() != TOOLS_CALL
                     && entry.name.as_str() != ACT
-                    && entry.name.as_str() != crate::GRC_GRAPH_TOOL_NAME
-                    && entry.name.as_str() != crate::CONTEXT_POCKET_TOOL_NAME
             })
-            .map(|entry| agent_codemode::Tool {
-                name: entry.name.to_string(),
-                description: entry.description,
-                schema: entry.schema,
-                output_schema: self.tools.codemode_output_schema(&entry.name),
-                namespace: entry
-                    .name
-                    .as_str()
-                    .rsplit_once('.')
-                    .map(|(namespace, _)| namespace.to_owned()),
-                namespace_instructions: None,
-                model_operation: self.tools.codemode_model_operation(&entry.name),
-                model_binding: self.tools.codemode_model_binding(&entry.name),
+            .map(|entry| {
+                // The wrapper's bare-`query` route finds tools for the
+                // conversation's next step, which a running script cannot
+                // use: its script declaration says so instead of offering it.
+                let (description, schema) = if self.routes_to_tool_search(&entry.name) {
+                    script_search_declaration(&entry.description, entry.schema)
+                } else {
+                    (entry.description, entry.schema)
+                };
+                agent_codemode::Tool {
+                    name: entry.name.to_string(),
+                    description,
+                    schema,
+                    output_schema: self.tools.codemode_output_schema(&entry.name),
+                    namespace: entry
+                        .name
+                        .as_str()
+                        .rsplit_once('.')
+                        .map(|(namespace, _)| namespace.to_owned()),
+                    namespace_instructions: None,
+                    model_operation: self.tools.codemode_model_operation(&entry.name),
+                    model_binding: self.tools.codemode_model_binding(&entry.name),
+                }
             })
             .collect();
         let deadline = self
@@ -166,11 +317,14 @@ where
         let mut reserved = (0u64, 0u64);
         let mut classifiers = 0usize;
         let mut uncertain = false;
+        // Reads in one wave start together, before the context has seen any
+        // of them start: the script's one graph read is reserved here.
+        let mut graph_read_reserved = false;
         loop {
             let event = tokio::select! {
                 completed = pending.next(), if !pending.is_empty() => {
                     if let Some(completed) = completed {
-                        uncertain |= self.codemode_completed(ctx,completed,&mut reserved,&mut classifiers,cancel,deadline).await?;
+                        uncertain |= self.codemode_completed(ctx,completed,&mut reserved,&mut classifiers,Stops{cancel,script:&script_cancel,deadline}).await?;
                     }
                     continue;
                 }
@@ -187,8 +341,11 @@ where
                                 completed,
                                 &mut reserved,
                                 &mut classifiers,
-                                cancel,
-                                deadline,
+                                Stops {
+                                    cancel,
+                                    script: &script_cancel,
+                                    deadline,
+                                },
                             )
                             .await?;
                     }
@@ -307,14 +464,16 @@ where
                     let proposals: Vec<_> = calls
                         .iter()
                         .map(|request| {
+                            let (tool, args) =
+                                self.resolve_script_call(ctx, &request.name, request.args.clone());
                             ProposedCall::new(
                                 CallId::new(format!(
                                     "{}:codemode:{}",
                                     parent.id.as_str(),
                                     request.index
                                 )),
-                                ToolName::new(&request.name),
-                                request.args.clone(),
+                                tool,
+                                args,
                                 parent.principal.clone(),
                             )
                         })
@@ -334,15 +493,16 @@ where
                                 && entry.name.as_str() != agent_codemode::TOOL_NAME
                                 && entry.name.as_str() != TOOLS_SEARCH
                                 && entry.name.as_str() != ACT
-                                && entry.name.as_str() != crate::CONTEXT_POCKET_TOOL_NAME
                                 && !matches!(
                                     entry.executor,
                                     ExecutorKind::Client | ExecutorKind::User
                                 )
                         }) else {
-                            let result = ToolResult::error(
-                                "unavailable in codemode; call conversational tools directly",
-                            );
+                            let result = ToolResult::error(if call.tool.as_str() == TOOLS_SEARCH {
+                                SCRIPT_SEARCH_NOTE
+                            } else {
+                                "unavailable in codemode; call conversational tools directly"
+                            });
                             self.finish(ctx, call, result.clone()).await?;
                             let _ = reply.send(vec![(
                                 request.index,
@@ -364,8 +524,11 @@ where
                                         completed,
                                         &mut reserved,
                                         &mut classifiers,
-                                        cancel,
-                                        deadline,
+                                        Stops {
+                                            cancel,
+                                            script: &script_cancel,
+                                            deadline,
+                                        },
                                     )
                                     .await?;
                             }
@@ -384,8 +547,11 @@ where
                                         completed,
                                         &mut reserved,
                                         &mut classifiers,
-                                        cancel,
-                                        deadline,
+                                        Stops {
+                                            cancel,
+                                            script: &script_cancel,
+                                            deadline,
+                                        },
                                     )
                                     .await?;
                             }
@@ -405,8 +571,16 @@ where
                             ))
                         } else if let Err(reason) = validate_args(&entry, &call.args) {
                             Some(ToolResult::error(reason))
+                        } else if let Err(reason) =
+                            self.script_context_admission(ctx, call, &mut graph_read_reserved)
+                        {
+                            Some(ToolResult::error(reason))
                         } else if let Some(refusal) = ctx.stalled_call_refusal(call) {
                             Some(ToolResult::error(refusal))
+                        } else if ctx.policy_blocked(call) {
+                            Some(ToolResult::error(crate::context::POLICY_BLOCKED))
+                        } else if let Some(done) = self.repeated_change(ctx, call) {
+                            Some(done)
                         } else if (!entry.read_only || model_operation)
                             && ctx.has_uncertain_call(call)
                         {
@@ -432,6 +606,11 @@ where
                         let refused = match verdict {
                             Verdict::Deny(reason) => {
                                 Some(ToolResult::error(format!("denied: {reason}")))
+                            }
+                            // A script does not wait out a retry; the call is
+                            // blocked for the turn as a direct call would be.
+                            Verdict::Unavailable { .. } => {
+                                Some(ToolResult::error(crate::context::POLICY_BLOCKED))
                             }
                             // Confirmation has to bind an ordinary proposal and
                             // answer. A script cannot manufacture that transition.
@@ -617,10 +796,26 @@ where
         completed: PendingCompletion,
         reserved: &mut (u64, u64),
         classifiers: &mut usize,
-        cancel: &CancellationToken,
-        deadline: Instant,
+        stops: Stops<'_>,
     ) -> Result<bool, Fenced> {
-        let result = completed.result?;
+        let Stops {
+            cancel,
+            script,
+            deadline,
+        } = stops;
+        // A repeated read's unchanged content keeps its earlier reference,
+        // recorded and handed to the script alike. The comparison reads
+        // storage, so it stops at the script's deadline or when the script's
+        // own token is cancelled (the VM exited, or the turn was cancelled);
+        // the fresh result is then recorded as it came back.
+        let fresh = completed.result?;
+        let compared = tokio::select! {
+            biased;
+            () = script.cancelled() => None,
+            () = tokio::time::sleep_until(deadline) => None,
+            same = self.same_stored_result(ctx, &completed.call, fresh.clone()) => Some(same),
+        };
+        let result = compared.unwrap_or(fresh);
         *classifiers = classifiers.saturating_sub(usize::from(completed.classifier));
         let before_cost = ctx.usage().cost_micros;
         let before_tokens = ctx.usage().tokens();

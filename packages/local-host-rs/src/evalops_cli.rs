@@ -142,7 +142,7 @@ fn is_help(arg: &str) -> bool {
 }
 
 fn evalops_help() -> &'static str {
-    crate::localization::cli_locale().translate("deixic-code evalops device-enroll       Enroll this device for tool authority\n  deixic-code evalops device-revoke       Revoke this device authority\n  maestro login                         Authenticate with EvalOps Identity\n  maestro evalops logout                  Remove stored EvalOps credentials\n  maestro evalops status                  Show managed EvalOps session status\n  maestro evalops init ...                Alias for `maestro init` (agent bootstrap)\n  maestro evalops platform-tools ...      Install and operate Platform-governed tools\n\n`maestro evalops login` remains a compatibility alias for `maestro login`.")
+    crate::localization::cli_locale().translate("deixic-code evalops device-enroll       Enroll this device for tool authority\n  deixic-code evalops device-revoke       Revoke this device authority\n  maestro login                         Authenticate with Deixic Identity\n  maestro evalops logout                  Remove stored Deixic credentials\n  maestro evalops status                  Show managed Deixic session status\n  maestro evalops init ...                Alias for `maestro init` (agent bootstrap)\n  maestro evalops platform-tools ...      Install and operate Platform-governed tools\n\n`maestro evalops login` remains a compatibility alias for `maestro login`.")
 }
 
 /// Where to upload Session History for a session Identity verified at
@@ -198,8 +198,7 @@ fn hosted_orb_smoke_credential_command(args: &[String]) -> Result<i32> {
 fn hosted_orb_smoke_credential(
     snapshot: Option<&EvalOpsCredentialSnapshot>,
 ) -> Result<HostedOrbSmokeCredential> {
-    let snapshot =
-        snapshot.context("no stored EvalOps session; run `deixic-code evalops login`")?;
+    let snapshot = snapshot.context("no stored Deixic session; run `deixic-code evalops login`")?;
     let token = snapshot
         .access
         .trim()
@@ -210,14 +209,14 @@ fn hosted_orb_smoke_credential(
         bail!(
             "{}",
             crate::localization::cli_locale()
-                .format("stored EvalOps session has no access credential", &[])
+                .format("stored Deixic session has no access credential", &[])
         );
     }
     if snapshot.expires <= now_ms() {
         bail!(
             "{}",
             crate::localization::cli_locale().format(
-                "stored EvalOps session is expired; run `deixic-code evalops login`",
+                "stored Deixic session is expired; run `deixic-code evalops login`",
                 &[]
             )
         );
@@ -227,7 +226,7 @@ fn hosted_orb_smoke_credential(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .context("stored EvalOps session has no organization binding")?
+        .context("stored Deixic session has no organization binding")?
         .to_owned();
     let workspace_id = snapshot
         .agent_mcp
@@ -236,7 +235,7 @@ fn hosted_orb_smoke_credential(
         .or(snapshot.workspace_id.as_deref())
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .context("stored EvalOps session has no workspace binding; run `deixic-code init`")?
+        .context("stored Deixic session has no workspace binding; run `deixic-code init`")?
         .to_owned();
     Ok(HostedOrbSmokeCredential {
         url: crate::orb_connection::HOSTED_ORB_MCP_ENDPOINT,
@@ -280,14 +279,24 @@ async fn sign_in(mode: LoginMode) -> Result<()> {
 async fn login(mode: LoginMode) -> Result<i32> {
     println!(
         "{}",
-        crate::localization::cli_locale().format("Deixic Code EvalOps Login", &[])
+        crate::localization::cli_locale().format("Deixic Code Sign-in", &[])
     );
-    match sign_in(mode).await {
+    let outcome = sign_in(mode).await;
+    // "Level clear" or "try again", as on the sign-in pages; printed only on
+    // a terminal that can show it, and never in place of the text below.
+    for line in maestro_ui::pixel_art::stdout_scene(if outcome.is_ok() {
+        maestro_ui::pixel_art::DexScene::LevelClear
+    } else {
+        maestro_ui::pixel_art::DexScene::TryAgain
+    }) {
+        println!("{line}");
+    }
+    match outcome {
         Ok(()) => {
             println!(
                 "{}",
                 crate::localization::cli_locale()
-                    .format("EvalOps credentials saved successfully.", &[])
+                    .format("Deixic credentials saved successfully.", &[])
             );
             println!(
                 "{}",
@@ -321,8 +330,7 @@ async fn logout() -> Result<i32> {
         Ok(()) => {
             println!(
                 "{}",
-                crate::localization::cli_locale()
-                    .format("Removed stored EvalOps credentials.", &[])
+                crate::localization::cli_locale().format("Removed stored Deixic credentials.", &[])
             );
             Ok(0)
         }
@@ -342,12 +350,12 @@ fn status() -> Result<i32> {
     if !has_evalops_credentials() {
         println!(
             "{}",
-            crate::localization::cli_locale().format("No stored EvalOps credentials.", &[])
+            crate::localization::cli_locale().format("No stored Deixic credentials.", &[])
         );
         println!(
             "{}",
             crate::localization::cli_locale().format(
-                "Run \"deixic-code evalops login\" to authenticate with EvalOps.",
+                "Run \"deixic-code evalops login\" to authenticate with Deixic.",
                 &[]
             )
         );
@@ -356,7 +364,7 @@ fn status() -> Result<i32> {
 
     println!(
         "{}",
-        crate::localization::cli_locale().format("Stored EvalOps credentials detected.", &[])
+        crate::localization::cli_locale().format("Stored Deixic credentials detected.", &[])
     );
     let snapshot = load_evalops_snapshot().ok().flatten();
     let context = resolve_managed_context(snapshot.as_ref(), &env_map());
@@ -365,7 +373,7 @@ fn status() -> Result<i32> {
         println!(
             "{}",
             crate::localization::cli_locale().format(
-                "No EvalOps agent session yet. Run \"deixic-code init\".",
+                "No Deixic agent session yet. Run \"deixic-code init\".",
                 &[]
             )
         );
@@ -463,7 +471,7 @@ fn resolve_managed_context(
 
 fn format_managed_status(context: &ManagedContext) -> String {
     let mut lines = vec![
-        format!("Mode: {}", context.mode),
+        format!("Mode: {}", context.mode.replacen("EvalOps ", "Deixic ", 1)),
         format!(
             "Control plane: {}",
             context
@@ -521,7 +529,11 @@ fn format_managed_status(context: &ManagedContext) -> String {
     lines.push(format!("Trace ingestion: {}", context.trace_ingestion));
     lines.push(format!(
         "Evidence publisher: {}",
-        context.evidence_publisher
+        if context.evidence_publisher == "EvalOps" {
+            "Deixic"
+        } else {
+            context.evidence_publisher
+        }
     ));
     lines.push(format!("Inference: {}", context.inference));
     if let Some(provider_ref) = context.provider_ref.as_ref() {
@@ -735,7 +747,7 @@ mod tests {
         assert!(!context.managed);
         assert_eq!(context.inference, "unverified");
         let output = format_managed_status(&context);
-        assert!(output.contains("Mode: EvalOps scope unverified"));
+        assert!(output.contains("Mode: Deixic scope unverified"));
         assert!(
             output
                 .contains("Workspace scope is not saved locally. Run `deixic-code doctor --live` to verify your account scope.")
@@ -815,7 +827,7 @@ mod tests {
         assert_eq!(context.evidence_publisher, "EvalOps");
         assert_eq!(context.inference, "llm-gateway");
         let output = format_managed_status(&context);
-        assert!(output.contains("Mode: EvalOps managed"));
+        assert!(output.contains("Mode: Deixic managed"));
         assert!(output.contains("Agent: agent_1"));
         assert!(output.contains("Run: run_9"));
         assert!(output.contains("API key: evk_live"));

@@ -592,7 +592,7 @@ fn help_for_named_command_prints_usage() {
         CommandOutput::Message(message) => {
             assert!(message.contains("/setup"), "{message}");
             assert!(message.contains("Usage: /setup"), "{message}");
-            assert!(message.contains("EvalOps"), "{message}");
+            assert!(message.contains("Deixic"), "{message}");
         }
         other => panic!("expected help message, got {other:?}"),
     }

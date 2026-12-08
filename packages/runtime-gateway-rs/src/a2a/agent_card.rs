@@ -23,8 +23,8 @@ pub(crate) fn a2a_agent_card(head: &RequestHead, config: &Config) -> Value {
             "protocolVersion": A2A_PROTOCOL_VERSION
         }],
         "provider": {
-            "organization": "EvalOps",
-            "url": "https://evalops.com"
+            "organization": "Deixic",
+            "url": "https://deixic.com"
         },
         "version": env!("CARGO_PKG_VERSION"),
         "capabilities": {
