@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import {
 	evaluateRequiredStatusChecks,
+	eventDisplayName,
 	fetchRequiredContexts,
 } from "./check-required-status-checks.mjs";
 
@@ -40,6 +41,27 @@ jobs:
 test("required context reported by an unfiltered pull_request job passes", () => {
 	const { failures } = withWorkflows({ "lint.yml": cleanWorkflow }, ["lint"]);
 	assert.deepEqual(failures, []);
+});
+
+test("a dispatch-only name suffix still reports the required context", () => {
+	const workflow = cleanWorkflow.replace(
+		"  lint:\n",
+		"  lint:\n    name: lint${{ inputs.units != '' && ' (units dispatch)' || '' }}\n",
+	);
+	const { failures } = withWorkflows({ "lint.yml": workflow }, ["lint"]);
+	assert.deepEqual(failures, []);
+});
+
+test("only an inputs expression with an empty fallback is dropped", () => {
+	assert.equal(
+		eventDisplayName("platform-ci${{ inputs.units != '' && ' (units dispatch)' || '' }}"),
+		"platform-ci",
+	);
+	// A non-empty fallback renders on pull_request, so the name stays as written.
+	const kept = "ci${{ inputs.units || 'all' }}";
+	assert.equal(eventDisplayName(kept), kept);
+	const matrix = "shard (${{ matrix.lane }})";
+	assert.equal(eventDisplayName(matrix), matrix);
 });
 
 test("paths filter on the pull_request trigger fails", () => {
