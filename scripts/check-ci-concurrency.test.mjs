@@ -349,17 +349,12 @@ test("projected setup-java check accepts the retained public workflow pin", () =
 });
 
 test("maestro-ci concurrency uses its repository-owned group and cancels PR runs", () => {
-	if (isMonoProductCheckout(import.meta.url)) {
-		assert.match(
-			workflow,
-			/group: maestro-ci-\$\{\{ github\.event\.pull_request\.head\.repo\.full_name \|\| github\.repository \}\}-\$\{\{ github\.head_ref \|\| github\.ref \}\}/,
-		);
-	} else {
-		assert.match(
-			workflow,
-			/group: maestro-ci-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}/,
-		);
-	}
+	// Both the mono product workflow and the public dx-corp/code workflow
+	// (dx-corp/code#1638) group by source repository and head branch.
+	assert.match(
+		workflow,
+		/group: maestro-ci-\$\{\{ github\.event\.pull_request\.head\.repo\.full_name \|\| github\.repository \}\}-\$\{\{ github\.head_ref \|\| github\.ref \}\}/,
+	);
 	assert.match(
 		workflow,
 		/cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/,
