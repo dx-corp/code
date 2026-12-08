@@ -32,3 +32,15 @@ for (const link of [
     assert.equal(spawnSync("grep", ["-Eiq", pattern], {input: link}).status, 1);
   });
 }
+
+test("runs on pull_request, which GitHub's default public-repo policy does not block", () => {
+  const triggers = workflow.match(/^on:\n((?:[ #].*\n|\n)+?)(?=^\S)/m)?.[1];
+  assert.ok(triggers, "workflow on: block");
+  assert.match(triggers, /^  pull_request:$/m);
+  assert.doesNotMatch(triggers, /^  pull_request_target:/m);
+});
+
+test("sync branches must still come from this repository", () => {
+  assert.match(workflow, /HEAD_REPOSITORY: \$\{\{ github\.event\.pull_request\.head\.repo\.full_name \}\}/);
+  assert.match(workflow, /if \[\[ "\$HEAD_REPOSITORY" != "\$REPOSITORY" \]\]; then/);
+});

@@ -1,7 +1,11 @@
 name: public-source-provenance
 
 on:
-  pull_request_target: # zizmor: ignore[dangerous-triggers] this job never checks out or executes pull-request code
+  # pull_request, not pull_request_target: GitHub's default Actions policy blocks
+  # pull_request_target in public repositories (enforced 2026-12-02), which left
+  # require-internal-pr in startup_failure. This job reads only event metadata and
+  # the PR file list; it never checks out or executes pull-request code.
+  pull_request:
     types:
       - opened
       - edited
@@ -125,16 +129,20 @@ jobs:
               head -n 1
           )"
 
+          # Fork PRs get a read-only token on pull_request, so the guidance comment is
+          # best-effort there; the check still fails below either way.
           if [[ -n "$existing_comment_id" ]]; then
             gh api \
               --method PATCH \
               "/repos/${REPOSITORY}/issues/comments/${existing_comment_id}" \
-              -f body="$comment_body" >/dev/null
+              -f body="$comment_body" >/dev/null ||
+              echo "::warning::Could not update the provenance guidance comment."
           else
             gh api \
               --method POST \
               "/repos/${REPOSITORY}/issues/${PR_NUMBER}/comments" \
-              -f body="$comment_body" >/dev/null
+              -f body="$comment_body" >/dev/null ||
+              echo "::warning::Could not post the provenance guidance comment."
           fi
 
           echo "::error::Public PRs that touch mirrored source must link the matching dx-corp/mono source PR."
