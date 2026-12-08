@@ -57,13 +57,31 @@ fi
 # Keep --no-clean so the isolated target dir stays incremental; generate the
 # lcov/summary reports in the commands below.
 # --ignore-run-fail already enables --no-fail-fast; specifying both is rejected.
-timeout --signal=TERM --kill-after=30s 25m cargo llvm-cov nextest \
-  --workspace \
-  --lib \
-  --locked \
-  --no-clean \
-  --ignore-run-fail \
-  --profile ci
+collect_coverage() {
+  timeout --signal=TERM --kill-after=30s 25m cargo llvm-cov nextest \
+    --workspace \
+    --lib \
+    --locked \
+    --no-clean \
+    --ignore-run-fail \
+    --profile ci
+}
+
+# A truncated raw profile invalidates the whole sample. Keep the compiled
+# harnesses and recollect once so the strict merge still sees every profile.
+collection_log="$(mktemp)"
+trap 'rm -f "$collection_log"' EXIT
+if ! collect_coverage 2>&1 | tee "$collection_log"; then
+  statuses=("${PIPESTATUS[@]}")
+  if (( statuses[1] != 0 )); then exit "${statuses[1]}"; fi
+  if ! grep -Fq '.profraw: invalid instrumentation profile data (file header is corrupt)' "$collection_log" ||
+     ! grep -Fq 'error: failed to merge profile data:' "$collection_log"; then
+    exit "${statuses[0]}"
+  fi
+  echo '::warning::LLVM rejected a corrupt raw profile. Recollecting coverage once.'
+  cargo llvm-cov clean --profraw-only
+  collect_coverage
+fi
 
 cargo llvm-cov report --summary-only
 mkdir -p coverage-report

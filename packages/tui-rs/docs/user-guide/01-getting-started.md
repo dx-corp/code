@@ -71,7 +71,7 @@ deixic-code --continue          # resume most recent session for this cwd
 
 ## Authenticate
 
-On first launch, Deixic Code opens `/setup` and requires an EvalOps Identity
+On first launch, Deixic Code opens `/setup` and requires a Deixic Identity
 sign-in. After that, choose managed inference or add a local API key (BYOK).
 You can reopen it later with `/setup`.
 

@@ -15,6 +15,7 @@ doctest = false
 testing = []
 
 [dependencies]
+posthog-read-contract = { path = "posthog-read" }
 agent-codemode = { path = "../../packages/codemode-rs" }
 futures-util = "0.3"
 hex = "0.4"

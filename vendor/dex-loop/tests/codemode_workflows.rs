@@ -181,6 +181,7 @@ async fn scratch_state_is_partitioned_by_the_accepted_principal() {
         voice: None,
         approval_mode: dex_loop::ApprovalMode::Interactive,
         page: None,
+        specialist_profile: None,
         asker: None,
     });
     ctx = log.rehydrate();
@@ -1036,5 +1037,142 @@ async fn noncooperative_classifier_has_bounded_settlement_and_durable_unknown() 
         .unwrap();
     assert_eq!(result.outcome, Outcome::Unknown);
     assert!(result.receipt.is_none());
+    assert_eq!(log.rehydrate(), ctx);
+}
+
+#[tokio::test]
+async fn the_same_paginating_script_reads_every_page_without_a_no_progress_cutoff() {
+    // The script text and its acknowledgment never change; each run reads a
+    // new page through its saved cursor, so each run makes progress.
+    let code = "const page = (await load('cursor')) ?? 0; await tools.lookup({key: 'page-' + page}); await store('cursor', page + 1); text('saved');";
+    let pages = 6;
+    let mut steps: Vec<_> = (0..pages).map(|_| vec![script(code)]).collect();
+    steps.push(vec![text("done")]);
+    let log = FakeLog::default();
+    let model = FakeModel::new(steps);
+    let tools = FakeTools::new(vec![read_tool("lookup")]);
+    let mut ctx = log.start_turn("t1", "read every page");
+    assert_eq!(
+        engine(&log, &model, &tools, Budget::default())
+            .run(&mut ctx, &CancellationToken::new())
+            .await,
+        Ok(Exit::Done)
+    );
+    assert_eq!(tools.run_ids().len(), pages, "{:?}", tools.run_ids());
+    assert!(
+        model
+            .offered()
+            .iter()
+            .take(pages)
+            .all(|offered| !offered.is_empty()),
+        "every script step kept its tools"
+    );
+    assert_eq!(log.rehydrate(), ctx);
+}
+
+#[tokio::test]
+async fn a_script_repeating_an_unchanged_stored_read_stops_counting_as_progress() {
+    // Each run stores the read under a new reference, but the content and
+    // the script's acknowledgment never change. Three reads run; the fourth
+    // script's read is refused after three identical results, and the fifth
+    // model call offers no tools.
+    let code = "await tools.lookup({key: 'same'}); text('saved');";
+    let mut steps: Vec<_> = (0..5).map(|_| vec![script(code)]).collect();
+    steps.push(vec![text("done")]);
+    let log = FakeLog::default();
+    let model = FakeModel::new(steps);
+    let tools = FakeTools::new(vec![read_tool("lookup")]).same_stored_outputs();
+    let mut ctx = log.start_turn("t1", "read it again");
+    assert_eq!(
+        engine(&log, &model, &tools, Budget::default())
+            .run(&mut ctx, &CancellationToken::new())
+            .await,
+        Ok(Exit::Done)
+    );
+    let offered = model.offered();
+    assert!(
+        offered[..4].iter().all(|tools| !tools.is_empty()),
+        "{offered:?}"
+    );
+    assert!(offered[4].is_empty(), "{offered:?}");
+    assert_eq!(tools.run_ids().len(), 3, "{:?}", tools.run_ids());
+    assert_eq!(log.rehydrate(), ctx);
+}
+
+#[tokio::test]
+async fn a_stalled_stored_comparison_does_not_outlive_the_script_deadline() {
+    // The second read's comparison with the first never finishes. The
+    // script's deadline still settles it: the fresh result is recorded and
+    // the turn goes on.
+    let code =
+        "await tools.lookup({key: 'same'}); await tools.lookup({key: 'same'}); text('saved');";
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![vec![script(code)], vec![text("done")]]);
+    let tools = FakeTools::new(vec![read_tool("lookup")]).stalled_comparison();
+    let effects = FakeEffects::default();
+    let mut ctx = log.start_turn("t1", "read it twice");
+    let engine = dex_loop::Engine::new(
+        log.clone(),
+        model.clone(),
+        tools.clone(),
+        effects,
+        dex_loop::Lexicon::default(),
+        Budget::default(),
+    )
+    .with_tool_call_deadline(Duration::from_millis(300));
+    let exit = tokio::time::timeout(
+        Duration::from_secs(5),
+        engine.run(&mut ctx, &CancellationToken::new()),
+    )
+    .await
+    .expect("the comparison held the script past its deadline");
+    assert_eq!(exit, Ok(Exit::Done));
+    assert_eq!(tools.run_ids().len(), 2, "{:?}", tools.run_ids());
+    // Both reads are recorded with their own fresh references: the stalled
+    // comparison fell back to the second read's result as it came back.
+    let lookups: Vec<_> = ctx
+        .tool_evidence()
+        .iter()
+        .filter(|evidence| evidence.call.tool.as_str() == "lookup")
+        .collect();
+    assert_eq!(lookups.len(), 2, "{lookups:?}");
+    assert!(
+        lookups
+            .iter()
+            .all(|evidence| evidence.result.outcome == Outcome::Succeeded
+                && matches!(evidence.result.output, Output::Ref(_))),
+        "{lookups:?}"
+    );
+    assert_ne!(lookups[0].result.output, lookups[1].result.output);
+    assert_eq!(log.rehydrate(), ctx);
+}
+
+#[tokio::test]
+async fn a_stalled_stored_comparison_stops_when_the_script_exits() {
+    // The script starts a second read, does not wait for it and ends. The
+    // comparison of that read never finishes and the deadline is far away:
+    // the script's exit alone lets the turn go on.
+    let code = "await tools.lookup({key: 'same'}); tools.lookup({key: 'same'}); \
+                for (let i = 0; i < 2000000; i++) {} text('saved');";
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![vec![script(code)], vec![text("done")]]);
+    let tools = FakeTools::new(vec![read_tool("lookup")]).stalled_comparison();
+    let mut ctx = log.start_turn("t1", "read it twice");
+    let engine = dex_loop::Engine::new(
+        log.clone(),
+        model.clone(),
+        tools.clone(),
+        FakeEffects::default(),
+        dex_loop::Lexicon::default(),
+        Budget::default(),
+    )
+    .with_tool_call_deadline(Duration::from_secs(30));
+    let exit = tokio::time::timeout(
+        Duration::from_secs(5),
+        engine.run(&mut ctx, &CancellationToken::new()),
+    )
+    .await
+    .expect("the comparison held the turn after the script had exited");
+    assert_eq!(exit, Ok(Exit::Done));
     assert_eq!(log.rehydrate(), ctx);
 }

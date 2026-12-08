@@ -78,7 +78,7 @@ fn catalog() -> Vec<ToolSpec> {
         spec(
             "mutator",
             false,
-            GovernanceClass::Approval,
+            GovernanceClass::Guardian,
             ExecutorKind::ToolExecutor,
         ),
         spec(
@@ -90,7 +90,7 @@ fn catalog() -> Vec<ToolSpec> {
         spec(
             "client.write",
             false,
-            GovernanceClass::Approval,
+            GovernanceClass::Guardian,
             ExecutorKind::Client,
         ),
     ]
@@ -363,6 +363,7 @@ pub async fn run_actions(seed: u64, actions: &[Action]) -> Vec<Violation> {
                         voice: None,
                         approval_mode: dex_loop::ApprovalMode::Interactive,
                         page: None,
+                        specialist_profile: None,
                         asker: None,
                     });
                 }
@@ -380,6 +381,7 @@ pub async fn run_actions(seed: u64, actions: &[Action]) -> Vec<Violation> {
             Action::Interrupt { principal: p } => {
                 log.host_append(Event::Interrupt {
                     principal: principal(p),
+                    turn: None,
                 });
             }
             Action::Approve(choice) => {

@@ -128,7 +128,7 @@ serde_yaml.workspace = true
 mlua = { version = "0.12", features = ["lua54", "serialize", "vendored", "send"], optional = true }
 
 # WASM runtime for hook plugins (optional)
-wasmtime = { version = "47", optional = true }
+wasmtime = { version = "48.0.11", optional = true }
 
 # File watching for hot reload
 notify = { version = "8", optional = true }

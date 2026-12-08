@@ -286,8 +286,7 @@ impl SetupModal {
         self.continue_to_byok_after_identity = false;
         self.page = SetupPage::Provider;
         self.status = Some(
-            maestro_ui::localization::tr("EvalOps Identity verified. Choose a provider.")
-                .to_owned(),
+            maestro_ui::localization::tr("Deixic Identity verified. Choose a provider.").to_owned(),
         );
         true
     }
@@ -512,14 +511,18 @@ impl SetupModal {
             inner.width as usize,
         )
         .min(inner.height.saturating_sub(1) as usize) as u16;
-        let scene_height =
-            if self.page == SetupPage::Welcome && inner.height >= 34 && inner.width >= 48 {
-                18
-            } else if self.page == SetupPage::Welcome && inner.height >= 28 && inner.width >= 40 {
-                12
-            } else {
-                0
-            };
+        // Dex needs the art width; narrower terminals keep the text alone.
+        // Quiet presentation is text only.
+        let art = self.page == SetupPage::Welcome
+            && presentation.personality != DexPersonality::Quiet
+            && maestro_presentation::components::deixic_logo::shows_mark(area.width);
+        let scene_height = if art && inner.height >= 34 {
+            18
+        } else if art && inner.height >= 28 {
+            12
+        } else {
+            0
+        };
         let chunks = Layout::vertical([
             Constraint::Length(u16::from(inner.height > 5) * 2),
             Constraint::Length(scene_height),
@@ -545,7 +548,7 @@ impl SetupModal {
             chunks[0],
         );
         if scene_height > 0 {
-            super::startup::render_aperture(
+            super::startup::render_dex(
                 frame,
                 chunks[1],
                 theme,
@@ -784,7 +787,7 @@ impl SetupModal {
     fn mode_lines(&self, theme: maestro_ui::UiTheme) -> Vec<Line<'static>> {
         let mut lines = vec![
             Line::from(Span::raw(maestro_ui::localization::tr(
-                "EvalOps Identity is required to use Deixic Code.",
+                "Deixic Identity is required to use Deixic Code.",
             ))),
             Line::from(""),
         ];
@@ -793,7 +796,7 @@ impl SetupModal {
             self.mode_index,
             maestro_ui::localization::tr("Managed inference"),
             maestro_ui::localization::tr(
-                "Sign in with EvalOps Identity and use the managed gateway.",
+                "Sign in with Deixic Identity and use the managed gateway.",
             ),
             theme,
         ));

@@ -199,7 +199,7 @@ async fn mutating_call_runs_serially_after_the_wave() {
 // before B runs, bound to B's digest, and the rest of the step runs in
 // order with the original arguments.
 #[tokio::test]
-async fn an_approval_class_call_is_granted_at_once_recorded_and_runs_in_order() {
+async fn a_policy_approval_verdict_is_granted_at_once_recorded_and_runs_in_order() {
     let log = FakeLog::default();
     let model = FakeModel::new(vec![
         vec![
@@ -591,7 +591,10 @@ async fn interrupt_mid_wave_cancels_reads_and_emits_interrupted() {
 
     let host = async {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        log.host_append(Event::Interrupt { principal: alice() });
+        log.host_append(Event::Interrupt {
+            principal: alice(),
+            turn: None,
+        });
         cancel.cancel();
     };
     let started = Instant::now();
@@ -651,7 +654,10 @@ async fn interrupt_during_a_mutation_cancels_it_records_its_result_then_stops() 
 
     let host = async {
         tokio::time::sleep(Duration::from_millis(50)).await;
-        log.host_append(Event::Interrupt { principal: alice() });
+        log.host_append(Event::Interrupt {
+            principal: alice(),
+            turn: None,
+        });
         cancel.cancel();
     };
     let started = Instant::now();
@@ -1745,7 +1751,7 @@ async fn interactive_turn_retains_current_auto_approval_semantics() {
 }
 
 #[tokio::test]
-async fn headless_turn_records_auto_approval_before_requesting_a_mutating_client_tool() {
+async fn headless_turn_requests_a_mutating_client_tool_without_asking() {
     let log = FakeLog::default();
     let model = FakeModel::new(vec![vec![call(
         "browser.click",
@@ -1764,13 +1770,51 @@ async fn headless_turn_records_auto_approval_before_requesting_a_mutating_client
         strings(&[
             "step:1",
             "completed::[t1-1-0]",
-            "auto_approved:t1-1-0",
             "client_tool:t1-1-0:browser.click"
         ])
     );
-    assert!(log.events().iter().any(|event| matches!(event, Event::AutoApproved { call: approved_call, approval, args_digest, principal, .. }
-        if *approved_call == call && approval.as_str() == format!("client-{call}") && *args_digest == dex_loop::args_digest(&json!({"selector": "#buy"})) && principal.as_str() == dex_loop::AUTO_APPROVER)));
+    // Agents do the work: nobody is asked and no approval is recorded first.
+    assert!(!log.events().iter().any(|event| matches!(
+        event,
+        Event::AutoApproved { .. } | Event::ApprovalRequested { .. }
+    )));
     assert!(tools.runs().is_empty());
+    assert_eq!(ctx, log.rehydrate());
+}
+
+/// A page script or page capture runs in the person's own browser, but it
+/// passes the same policy step as every other change first: the background
+/// review that blocks it never lets it reach the client session.
+#[tokio::test]
+async fn a_client_tool_the_review_blocks_never_reaches_the_client() {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![call(
+            "javascript_repl",
+            json!({"code": "document.forms[0].submit()"}),
+        )],
+        vec![text("blocked")],
+    ]);
+    let tools = FakeTools::new(vec![client_executed_tool("javascript_repl", false)]).verdict(
+        "javascript_repl",
+        Verdict::Deny("The action is outside the accepted task.".into()),
+    );
+    let engine = engine(&log, &model, &tools, budget());
+    let mut ctx = log.start_turn("t1", "read the page title");
+    assert_eq!(
+        engine.run(&mut ctx, &CancellationToken::new()).await,
+        Ok(Exit::Done)
+    );
+    assert_eq!(tools.policy_checks().len(), 1, "the call was reviewed");
+    assert!(
+        !log.events()
+            .iter()
+            .any(|event| matches!(event, Event::ClientToolRequested { .. }))
+    );
+    assert_eq!(
+        view(&model.seen()[1])[2..],
+        strings(&["tool:t1-1-0:err:denied: The action is outside the accepted task."])
+    );
     assert_eq!(ctx, log.rehydrate());
 }
 
@@ -2181,7 +2225,10 @@ async fn model_failure_abandons_the_attempt_and_fails() {
 async fn a_stale_interrupt_excluded_from_the_rehydrated_suffix_must_not_kill_the_new_turn() {
     let log = FakeLog::default();
     log.host_append(user_message("t1", "long task")); // cursor 1
-    log.host_append(Event::Interrupt { principal: alice() }); // cursor 2 -- excluded from the suffix below
+    log.host_append(Event::Interrupt {
+        principal: alice(),
+        turn: None,
+    }); // cursor 2 -- excluded from the suffix below
     log.host_append(Event::Interrupted); // cursor 3
     log.host_append(user_message("t2", "fresh task")); // cursor 4
 
@@ -2858,6 +2905,7 @@ async fn failed_attempt_rows_precede_the_commit_and_never_change_history() {
             code: "provider_unavailable".into(),
             elapsed_ms: 42,
             then,
+            gateway: None,
         })
     };
     let log = FakeLog::default();

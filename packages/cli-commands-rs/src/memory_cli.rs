@@ -43,7 +43,7 @@ impl AccountMemoryConfig {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .context(
-                "stored EvalOps registration has no explicit organization id; run `deixic-code init`",
+                "stored Deixic registration has no explicit organization id; run `deixic-code init`",
             )?
             .to_owned();
         let workspace_id = snapshot
@@ -52,10 +52,10 @@ impl AccountMemoryConfig {
             .and_then(|metadata| metadata.workspace_id.as_deref())
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .context("stored EvalOps registration has no explicit workspace id; run `deixic-code init --workspace-id <id>`")?
+            .context("stored Deixic registration has no explicit workspace id; run `deixic-code init --workspace-id <id>`")?
             .to_owned();
         let metadata = snapshot.agent_mcp.as_ref().context(
-            "stored EvalOps credentials have no agent registration; run `deixic-code init`",
+            "stored Deixic credentials have no agent registration; run `deixic-code init`",
         )?;
         let required = |value: Option<&str>, field: &str| {
             value
@@ -63,12 +63,12 @@ impl AccountMemoryConfig {
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned)
                 .with_context(|| {
-                    format!("stored EvalOps registration has no {field}; run `deixic-code init`")
+                    format!("stored Deixic registration has no {field}; run `deixic-code init`")
                 })
         };
         let memory_mode = required(metadata.memory_mode.as_deref(), "memory mode")?;
         if memory_mode != "durable" {
-            bail!("{}", crate::localization::cli_locale().format("stored EvalOps registration memory mode is not durable; run `deixic-code init --memory-mode durable`", &[]));
+            bail!("{}", crate::localization::cli_locale().format("stored Deixic registration memory mode is not durable; run `deixic-code init --memory-mode durable`", &[]));
         }
         Ok(Self {
             api_key: required(metadata.api_key.as_deref(), "API key")?,
@@ -281,7 +281,7 @@ async fn register_account_memory_session(
         bail!(
             "{}",
             crate::localization::cli_locale()
-                .format("EvalOps did not register the account-memory session", &[])
+                .format("Deixic did not register the account-memory session", &[])
         );
     }
     let summary: Value = client
@@ -304,7 +304,7 @@ async fn register_account_memory_session(
 async fn remember_account_memory(config: &AccountMemoryConfig, fact: &str) -> Result<Value> {
     let mut client = AgentMcpClient::connect(&config.endpoint, &config.api_key)
         .await
-        .context("connect to EvalOps account memory")?;
+        .context("connect to Deixic account memory")?;
     let result = async {
         register_account_memory_session(&mut client, config).await?;
         let check: Value = client
@@ -369,7 +369,7 @@ async fn remember_account_memory(config: &AccountMemoryConfig, fact: &str) -> Re
 async fn recall_account_memory(config: &AccountMemoryConfig, query: &str) -> Result<Value> {
     let mut client = AgentMcpClient::connect(&config.endpoint, &config.api_key)
         .await
-        .context("connect to EvalOps account memory")?;
+        .context("connect to Deixic account memory")?;
     let result = async {
         register_account_memory_session(&mut client, config).await?;
         let recalled: Value = client
@@ -399,7 +399,7 @@ async fn recall_account_memory(config: &AccountMemoryConfig, query: &str) -> Res
 async fn live_account_memory_status(config: &AccountMemoryConfig) -> Result<AccountMemoryStatus> {
     let mut client = AgentMcpClient::connect(&config.endpoint, &config.api_key)
         .await
-        .context("connect to EvalOps account memory")?;
+        .context("connect to Deixic account memory")?;
     let result = async {
         let summary = register_account_memory_session(&mut client, config).await?;
         Ok(account_memory_status(config, &summary))
@@ -411,7 +411,7 @@ async fn live_account_memory_status(config: &AccountMemoryConfig) -> Result<Acco
 
 fn load_account_memory_config() -> Result<AccountMemoryConfig> {
     let snapshot = load_evalops_snapshot()?
-        .context("no stored EvalOps credentials; run `deixic-code init --workspace-id <id>`")?;
+        .context("no stored Deixic credentials; run `deixic-code init --workspace-id <id>`")?;
     AccountMemoryConfig::from_snapshot(&snapshot)
 }
 
@@ -561,7 +561,7 @@ pub async fn run_memory(args: &[String]) -> Result<i32> {
                     );
                 }
                 Ok(None) => {
-                    eprintln!("{}", crate::localization::cli_locale().format("Account memory: not working\nno stored EvalOps credentials; run `deixic-code init --workspace-id <id>`", &[]));
+                    eprintln!("{}", crate::localization::cli_locale().format("Account memory: not working\nno stored Deixic credentials; run `deixic-code init --workspace-id <id>`", &[]));
                     exit = 1;
                 }
                 Err(error) => {

@@ -177,6 +177,7 @@ impl<M: Model + 'static> HostTurnRun<M> {
                 context_window_tokens: None,
                 voice: None,
                 page: None,
+                specialist_profile: None,
                 asker: None,
                 principal: turn.principal.clone(),
                 text: turn.prompt,

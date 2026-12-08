@@ -342,8 +342,51 @@ async fn unawaited_calls_are_discarded_at_script_end() {
     assert_eq!(report.output, vec!["finished"]);
 }
 
+/// Production 2026-11-21: a conversation offered both
+/// `google.drive.files.get` and `google_drive.files.get`. Their shared alias
+/// threw before the script ran, so every script in the conversation failed,
+/// including ones that never named either tool. Now only the shared alias
+/// fails, naming both exact names; each tool stays callable by its own name.
 #[tokio::test]
-async fn identifier_collisions_fail_before_execution() {
+async fn a_shared_alias_fails_only_where_it_is_used() {
+    let mut catalog = tools();
+    for name in ["google.drive.files.get", "google_drive.files.get"] {
+        catalog.push(Tool {
+            name: name.into(),
+            description: String::new(),
+            schema: json!({}),
+            ..Default::default()
+        });
+    }
+    let mut session = Session::start(
+        "text(typeof tools.read_rows); try { tools.google_drive_files_get; } catch (error) { text(error.message); } text(typeof tools['google.drive.files.get']); text(typeof tools['google_drive.files.get']); text(ALL_TOOLS.map(tool => tool.identifier).join(',')); try { await tools.call({name: 'google_drive_files_get', arguments: {}}); } catch (error) { text(error.message); }".into(),
+        catalog,
+        &CancellationToken::new(),
+        Duration::from_secs(2),
+    );
+    let report = done(&mut session).await;
+    assert_eq!(report.error, None);
+    assert_eq!(report.output[0], "function");
+    assert_eq!(
+        report.output[1],
+        r#"ambiguous tool identifier: google_drive_files_get names more than one tool; call tools["google.drive.files.get"] or tools["google_drive.files.get"]"#
+    );
+    assert_eq!(report.output[2..4], ["function", "function"]);
+    assert_eq!(
+        report.output[4],
+        "read_rows,google.drive.files.get,google_drive.files.get"
+    );
+    assert!(
+        report.output[5].starts_with("tools.call: no admitted tool named"),
+        "{}",
+        report.output[5]
+    );
+}
+
+/// An exact name owns its key: `read_rows` is the tool named `read_rows`,
+/// and `read.rows` keeps only its exact name.
+#[tokio::test]
+async fn an_exact_name_owns_its_key_over_another_tool_s_alias() {
     let mut catalog = tools();
     catalog.push(Tool {
         name: "read_rows".into(),
@@ -352,17 +395,16 @@ async fn identifier_collisions_fail_before_execution() {
         ..Default::default()
     });
     let mut session = Session::start(
-        "await tools.read_rows({});".into(),
+        "text(typeof tools.read_rows); text(typeof tools['read.rows']); text(ALL_TOOLS.map(tool => tool.identifier).join(','));".into(),
         catalog,
         &CancellationToken::new(),
         Duration::from_secs(2),
     );
-    assert!(
-        done(&mut session)
-            .await
-            .error
-            .unwrap()
-            .contains("ambiguous")
+    let report = done(&mut session).await;
+    assert_eq!(report.error, None);
+    assert_eq!(
+        report.output,
+        ["function", "function", "read.rows,read_rows"]
     );
 }
 
@@ -682,4 +724,125 @@ fn recursive_and_remote_schema_refs_are_honest_and_bounded() {
     let prompt = declaration_description(&catalog, 50);
     assert!(prompt.len() <= 200);
     assert!(!prompt.is_empty());
+}
+
+// Production 2026-11-17..20: 181 of 676 Dex scripts called
+// `tools.call({name, arguments})`, the shape of the model's own top-level
+// call, and failed with "TypeError: not a function", costing the turn a
+// step (gate turn operating_turn_2b5cd37d spent 11 steps and timed out).
+// The dispatcher calls the same admitted function as `tools.<identifier>`.
+#[tokio::test]
+async fn tools_call_dispatches_to_the_admitted_tool_by_name_or_identifier() {
+    let mut session = Session::start(
+        r#"
+        const results = await Promise.all([
+          tools.call({name: "read.rows", arguments: {page: 1}}),
+          tools.call({name: "read_rows", args: {page: 2}}),
+          tools.call("read.rows", {page: 3}),
+        ]);
+        text(results);
+        const missing = await Promise.allSettled([tools.call({name: "read", arguments: {}})]);
+        text(missing[0].reason.message);
+    "#
+        .into(),
+        tools(),
+        &CancellationToken::new(),
+        Duration::from_secs(2),
+    );
+    let Event::Calls { calls, reply } = session.next().await.unwrap() else {
+        panic!("expected one wave")
+    };
+    assert_eq!(calls.len(), 3);
+    assert!(
+        calls.iter().all(|call| call.name == "read.rows"),
+        "{calls:?}"
+    );
+    assert_eq!(calls[0].args, json!({"page":1}));
+    assert_eq!(calls[1].args, json!({"page":2}));
+    assert_eq!(calls[2].args, json!({"page":3}));
+    reply
+        .send(vec![
+            (0, Ok(json!(1))),
+            (1, Ok(json!(2))),
+            (2, Ok(json!(3))),
+        ])
+        .unwrap();
+    let report = done(&mut session).await;
+    assert_eq!(report.error, None);
+    assert_eq!(report.output[0], "[1,2,3]");
+    assert!(
+        report.output[1].contains("no admitted tool named \"read\""),
+        "{:?}",
+        report.output
+    );
+}
+
+#[tokio::test]
+async fn a_catalog_tool_named_call_keeps_its_name() {
+    let mut catalog = tools();
+    catalog.push(Tool {
+        name: "call".into(),
+        description: String::new(),
+        schema: json!({}),
+        ..Default::default()
+    });
+    let mut session = Session::start(
+        "await tools.call({x: 1});".into(),
+        catalog,
+        &CancellationToken::new(),
+        Duration::from_secs(2),
+    );
+    let Event::Calls { calls, reply } = session.next().await.unwrap() else {
+        panic!("expected call")
+    };
+    assert_eq!(calls[0].name, "call");
+    assert_eq!(calls[0].args, json!({"x":1}));
+    reply.send(vec![(0, Ok(json!(null)))]).unwrap();
+    assert_eq!(done(&mut session).await.error, None);
+}
+
+// Review on #24473: an explicit null argument reaches the tool as null, the
+// same as `tools.<name>(null)`, through every form; the first argument field
+// present wins even when it is null; only a missing argument defaults to {}.
+#[tokio::test]
+async fn tools_call_keeps_an_explicit_null_argument() {
+    let mut session = Session::start(
+        r#"
+        await Promise.all([
+          tools.read_rows(null),
+          tools.call({name: "read.rows", arguments: null}),
+          tools.call("read.rows", null),
+          tools.call({name: "read.rows", arguments: null, args: {x: 1}}),
+          tools.call({name: "read.rows"}),
+          tools.call("read.rows"),
+        ]);
+    "#
+        .into(),
+        tools(),
+        &CancellationToken::new(),
+        Duration::from_secs(2),
+    );
+    let Event::Calls { calls, reply } = session.next().await.unwrap() else {
+        panic!("expected one wave")
+    };
+    let args: Vec<Value> = calls.iter().map(|call| call.args.clone()).collect();
+    assert_eq!(
+        args,
+        vec![
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            json!({}),
+            json!({}),
+        ]
+    );
+    reply
+        .send(
+            (0..calls.len())
+                .map(|index| (index, Ok(json!(null))))
+                .collect(),
+        )
+        .unwrap();
+    assert_eq!(done(&mut session).await.error, None);
 }

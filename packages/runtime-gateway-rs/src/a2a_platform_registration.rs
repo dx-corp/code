@@ -137,10 +137,10 @@ pub(crate) fn resolve_a2a_platform_registration_config(
         missing.push("Platform Agent Registry token");
     }
     if organization_id.is_none() {
-        missing.push("EvalOps organization id");
+        missing.push("Deixic organization id");
     }
     if workspace_id.is_none() {
-        missing.push("EvalOps workspace id");
+        missing.push("Deixic workspace id");
     }
     if a2a_platform_registration_enabled_by_hosted_default()
         && explicit_public_endpoint_url.is_none()

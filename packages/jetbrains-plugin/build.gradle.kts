@@ -94,9 +94,9 @@ intellijPlatform {
         """.trimIndent()
 
         vendor {
-            name = "EvalOps"
-            email = "support@evalops.ai"
-            url = "https://evalops.ai"
+            name = "Deixic"
+            email = "support@deixic.com"
+            url = "https://deixic.com"
         }
 
         ideaVersion {

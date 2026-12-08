@@ -862,10 +862,13 @@ mod tests {
             aliases: HashMap::new(),
         };
 
-        for route in ["vertex-ai/gemini-2.5-pro", "vertex/gemini-2.5-pro"] {
+        for route in [
+            "vertex-ai/gemini-3.1-pro-preview",
+            "vertex/gemini-3.1-pro-preview",
+        ] {
             let model = resolve_model(route, &registry).expect("Vertex Gemini route");
             assert_eq!(model.provider, "vertex-ai");
-            assert_eq!(model.id, "gemini-2.5-pro");
+            assert_eq!(model.id, "gemini-3.1-pro-preview");
             assert_eq!(model.api, "google");
             assert!(model.capabilities.tools);
             assert!(model.capabilities.vision);
@@ -936,7 +939,7 @@ mod tests {
             aliases: HashMap::new(),
         };
         let previous = env::var_os("MAESTRO_DEFAULT_MODEL");
-        env::set_var("MAESTRO_DEFAULT_MODEL", "vertex-ai/gemini-2.5-pro");
+        env::set_var("MAESTRO_DEFAULT_MODEL", "vertex-ai/gemini-3.1-pro-preview");
 
         let model = default_model_from_registry(&registry);
 
@@ -945,7 +948,7 @@ mod tests {
             None => env::remove_var("MAESTRO_DEFAULT_MODEL"),
         }
         assert_eq!(model.provider, "vertex-ai");
-        assert_eq!(model.id, "gemini-2.5-pro");
+        assert_eq!(model.id, "gemini-3.1-pro-preview");
     }
 }
 #[test]

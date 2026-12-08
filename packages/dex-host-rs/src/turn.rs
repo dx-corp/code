@@ -71,6 +71,7 @@ pub async fn run_local_turn<M: Model>(
         context_window_tokens: None,
         voice: None,
         page: None,
+        specialist_profile: None,
         asker: None,
         principal: request.principal.clone(),
         text: request.text,
@@ -283,6 +284,7 @@ mod tests {
                 context_window_tokens: None,
                 voice: None,
                 page: None,
+                specialist_profile: None,
                 asker: None,
                 principal: principal.clone(),
                 text: "Work unattended".into(),
@@ -306,6 +308,7 @@ mod tests {
             },
             Event::Question {
                 call: question_call.clone(),
+                choices: Vec::new(),
                 text: "Send the message?".into(),
                 purpose: None,
                 confirmation: Some(ActionConfirmation {

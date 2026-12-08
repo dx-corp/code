@@ -150,10 +150,13 @@ async fn stubborn_model_cannot_redispatch_stalled_reads_or_cross_answer_only_cap
         budget(5),
     );
     let mut ctx = log.start_turn("t1", "read");
+    // The answer-only call still asks for a tool; nothing runs, and the turn
+    // ends with what it has instead of an error.
     assert_eq!(
         engine.run(&mut ctx, &CancellationToken::new()).await,
-        Ok(Exit::Failed)
+        Ok(Exit::Done)
     );
+    assert!(matches!(log.events().last(), Some(Event::Final { .. })));
     assert_eq!(*tools.calls.lock().expect("calls"), 3);
     let seen = model.seen.lock().expect("seen");
     // Three failures, one refusal, then the answer-only call: the step
@@ -163,6 +166,41 @@ async fn stubborn_model_cannot_redispatch_stalled_reads_or_cross_answer_only_cap
     assert!(seen[4].0.answer_only);
     assert_eq!(seen[4].0.tool_steps, 0);
     assert_eq!(ctx, log.rehydrate());
+}
+
+#[tokio::test]
+async fn a_stall_on_the_last_tool_step_ends_with_an_answer_not_a_budget_error() {
+    // Four steps: three failures and the refusal use them all, so the stall
+    // and the step budget make the fifth call answer-only together. The
+    // stall decides: the turn ends with what it has.
+    let log = FakeLog::default();
+    let model = ObservingModel {
+        stubborn: true,
+        ..Default::default()
+    };
+    let tools = FailingTools::new();
+    let engine = Engine::new(
+        log.clone(),
+        model.clone(),
+        tools.clone(),
+        FakeEffects::default(),
+        Lexicon::default(),
+        budget(4),
+    );
+    let mut ctx = log.start_turn("t1", "read");
+    assert_eq!(
+        engine.run(&mut ctx, &CancellationToken::new()).await,
+        Ok(Exit::Done)
+    );
+    assert!(matches!(log.events().last(), Some(Event::Final { .. })));
+    assert!(
+        !log.events()
+            .iter()
+            .any(|event| matches!(event, Event::Error { .. }))
+    );
+    let seen = model.seen.lock().expect("seen");
+    assert_eq!(seen.len(), 5);
+    assert!(seen[4].0.answer_only);
 }
 
 #[tokio::test]

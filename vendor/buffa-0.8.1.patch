@@ -1,0 +1,63 @@
+--- a/src/json_helpers.rs
++++ b/src/json_helpers.rs
+@@ -30,6 +30,25 @@
+ pub mod wkt;
+ 
+ use alloc::string::ToString;
++
++// serde_json's arbitrary-precision mode sends decimal and exponent literals
++// through MapAccess. Let serde_json validate and decode its own representation.
++fn json_number_from_map<'de, A: serde::de::MapAccess<'de>>(
++    mut map: A,
++) -> Result<serde_json::Number, A::Error> {
++    let number =
++        serde::Deserialize::deserialize(serde::de::value::MapAccessDeserializer::new(&mut map))?;
++    if map.next_key::<serde::de::IgnoredAny>()?.is_some() {
++        return Err(serde::de::Error::custom("unexpected entry after JSON number"));
++    }
++    Ok(number)
++}
++
++fn json_float_from_map<'de, A: serde::de::MapAccess<'de>>(map: A) -> Result<f64, A::Error> {
++    json_number_from_map(map)?
++        .as_f64()
++        .ok_or_else(|| serde::de::Error::custom("number outside the f64 range"))
++}
+ 
+ // ── Lenient base64 engines ──────────────────────────────────────────────────
+ //
+@@ -996,6 +1015,12 @@
+                         f64_to_int::<$int_type>(v)
+                             .ok_or_else(|| E::invalid_value(serde::de::Unexpected::Float(v), &self))
+                     }
++                    fn visit_map<A: serde::de::MapAccess<'de>>(
++                        self,
++                        map: A,
++                    ) -> Result<$int_type, A::Error> {
++                        self.visit_str(&json_number_from_map(map)?.to_string())
++                    }
+                     fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<$int_type, E> {
+                         let convert: fn(&str, &dyn serde::de::Expected) -> Result<$int_type, E> =
+                             $visit_str;
+@@ -1173,6 +1198,10 @@
+             fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<f32, E> {
+                 Ok(v as f32)
+             }
++
++            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<f32, A::Error> {
++                self.visit_f64(super::json_float_from_map(map)?)
++            }
+         }
+         d.deserialize_any(V)
+     }
+@@ -1243,6 +1272,10 @@
+ 
+             fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<f64, E> {
+                 Ok(v as f64)
++            }
++
++            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<f64, A::Error> {
++                super::json_float_from_map(map)
+             }
+         }
+         d.deserialize_any(V)

@@ -835,12 +835,8 @@ mod tests {
     use serde_json::json;
     use std::path::PathBuf;
 
-    fn workspace_root() -> PathBuf {
-        std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir().join("composer-workspace"))
-    }
-
     fn test_firewall() -> ActionFirewall {
-        ActionFirewall::new(workspace_root())
+        ActionFirewall::new(crate::safety::path_containment::workspace_root())
     }
 
     #[test]

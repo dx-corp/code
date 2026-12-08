@@ -199,7 +199,7 @@ impl Widget for DexCompanion {
         let mut lines = if self.personality == DexPersonality::Quiet {
             Vec::new()
         } else {
-            super::deixic_logo::orb_logo_lines(area.height.saturating_sub(1), self.theme)
+            super::deixic_logo::dex_mark_lines(area.height.saturating_sub(1), self.theme)
         };
         // Center the sprite as one rectangle, not each differently sized row.
         let width = lines.iter().map(Line::width).max().unwrap_or(0);
@@ -253,7 +253,7 @@ pub fn render_welcome_portrait_with_theme(
 ) {
     if let Some(mark) = crate::dex_delight::welcome_portrait_area(area) {
         let height = super::deixic_logo::welcome_logo_height(area.height);
-        for (row, line) in super::deixic_logo::orb_logo_lines(height, theme)
+        for (row, line) in super::deixic_logo::dex_mark_lines(height, theme)
             .into_iter()
             .enumerate()
         {
@@ -345,26 +345,24 @@ mod tests {
     }
 
     #[test]
-    fn orb_has_distinct_contrast_in_light_and_dark_themes() {
+    fn the_mark_keeps_a_violet_signal_in_light_and_dark_themes() {
+        use maestro_ui::pixel_art::{ColorDepth, Tone};
         for surface in [Color::Rgb(20, 20, 30), Color::Rgb(255, 255, 255)] {
             let theme = maestro_ui::UiTheme {
                 surface,
                 ..Default::default()
             };
-            let lines = super::super::deixic_logo::orb_logo_lines(14, Some(theme));
-            assert_eq!(lines.len(), 10);
-            assert!(
-                lines
-                    .iter()
-                    .flat_map(|line| &line.spans)
-                    .any(|span| { span.content.contains('●') && span.style.fg.is_some() })
+            assert_eq!(
+                super::super::deixic_logo::dex_mark_lines(14, Some(theme)).len(),
+                8
             );
-            assert!(
-                lines
-                    .iter()
-                    .flat_map(|line| &line.spans)
-                    .any(|span| { matches!(span.style.fg, Some(Color::Rgb(_, g, b)) if b > g) })
-            );
+            let palette =
+                super::super::deixic_logo::pixel_palette(Some(theme), ColorDepth::TrueColor);
+            assert!(matches!(
+                palette.color(Tone::Signal),
+                Some(Color::Rgb(_, g, b)) if b > g
+            ));
+            assert_eq!(palette.color(Tone::Ink), Some(theme.text));
         }
     }
 
@@ -382,7 +380,7 @@ mod tests {
             Some(theme),
         );
         let mark = crate::dex_delight::welcome_portrait_area(area).unwrap();
-        let lines = super::super::deixic_logo::orb_logo_lines(14, Some(theme));
+        let lines = super::super::deixic_logo::dex_mark_lines(14, Some(theme));
         for (row, line) in lines.iter().enumerate() {
             for (col, ch) in line.to_string().chars().enumerate() {
                 if ch != ' ' {
@@ -552,7 +550,7 @@ mod tests {
         let text: String = buf.content.iter().map(|cell| cell.symbol()).collect();
         let mark = super::super::deixic_logo::static_logo_lines(area.height.saturating_sub(1));
         assert!(!mark.is_empty());
-        assert!(text.contains("·••●••·"));
+        assert!(text.contains(mark[0].to_string().trim()));
         assert!(text.contains("Dex · failed"));
     }
 }

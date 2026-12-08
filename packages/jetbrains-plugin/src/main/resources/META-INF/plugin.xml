@@ -2,7 +2,7 @@
 <idea-plugin>
     <id>com.evalops.composer</id>
     <name>Deixic Code</name>
-    <vendor email="support@evalops.ai" url="https://evalops.ai">EvalOps</vendor>
+    <vendor email="support@deixic.com" url="https://deixic.com">Deixic</vendor>
 
     <description><![CDATA[
     <p>Deixic Code - Deterministic AI coding assistant for JetBrains IDEs.</p>

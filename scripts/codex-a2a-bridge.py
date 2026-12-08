@@ -663,7 +663,7 @@ class Handler(BaseHTTPRequestHandler):
                             "protocolVersion": "1.0",
                         }
                     ],
-                    "provider": {"organization": "EvalOps", "url": "https://evalops.com"},
+                    "provider": {"organization": "Deixic", "url": "https://deixic.com"},
                     "version": "0.1",
                     "capabilities": {"streaming": False, "pushNotifications": False},
                     "defaultInputModes": ["text/plain"],

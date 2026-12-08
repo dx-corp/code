@@ -424,7 +424,10 @@ async fn an_interrupt_during_the_stream_ends_cleanly_with_a_read_in_flight() {
         })
         .await
         .expect("the read started");
-        log.host_append(Event::Interrupt { principal: alice() });
+        log.host_append(Event::Interrupt {
+            principal: alice(),
+            turn: None,
+        });
         cancel.cancel();
     };
     let started = std::time::Instant::now();

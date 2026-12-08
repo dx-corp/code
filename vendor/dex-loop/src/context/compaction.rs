@@ -444,6 +444,7 @@ mod tests {
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,
+            specialist_profile: None,
             asker: None,
         }
     }
@@ -1003,6 +1004,7 @@ mod cut_tests {
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,
+            specialist_profile: None,
             asker: None,
         }
     }

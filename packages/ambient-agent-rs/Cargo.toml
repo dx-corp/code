@@ -24,7 +24,7 @@ futures.workspace = true
 
 # HTTP client for GitHub API and AI
 reqwest = { workspace = true, features = ["json", "stream", "rustls"] }
-async-nats = "0.48"
+async-nats = { version = "0.48", default-features = false, features = ["server_2_10", "server_2_11", "server_2_12", "server_2_14", "service", "ring", "jetstream", "crypto", "object-store", "kv", "websockets", "nuid"] }
 
 # Serialization
 serde.workspace = true

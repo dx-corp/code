@@ -1149,7 +1149,7 @@ fn run_list_platform(
         println!(
             "{}",
             crate::localization::cli_locale()
-                .format("Org provider refs (secrets live in EvalOps keys)", &[])
+                .format("Org provider refs (secrets live in Deixic keys)", &[])
         );
         for item in store.refs {
             println!(
@@ -1167,7 +1167,7 @@ fn run_list_platform(
 
 fn run_add_platform(args: &Args) -> Result<i32> {
     let session = current_platform_session()
-        .context("EvalOps session expired; run deixic-code evalops login")?;
+        .context("Deixic session expired; run deixic-code evalops login")?;
     let type_id = required_position(
         args,
         0,
@@ -1186,7 +1186,7 @@ fn run_add_platform(args: &Args) -> Result<i32> {
         bail!(
             "{}",
             crate::localization::cli_locale().format(
-                "Platform mode only uploads API-key connections to EvalOps keys",
+                "Platform mode only uploads API-key connections to Deixic keys",
                 &[]
             )
         );
@@ -1218,7 +1218,7 @@ fn run_add_platform(args: &Args) -> Result<i32> {
         println!(
             "{}",
             crate::localization::cli_locale().format(
-                "{0}: uploaded {1} provider ref to EvalOps keys (secret not stored locally)",
+                "{0}: uploaded {1} provider ref to Deixic keys (secret not stored locally)",
                 &[(stored.id).clone(), (stored.provider).clone()]
             )
         );
@@ -1311,7 +1311,7 @@ fn run_remove_platform(
     println!(
         "{}",
         crate::localization::cli_locale()
-            .format("{0}: revoked in EvalOps keys", &[(id).to_string()])
+            .format("{0}: revoked in Deixic keys", &[(id).to_string()])
     );
     Ok(0)
 }

@@ -19,6 +19,7 @@ pub enum Command {
         liveness_fd: Option<i32>,
     },
     Drain,
+    Live,
     Forward,
     Help,
     Version,
@@ -60,6 +61,9 @@ where
             return Err("`maestro drain` does not accept arguments".into());
         }
         return Ok(Command::Drain);
+    }
+    if first == Some("live") {
+        return Ok(Command::Live);
     }
     if first == Some("serve") {
         let mut port = None;
