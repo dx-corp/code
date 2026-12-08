@@ -1,6 +1,6 @@
 {
   "schemaVersion": "maestro.vendor-corrections.v1",
-  "note": "Documented vendor facts that override what models.dev or OpenRouter report. Both of those are third-party aggregators, and both have been wrong. Every entry cites the vendor's own page. An entry whose upstream now agrees is dead weight and vendor_corrections_are_all_load_bearing fails until it is deleted.",
+  "note": "Documented vendor facts that override or add to what models.dev or OpenRouter report. Both of those are third-party aggregators, and both have been wrong or missing. Every entry cites the vendor's own page. A correction whose upstream now agrees, or an addition upstream now carries unchanged, is dead weight and scripts/ci/test-vendor-corrections.py fails until it is deleted.",
   "corrections": [
     {
       "id": "anthropic/claude-sonnet-4.5",
@@ -31,6 +31,27 @@
       ],
       "source": "https://docs.x.ai/docs/guides/reasoning",
       "reason": "models.dev added xhigh to grok-4.5's effort options. xAI's reasoning guide lists grok-4.5 with reasoning.effort \"low\" / \"medium\" / \"high\" (default) and names grok-4.5 as a model where \"xhigh\" is treated as \"high\"; xhigh starts at grok-4.6."
+    }
+  ],
+  "additions": [
+    {
+      "list": "embedding_models",
+      "row": {
+        "id": "text-embedding-005",
+        "name": "Text Embedding 005",
+        "provider": "google",
+        "context_tokens": 2048,
+        "input_modalities": [
+          "text"
+        ],
+        "cost": {
+          "input": 0,
+          "output": 0,
+          "input_per_million_characters": 0.025
+        }
+      },
+      "source": "https://cloud.google.com/vertex-ai/generative-ai/pricing",
+      "reason": "models.dev lists gemini-embedding-001 and gemini-embedding-2 but not text-embedding-005, which Deixic calls on Vertex AI for text search. Google's Vertex AI pricing page, Embedding costs, lists \"Embeddings for Text (Excluding Gemini Embedding)\" input at $0.000025 per 1,000 count for online requests ($0.00002 for batch) and output at no charge. For these text embedding models the count is billable input characters, the figure Vertex :predict returns as metadata.billableCharacterCount; the same page counts characters \"by UTF-8 code points and white space is excluded from the count\". Tokens are not billed, so the token rates are 0 and the online rate is $0.025 per million characters. The 2,048-token input limit is from https://cloud.google.com/vertex-ai/generative-ai/docs/embeddings/get-text-embeddings."
     }
   ]
 }

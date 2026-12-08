@@ -143,7 +143,7 @@ impl DexLook {
 
 /// Exact startup hit area, matching the selected welcome mark.
 pub fn welcome_portrait_area(area: Rect) -> Option<Rect> {
-    (area.width >= 44 && area.height >= 5).then(|| {
+    (crate::components::deixic_logo::shows_mark(area.width) && area.height >= 5).then(|| {
         let height = crate::components::deixic_logo::welcome_logo_height(area.height);
         Rect::new(
             area.x + 1,

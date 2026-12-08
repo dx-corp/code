@@ -9,8 +9,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::context::Context;
 use crate::event::{
-    ApprovalId, AttemptNext, CallId, Cursor, ErrorClass, Event, PrincipalId, ProposedCall,
-    ProviderReasoning, ServedBy, StepTiming, ThreadId, ToolName, ToolResult, Usage,
+    ApprovalId, AttemptNext, CallId, Cursor, ErrorClass, Event, GatewayAttemptFailure, PrincipalId,
+    ProposedCall, ProviderReasoning, ServedBy, StepTiming, ThreadId, ToolName, ToolResult, Usage,
 };
 
 /// The log or the effect ledger refused a write. The engine stops at once and
@@ -35,6 +35,15 @@ pub trait Log: Send + Sync {
     /// Appends `events` in order and returns one cursor per event. Everything
     /// buffered by `append_text` is written first.
     fn append(&self, events: &[Event]) -> impl Future<Output = Result<Vec<Cursor>, Fenced>> + Send;
+
+    /// Publish a shared reply only while the author's view of steering is current.
+    fn append_shared_reply(
+        &self,
+        events: &[Event],
+        _control_through: Cursor,
+    ) -> impl Future<Output = Result<Vec<Cursor>, Fenced>> + Send {
+        self.append(events)
+    }
 
     /// Customer-visible model text. The log coalesces it into `TextDelta`
     /// rows of 25-100 ms or a few KB each, so the stored text is what the
@@ -85,6 +94,7 @@ pub enum ModelChunk {
         code: String,
         elapsed_ms: u64,
         then: AttemptNext,
+        gateway: Option<GatewayAttemptFailure>,
     },
 }
 
@@ -123,6 +133,12 @@ impl RequestSize {
 
 /// The model, streaming.
 pub trait Model: Send + Sync {
+    /// Whether a process can safely replay a persisted open attempt without
+    /// knowing how far its previous worker got.
+    fn can_replay_open_attempt(&self) -> bool {
+        true
+    }
+
     /// Streams one response to `ctx.history()` with `tools` offered. The
     /// engine drops the stream to cancel it.
     fn stream<'a>(
@@ -173,14 +189,17 @@ pub trait Model: Send + Sync {
 }
 
 /// Which governance a tool falls under. Read by `Tools::policy`, not by the
-/// engine.
+/// engine. No class waits for a person (AGENTS.md, "Agents do the work"):
+/// `Guardian`, the highest, runs on submit after an independent review that
+/// blocks only an action that does not match the person's intent. Only a
+/// customer's own policy can ask for an approval, and that is a policy
+/// verdict, not a class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GovernanceClass {
     Plain,
     Guardrails,
     Guardian,
-    Approval,
 }
 
 /// Where a call runs. The engine only distinguishes `User`: those calls are
@@ -316,6 +335,14 @@ pub enum Verdict {
         approval: ApprovalId,
         summary: String,
     },
+    /// A check the policy runs could not answer (`check` names it: the
+    /// guardian model's verdict was unusable, a grant store was down). Not a
+    /// decision against the call, and never an allow: the engine asks once
+    /// more after a short wait, then blocks the call for the rest of the turn
+    /// (docs/design/dex-turn-state-machine.md, fail-closed policy checks).
+    Unavailable {
+        check: String,
+    },
 }
 
 /// The tool registry, policy, and executors.
@@ -330,8 +357,9 @@ pub trait Tools: Send + Sync {
         &[]
     }
 
-    /// Whether the engine declares `act`, the preview-then-submit path for
-    /// changes. With it on, `tools.call` refuses a change and points to it.
+    /// Whether the engine declares `act`, the optional preview-then-submit
+    /// path for changes. A change still runs directly, declared or through
+    /// `tools.call`, with or without it.
     fn act(&self) -> bool {
         false
     }
@@ -345,6 +373,14 @@ pub trait Tools: Send + Sync {
 
     fn codemode_output_schema(&self, _name: &ToolName) -> Option<serde_json::Value> {
         None
+    }
+    /// Whether a call of `name` repeating one that already succeeded in the
+    /// turn (same arguments, same principal) is a duplicate, answered "already
+    /// done" without running: a write to a connected system, such as a Slack
+    /// reaction or post. Off by default: running a check or a command again
+    /// after an edit, or polling a run, is progress.
+    fn repeat_is_duplicate(&self, _name: &ToolName) -> bool {
+        false
     }
     fn codemode_model_operation(&self, _name: &ToolName) -> Option<crate::ModelOperation> {
         None
@@ -443,6 +479,26 @@ pub trait Tools: Send + Sync {
                 "stored tool output is unavailable for script processing; read it directly".into(),
             ),
         })
+    }
+
+    /// Which of `earlier` holds the same content as `fresh`, the stored
+    /// output the host just returned for a read the engine ran. `earlier`
+    /// are already recorded results of the identical call (same principal,
+    /// tool and arguments) in this turn, newest first. The engine then
+    /// records that earlier reference for the new call, so the no-progress
+    /// detector sees a read that returned nothing new
+    /// (docs/design/dex-turn-state-machine.md, Progress). Hosts verify each
+    /// earlier result as recorded evidence the way `resolve_codemode_result`
+    /// does; anything unreadable matches nothing. The default compares
+    /// nothing.
+    fn same_stored_output(
+        &self,
+        ctx: &Context,
+        earlier: &[(ProposedCall, ToolResult)],
+        fresh: &crate::OutputRef,
+    ) -> impl Future<Output = Option<usize>> + Send {
+        let _ = (ctx, earlier, fresh);
+        std::future::ready(None)
     }
 
     /// Finishes a call an `ExecutorKind::Client` session already reported an

@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Select the sccache backend and export job-wide compiler-cache env.
-# Precedence: GCS on ARC when GCE metadata identity is present AND an
-# objects.list probe against the bucket prefix succeeds; else local disk.
+# In auto mode only GCE runners can select GCS. Off-GCP hosts always
+# use retained local disk (or the existing non-GCS fallback), even with WIF
+# credentials. Explicit backend=gcs remains an intentional override.
 # GCP runners never fall through to GitHub's Azure-hosted cache data plane.
 # Off-GCP runners use SCCACHE_LOCAL_DIR or Borg's owned SCCACHE_DIR when it
 # is absolute and writable (WSL: /var/cache/evalops-sccache, 40G default). GHA is only
 # selected when the caller explicitly permits that fallback.
+# A persistent host whose event may only read GCS uses its disk cache alone:
+# a read-only level makes a whole sccache 0.15 multi-level chain read-only.
 # Hard-fail only if GCS or local disk was selected and sccache then reports
 # a different Cache location.
 set -euo pipefail
@@ -80,14 +83,13 @@ probe_metadata() {
 gce_identity="$(probe_metadata "${SCCACHE_METADATA_EMAIL_URL}")"
 gce_identity="${gce_identity//$'\n'/}"
 
-# Runners without a GCE identity (borg burst and on-prem drones) can reach the
-# shared bucket through GitHub OIDC workload identity federation: the action
-# exchanges the job token for the reader (or, on a main push, the writer)
-# service account and passes the credentials file and a probe token here.
+# Explicit GCS callers can use GitHub OIDC workload identity federation,
+# including on a VM whose attached identity is only a reader. Auto mode
+# still uses metadata only and never pulls compiler artifacts out of GCP.
 SCCACHE_WIF_CREDENTIALS_FILE="${SCCACHE_WIF_CREDENTIALS_FILE:-}"
 SCCACHE_WIF_ACCESS_TOKEN="${SCCACHE_WIF_ACCESS_TOKEN:-}"
 wif_ready=false
-if [[ -z "${gce_identity}" && -n "${SCCACHE_WIF_CREDENTIALS_FILE}" && -f "${SCCACHE_WIF_CREDENTIALS_FILE}" \
+if [[ "${SCCACHE_BACKEND}" == "gcs" && -n "${SCCACHE_WIF_CREDENTIALS_FILE}" && -f "${SCCACHE_WIF_CREDENTIALS_FILE}" \
   && -n "${SCCACHE_WIF_ACCESS_TOKEN}" ]]; then
   wif_ready=true
 fi
@@ -152,7 +154,9 @@ select_local_or_gha() {
 
 case "${SCCACHE_BACKEND}" in
   auto)
-    if [[ -n "${gce_identity}" || "${wif_ready}" == true ]]; then
+    # Avoid cross-cloud compiler cache transfers even when a Borg job has
+    # federated GCS credentials. GCE runners retain their regional GCS cache.
+    if [[ -n "${gce_identity}" ]]; then
       SCCACHE_BACKEND="gcs"
     else
       select_local_or_gha
@@ -210,19 +214,21 @@ encoded_prefix="$(urlencode "${gcs_key_prefix}")"
 
 if [[ "${SCCACHE_BACKEND}" == "gcs" ]]; then
   bucket_reason=""
-  if [[ -z "${gce_identity}" && "${wif_ready}" != true ]]; then
+  if [[ "${SCCACHE_REQUIRE_WIF:-false}" == "true" && "${wif_ready}" != true ]]; then
+    bucket_reason="federated writer credentials are unavailable"
+  elif [[ -z "${gce_identity}" && "${wif_ready}" != true ]]; then
     bucket_reason="no GCE metadata identity or federated credentials"
   else
     access_token=""
-    if [[ -n "${gce_identity}" ]]; then
+    if [[ "${wif_ready}" == "true" ]]; then
+      access_token="${SCCACHE_WIF_ACCESS_TOKEN}"
+    else
       token_json="$(probe_metadata "${SCCACHE_METADATA_TOKEN_URL}")"
       if access_token="$(parse_access_token "${token_json}")"; then
         :
       else
         access_token=""
       fi
-    else
-      access_token="${SCCACHE_WIF_ACCESS_TOKEN}"
     fi
     if [[ -z "${access_token}" ]]; then
       bucket_reason="metadata-server token is unavailable"
@@ -286,16 +292,29 @@ fi
 
 echo "sccache selected backend=${SCCACHE_BACKEND}"
 
-# A persistent host that also reads the shared bucket keeps its own disk cache
-# as level 0 in front of GCS (sccache 0.15 multi-level). GCS is read-only for
-# every event but a push to main, so without L0 a pull request or merge-queue
-# job on a persistent drone would trade its warm writable cache for one it can
-# never add to. Only an explicit SCCACHE_LOCAL_DIR or Borg's owned cache
-# qualifies here; ephemeral fallback dirs are chosen only after GCS fails.
+# A persistent host that may write the shared bucket (a push to main) keeps its
+# own disk cache as level 0 in front of GCS (sccache 0.15 multi-level), so the
+# next job on the host reads what main compiled from disk.
+#
+# Every other event reads GCS only, and sccache 0.15 treats a chain with any
+# read-only level as read-only as a whole (MultiLevelStorage::check, then the
+# server wraps the chain in ReadOnlyStorage): the disk level is never written
+# either, and every miss is a cache write error. Pull-request jobs on such a
+# host then recompile the same crates on every run. They use the persistent
+# disk cache alone instead, which they can read and write and which main's
+# jobs on the same host also fill. Only an explicit SCCACHE_LOCAL_DIR or
+# Borg's owned cache qualifies here; ephemeral fallback dirs are chosen only
+# after GCS fails.
 gcs_disk_l0=false
 if [[ "${SCCACHE_BACKEND}" == "gcs" ]] && local_disk_ready; then
-  gcs_disk_l0=true
-  echo "sccache multi-level: L0 disk ${SCCACHE_LOCAL_DIR}, L1 gcs ${SCCACHE_GCS_BUCKET_NAME} (${gcs_rw_mode})"
+  if [[ "${gcs_rw_mode}" == "READ_WRITE" ]]; then
+    gcs_disk_l0=true
+    echo "sccache multi-level: L0 disk ${SCCACHE_LOCAL_DIR}, L1 gcs ${SCCACHE_GCS_BUCKET_NAME} (${gcs_rw_mode})"
+  else
+    SCCACHE_BACKEND="local"
+    echo "sccache persistent disk ${SCCACHE_LOCAL_DIR} alone: a read-only GCS level would make the whole chain read-only"
+    echo "sccache selected backend=${SCCACHE_BACKEND}"
+  fi
 fi
 
 # Self-hosted machines run several Actions runners against one network

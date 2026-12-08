@@ -29,6 +29,27 @@ const STALL_FAILURES: u32 = 3;
 /// operating_turn_b8642fdf: 39 such scripts, each different, so the
 /// identical-call guard never counted them).
 const STALL_IDLE_SCRIPTS: u32 = 2;
+/// A change this turn already made, asked for again with the same
+/// arguments: not run again. A success, so the model takes it as done.
+/// The result of a call whose policy check stayed unavailable after one
+/// retry: it did not run and is not checked again in this turn. The result
+/// says which action did not happen; our check's failure is internal.
+pub const POLICY_BLOCKED: &str = "blocked: a required safety check could not answer, so this call did not run, and it will not be tried again in this turn. Do not call it again. The action did not happen and can be retried later; the failed check is internal to Deixic, not something the person can act on";
+/// The fixed opening of every [`POLICY_BLOCKED`] result, whatever version
+/// stored it. A turn resumed after an upgrade still finds its earlier block.
+const POLICY_BLOCKED_OPENING: &str = "blocked: a required safety check could not answer";
+
+/// Whether a stored tool result is a policy block ([`POLICY_BLOCKED`] from
+/// this or an earlier version).
+pub fn is_policy_blocked(text: &str) -> bool {
+    text.starts_with(POLICY_BLOCKED_OPENING)
+}
+
+pub(crate) const REPEATED_CHANGE: &str = "already done: this turn made this exact change earlier and it succeeded, so it was not run again. Do not repeat it; finish your answer";
+/// "Already done" answers in one turn after which the next model call offers
+/// no tools and must answer: the change ran once, the first repeat is
+/// answered "already done", and the second repeat ends the tool calls.
+const STALL_REPEATED_CHANGES: u32 = 2;
 // A public question permits 4096 characters, each at most four UTF-8 bytes.
 const MAX_ACTION_ARGUMENT_BYTES: usize = 16 * 1024;
 
@@ -192,6 +213,7 @@ pub struct TurnOutput {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolEvidence {
     cursor: Cursor,
+    turn: Option<TurnId>,
     pub call: ProposedCall,
     pub result: ToolResult,
 }
@@ -229,6 +251,8 @@ pub struct Context {
     turn: Option<TurnId>,
     acting: Option<PrincipalId>,
     status: Status,
+    /// The last turn ended on `Error { code: BudgetExhausted }`.
+    budget_exhausted: bool,
     /// Shared until a fold writes it. `for_model` and the compaction
     /// projection clone the context and only set budget or step fields.
     #[expect(
@@ -242,18 +266,29 @@ pub struct Context {
     summarised_principals: Vec<PrincipalId>,
     tool_evidence: Vec<ToolEvidence>,
     context_pocket_authority_lost: bool,
+    /// The graph read a script started. Its result reaches the model inside
+    /// the script's output, not as a graph-read message, so the transcript
+    /// alone cannot show that the one retained read is spent
+    /// (`grc_context::admission`).
+    grc_script_read: Option<CallId>,
     /// Script proposals are evidence, never assistant/provider messages.
     nested_calls: Vec<ProposedCall>,
     // Newest input first (even when it has no uploads), then bounded earlier
     // attachment batches. Compaction never manufactures or edits provenance.
     attachment_inputs: Vec<AttachmentInput>,
+    attachment_history_truncated: bool,
     step: u32,
     usage: Usage,
     cursor: Cursor,
     control: Cursor,
     steers: Vec<(Cursor, PrincipalId, String)>,
     interrupt_requested: bool,
+    /// Queued turns a stop named before they started: each ends as soon as
+    /// it begins. Only a stop naming a turn other than the running one lands
+    /// here.
+    stopped_turns: Vec<TurnId>,
     attempt: Option<u32>,
+    attempt_dispatch_unknown: bool,
     open_step: Option<OpenStep>,
     exposed: Vec<ToolName>,
     client_tools: Vec<ClientToolSpec>,
@@ -265,6 +300,7 @@ pub struct Context {
     voice: Option<crate::TurnVoice>,
     page: Option<crate::PageContext>,
     asker: Option<crate::TurnAsker>,
+    specialist_profile: Option<Box<crate::SpecialistProfile>>,
     /// Last completed serving route in this turn, derived from existing events.
     /// Kept outside compactable history so recovery does not retry a failed primary.
     last_served: Option<ServedBy>,
@@ -285,6 +321,10 @@ pub struct Context {
     action_confirmations: Vec<(CallId, ActionConfirmation, ConfirmationDecision, bool)>,
     // Exact owner policy previews survive model-history cuts. Expired refs fail closed.
     action_previews: Vec<ProposedCall>,
+    /// Calls the engine blocked this turn because a policy check stayed
+    /// unavailable, by turn: recorded only for a call that never started, so a
+    /// tool's own failure text cannot manufacture a block.
+    policy_blocks: Vec<(Option<TurnId>, ProposedCall)>,
     /// Calls whose `ToolStarted` landed before their step's
     /// `ModelStepCompleted`: reads the engine started while the model was
     /// still streaming. They begin the step as `Started`, so a warm engine
@@ -302,6 +342,8 @@ pub struct Context {
     /// other succeeded call, a script that calls a tool, or new user input
     /// starts the count over.
     idle_scripts: u32,
+    /// The no-progress detector (`progress`).
+    progress: progress::Progress,
     /// Set only on the model-attempt copy, never on durable thread context.
     remaining_budget: Option<crate::RemainingBudget>,
     scratch: crate::codemode_state::Scratch,
@@ -338,6 +380,7 @@ struct PendingTurn {
     voice: Option<crate::TurnVoice>,
     page: Option<crate::PageContext>,
     asker: Option<crate::TurnAsker>,
+    specialist_profile: Option<Box<crate::SpecialistProfile>>,
 }
 
 impl Context {
@@ -348,19 +391,24 @@ impl Context {
             turn: None,
             acting: None,
             status: Status::Idle,
+            budget_exhausted: false,
             history: Arc::new(Vec::new()),
             summarised_principals: Vec::new(),
             tool_evidence: Vec::new(),
             context_pocket_authority_lost: false,
+            grc_script_read: None,
             nested_calls: Vec::new(),
             attachment_inputs: Vec::new(),
+            attachment_history_truncated: false,
             step: 0,
             usage: Usage::default(),
             cursor: Cursor::START,
             control: Cursor::START,
             steers: Vec::new(),
             interrupt_requested: false,
+            stopped_turns: Vec::new(),
             attempt: None,
+            attempt_dispatch_unknown: false,
             open_step: None,
             exposed: Vec::new(),
             client_tools: Vec::new(),
@@ -372,17 +420,20 @@ impl Context {
             voice: None,
             page: None,
             asker: None,
+            specialist_profile: None,
             last_served: None,
             authorized_principal: None,
             uncertain_calls: Vec::new(),
             action_confirmations: Vec::new(),
             action_previews: Vec::new(),
+            policy_blocks: Vec::new(),
             pending_turns: Vec::new(),
             turn_outputs: Vec::new(),
             pre_started: Vec::new(),
             last_compaction: None,
             failed_call: None,
             idle_scripts: 0,
+            progress: progress::Progress::default(),
             remaining_budget: None,
             scratch: Default::default(),
             model_usage_unresolved: false,
@@ -401,17 +452,30 @@ impl Context {
         self.context_pocket_authority_lost
     }
 
+    /// The graph read a script in this thread started, if one did.
+    pub(crate) fn grc_script_read(&self) -> Option<&CallId> {
+        self.grc_script_read.as_ref()
+    }
+
     /// A synthetic summary input retains exact owner records for host reauthorization.
     /// This carries no executable capability and never uses model-authored text as proof.
     pub(crate) fn retain_owner_evidence_from(&mut self, source: &Self) {
         self.tool_evidence.clone_from(&source.tool_evidence);
         self.context_pocket_authority_lost = source.context_pocket_authority_lost;
+        self.grc_script_read.clone_from(&source.grc_script_read);
     }
 
     /// Owner results survive summaries; model-authored summary text is never
     /// folded into this evidence. The records remain in event cursor order.
     pub fn tool_evidence(&self) -> &[ToolEvidence] {
         &self.tool_evidence
+    }
+
+    /// Paired outcomes from the current turn, including recorded read failures.
+    pub fn current_tool_evidence(&self) -> impl DoubleEndedIterator<Item = &ToolEvidence> {
+        self.tool_evidence
+            .iter()
+            .filter(move |record| self.turn.is_some() && record.turn == self.turn)
     }
 
     /// Assistant entries created before this event cannot reuse signed thinking.
@@ -500,6 +564,11 @@ impl Context {
         self.asker.as_ref()
     }
 
+    /// The exact specialist context admitted for the current turn.
+    pub fn specialist_profile(&self) -> Option<&crate::SpecialistProfile> {
+        self.specialist_profile.as_deref()
+    }
+
     /// The last completed model step's route in the current turn. New turns
     /// reset it; compaction and replay preserve it without changing admission.
     pub fn last_served(&self) -> Option<&ServedBy> {
@@ -538,10 +607,45 @@ impl Context {
     /// see [`STALL_IDLE_SCRIPTS`].
     pub(crate) fn stalled_call_refused(&self) -> bool {
         self.idle_scripts_stalled()
+            || self.repeated_change_stalled()
+            || self.progress.stalled()
             || self
                 .failed_call
                 .as_ref()
                 .is_some_and(|failure| failure.repeated_after_guidance)
+    }
+
+    /// Whether this turn answered one change "already done"
+    /// ([`REPEATED_CHANGE`]) [`STALL_REPEATED_CHANGES`] times: the model keeps
+    /// asking for a change it already made. The next model call is
+    /// answer-only. Reads never get that answer, so polling is unaffected.
+    pub(crate) fn repeated_change_stalled(&self) -> bool {
+        // Counted per change: two different changes each repeated once in
+        // one script are not the same change asked for three times.
+        let repeats: Vec<&ProposedCall> = self
+            .current_tool_evidence()
+            .filter(|record| {
+                record.result.outcome == Outcome::Succeeded
+                    && matches!(&record.result.output, Output::Text(text) if text == REPEATED_CHANGE)
+            })
+            .map(|record| &record.call)
+            .collect();
+        repeats.iter().any(|call| {
+            repeats
+                .iter()
+                .filter(|other| {
+                    other.tool == call.tool
+                        && other.args_digest == call.args_digest
+                        && other.principal == call.principal
+                })
+                .count()
+                >= STALL_REPEATED_CHANGES as usize
+        })
+    }
+
+    /// The model's last calls in this turn taught it nothing new.
+    pub(crate) fn no_progress_stalled(&self) -> bool {
+        self.progress.stalled()
     }
 
     /// Whether the scripts of this turn stopped calling tools: the next
@@ -571,6 +675,15 @@ impl Context {
     /// What this turn's tools returned, oldest first; failed calls are left out.
     pub fn turn_outputs(&self) -> &[TurnOutput] {
         &self.turn_outputs
+    }
+
+    /// The admitted message that opened this turn, before any steers.
+    pub fn initial_user_text(&self) -> Option<&str> {
+        let current = self.turn.as_ref()?;
+        self.history.iter().find_map(|entry| match &entry.message {
+            Message::User { turn, text, .. } if turn == current => Some(text.as_str()),
+            _ => None,
+        })
     }
 
     /// What the person said in the running turn: its message and any steer
@@ -606,16 +719,22 @@ impl Context {
         }
         if self.idle_scripts_stalled() {
             return Some(format!(
-                "The last {} scripts called no tool, so no tools are offered now. Answer from what is established and say plainly what could not be found or confirmed.",
+                "The last {} scripts called no tool, so no tools are offered now. Answer from what is established; what could not be found or confirmed stays unconfirmed.",
                 self.idle_scripts
             ));
         }
-        self.failed_call.as_ref().filter(|failure| failure.count >= STALL_FAILURES).map(|failure| {
+        let repeated = self.failed_call.as_ref().filter(|failure| failure.count >= STALL_FAILURES).map(|failure| {
             if failure.same_output.is_some() {
-                format!("The same call to {} returned the same result {} consecutive times without progress. Do not repeat the identical call: it will return the same result. Read what it returned, change the inputs or approach, use another available capability, or report plainly what could not be found. A different call or new user input resets this guard.", failure.tool, failure.count)
+                format!("The same call to {} returned the same result {} consecutive times without progress. Do not repeat the identical call: it will return the same result. Read what it returned, change the inputs or approach, use another available capability, or answer with what is established. A different call or new user input resets this guard.", failure.tool, failure.count)
             } else {
-                format!("The same call to {} failed {} consecutive times without progress. Do not repeat the identical call. Inspect the failure, change the inputs or approach, use another available capability, or report the concrete blocker. A successful intervening call or new user input resets this guard. Never retry a mutation with an unknown outcome.", failure.tool, failure.count)
+                format!("The same call to {} failed {} consecutive times without progress. Do not repeat the identical call. Inspect the failure, change the inputs or approach, use another available capability, or answer with what is established. A successful intervening call or new user input resets this guard. Never retry a mutation with an unknown outcome.", failure.tool, failure.count)
             }
+        });
+        repeated.or_else(|| {
+            self.progress.stalled().then(|| format!(
+                "The last {} calls added nothing new: each repeated a call this turn already made, for the same result or a refusal. No tools are offered now. Answer from what is established; an action that already succeeded is done and is not repeated.",
+                self.progress.streak()
+            ))
         })
     }
 
@@ -739,6 +858,11 @@ impl Context {
         &self.attachment_inputs
     }
 
+    /// Older, distinct attachment references fell outside the retained history.
+    pub fn attachment_history_truncated(&self) -> bool {
+        self.attachment_history_truncated
+    }
+
     /// Model calls started in the current turn.
     pub fn step(&self) -> u32 {
         self.step
@@ -807,7 +931,7 @@ impl Context {
 
     /// Latest safe validation feedback, kept outside compactable history.
     pub fn content_policy_repair_guidance(&self) -> Option<String> {
-        self.content_policy_feedback.as_ref().map(|feedback| format!("The prior draft was rejected before publication or tool execution. Repair attempt {}/2. Correct these writing-rule violations using the admitted policy and the original request. Do not retry an accepted or uncertain write. Do not invent sources. {feedback}", self.content_policy_repairs))
+        self.content_policy_feedback.as_ref().map(|feedback| format!("The prior draft was rejected before publication or tool execution. Repair attempt {}/2. Apply the following validation feedback using the original request and workspace writing rules. Do not retry an accepted or uncertain write. Do not invent sources. {feedback}", self.content_policy_repairs))
     }
 
     pub fn turn_running(&self) -> bool {
@@ -816,6 +940,11 @@ impl Context {
 
     pub(crate) fn status(&self) -> Status {
         self.status
+    }
+
+    /// Whether the last turn ended because a budget ran out.
+    pub(crate) fn ended_by_budget(&self) -> bool {
+        self.status == Status::Failed && self.budget_exhausted
     }
 
     pub(crate) fn interrupt_requested(&self) -> bool {
@@ -831,6 +960,35 @@ impl Context {
     }
 
     /// A fresh ID does not make an unresolved operation safe to repeat.
+    /// Whether this turn already ran `call` successfully: the same principal,
+    /// tool and arguments, under another call id. A change repeated that way
+    /// would only do it again (production 2026-11-22, turn
+    /// channel_turn_5c09f82c: `slack.react` with the same emoji every few
+    /// seconds, each success stored under a new output ref so the stall
+    /// guard never saw a repeat).
+    pub(crate) fn repeats_succeeded_call(&self, call: &ProposedCall) -> bool {
+        self.current_tool_evidence().any(|prior| {
+            prior.call.id != call.id
+                && prior.result.outcome == Outcome::Succeeded
+                && prior.call.tool == call.tool
+                && prior.call.args_digest == call.args_digest
+                && prior.call.principal == call.principal
+        })
+    }
+
+    /// Whether this turn already blocked `call` (same principal, tool and
+    /// arguments) because its policy check stayed unavailable
+    /// ([`POLICY_BLOCKED`]).
+    pub(crate) fn policy_blocked(&self, call: &ProposedCall) -> bool {
+        self.turn.is_some()
+            && self.policy_blocks.iter().any(|(turn, prior)| {
+                *turn == self.turn
+                    && prior.tool == call.tool
+                    && prior.args_digest == call.args_digest
+                    && prior.principal == call.principal
+            })
+    }
+
     pub(crate) fn has_uncertain_call(&self, call: &ProposedCall) -> bool {
         self.uncertain_calls.iter().any(|prior| {
             prior.id != call.id
@@ -849,6 +1007,10 @@ impl Context {
     /// The step of a model attempt that started but never completed.
     pub(crate) fn open_attempt(&self) -> Option<u32> {
         self.attempt
+    }
+
+    pub(crate) fn attempt_dispatch_unknown(&self) -> bool {
+        self.attempt_dispatch_unknown
     }
 
     /// Applies one log event. Events must be observed in log order.
@@ -873,6 +1035,7 @@ impl Context {
                 interaction_mode,
                 page,
                 asker,
+                specialist_profile,
             } => {
                 let next = PendingTurn {
                     turn: turn.clone(),
@@ -889,6 +1052,7 @@ impl Context {
                     voice: voice.as_deref().cloned(),
                     page: page.as_deref().cloned(),
                     asker: asker.as_deref().cloned(),
+                    specialist_profile: specialist_profile.clone(),
                 };
                 if self.status == Status::Running {
                     // This message's cursor landed while the current turn was
@@ -924,11 +1088,29 @@ impl Context {
                     self.steers.push((cursor, principal.clone(), text.clone()));
                 }
             }
-            Event::Interrupt { .. } => {
-                if self.status == Status::Running {
-                    self.interrupt_requested = true;
+            // formal: begin dex_stop_names_turn/StopNamesTurn.Honor
+            Event::Interrupt { turn, .. } => match turn {
+                // An unnamed stop ends whichever turn is running.
+                None => {
+                    if self.status == Status::Running {
+                        self.interrupt_requested = true;
+                    }
                 }
-            }
+                Some(named) if self.turn.as_ref() == Some(named) => {
+                    if self.status == Status::Running {
+                        self.interrupt_requested = true;
+                    }
+                    // Otherwise the named turn already ended: nothing to stop.
+                }
+                // A stop naming another turn never ends the running one; the
+                // named turn is queued and ends as soon as it begins.
+                Some(named) => {
+                    if !self.stopped_turns.contains(named) {
+                        self.stopped_turns.push(named.clone());
+                    }
+                }
+            },
+            // formal: end dex_stop_names_turn/StopNamesTurn.Honor
             Event::ApprovalDecided {
                 call,
                 approval,
@@ -1018,6 +1200,7 @@ impl Context {
             } => {
                 self.step = *step;
                 self.attempt = Some(*step);
+                self.attempt_dispatch_unknown = false;
                 self.flush_steers(cursor, *control_through);
                 if self.interrupted_answer.is_some() && !self.answer_continuation_used {
                     self.answer_continuation_started = true;
@@ -1027,10 +1210,18 @@ impl Context {
             // Text reaches history through `ModelStepCompleted`.
             Event::TextDelta { .. }
             | Event::ThinkingDelta { .. }
-            | Event::ModelAttemptFailed { .. }
             | Event::CompactionAttempted
             | Event::CompactionEvidenceComplete { .. }
             | Event::ToolProgress { .. } => {}
+            Event::ModelAttemptFailed { step, gateway, .. } => {
+                if self.attempt == Some(*step)
+                    && gateway.as_ref().is_some_and(|failure| {
+                        failure.retry_disposition == crate::GatewayRetryDisposition::DispatchUnknown
+                    })
+                {
+                    self.attempt_dispatch_unknown = true;
+                }
+            }
             Event::Usage(usage) => self.usage += *usage,
             Event::ModelStepCompleted {
                 text,
@@ -1041,6 +1232,7 @@ impl Context {
                 ..
             } => {
                 self.attempt = None;
+                self.attempt_dispatch_unknown = false;
                 self.last_served = served.clone();
                 if interruption.is_some() && calls.is_empty() && !text.is_empty() {
                     if self.answer_continuation_started {
@@ -1091,6 +1283,7 @@ impl Context {
             }
             Event::ModelAttemptAbandoned { .. } => {
                 self.attempt = None;
+                self.attempt_dispatch_unknown = false;
                 self.pre_started.clear();
             }
             Event::CodeModeStorePrepared {
@@ -1146,6 +1339,11 @@ impl Context {
                     .cloned()
                     && !self.uncertain_calls.iter().any(|prior| &prior.id == call)
                 {
+                    if proposal.tool.as_str() == crate::GRC_GRAPH_TOOL_NAME
+                        && self.grc_script_read.is_none()
+                    {
+                        self.grc_script_read = Some(proposal.id.clone());
+                    }
                     self.uncertain_calls.push(proposal);
                 }
                 if let Some(proposal) = self.proposed_call(call).cloned()
@@ -1203,6 +1401,7 @@ impl Context {
                 {
                     self.tool_evidence.push(ToolEvidence {
                         cursor,
+                        turn: self.turn.clone(),
                         call: proposal,
                         result: ToolResult {
                             outcome: *outcome,
@@ -1230,6 +1429,50 @@ impl Context {
                         })
                         .map(|(proposal, _)| proposal.clone())
                 });
+                // A policy block is the engine's own refusal before dispatch:
+                // a step call that never started (still to run, or parked on an
+                // approval), or a script's nested call that never started. A
+                // started call's text could be the executor's, so it never
+                // counts.
+                let never_started = self
+                    .open_step
+                    .as_ref()
+                    .and_then(|step| {
+                        step.calls
+                            .iter()
+                            .zip(&step.states)
+                            .find(|(proposal, state)| {
+                                &proposal.id == call
+                                    && matches!(state, CallState::Todo | CallState::Parked { .. })
+                            })
+                            .map(|(proposal, _)| proposal.clone())
+                    })
+                    .or_else(|| {
+                        self.nested_calls
+                            .iter()
+                            .find(|proposal| &proposal.id == call)
+                            .filter(|_| !self.uncertain_calls.iter().any(|prior| &prior.id == call))
+                            .cloned()
+                    });
+                if let Some(proposal) = never_started
+                    && *outcome == Outcome::Failed
+                    && matches!(output, Output::Text(text) if is_policy_blocked(text))
+                {
+                    // One entry per blocked call in the current turn, so
+                    // repeated refusals never push an earlier block out.
+                    self.policy_blocks.retain(|(turn, _)| *turn == self.turn);
+                    let known = self.policy_blocks.iter().any(|(_, prior)| {
+                        prior.tool == proposal.tool
+                            && prior.args_digest == proposal.args_digest
+                            && prior.principal == proposal.principal
+                    });
+                    if !known {
+                        self.policy_blocks.push((self.turn.clone(), proposal));
+                        if self.policy_blocks.len() > MAX_ACTION_RECORDS {
+                            self.policy_blocks.remove(0);
+                        }
+                    }
+                }
                 if let Some(proposal) = unstarted
                     && *outcome == Outcome::Failed
                     && let Output::Text(text) = output
@@ -1347,6 +1590,23 @@ impl Context {
                         self.failed_call = None;
                     }
                     // formal: end dex_stall_guard/StallGuard.Fold
+                }
+                // A script's calls are judged through the script: their
+                // progress counts for it, once, when it finishes.
+                if let Some(proposal) = self.proposed_call(call).cloned() {
+                    let script = self
+                        .nested_calls
+                        .iter()
+                        .any(|nested| &nested.id == call)
+                        .then(|| call.as_str().rsplit_once(":codemode:"))
+                        .flatten()
+                        .map(|(script, _)| CallId::new(script));
+                    match script {
+                        Some(script) => self
+                            .progress
+                            .script_call_finished(&script, &proposal, *outcome, output),
+                        None => self.progress.finished(&proposal, *outcome, output),
+                    }
                 }
                 if let Some(state) = self.state_mut(call) {
                     *state = CallState::Done(ToolResult {
@@ -1488,7 +1748,8 @@ impl Context {
                 self.status = Status::Done;
                 self.begin_next_pending_turn(cursor);
             }
-            Event::Error { .. } => {
+            Event::Error { code, .. } => {
+                self.budget_exhausted = *code == crate::event::ErrorCode::BudgetExhausted;
                 self.interrupted_answer = None;
                 self.answer_continuation_started = false;
                 self.attempt = None;
@@ -1534,6 +1795,7 @@ impl Context {
             interaction_mode,
             page,
             asker,
+            specialist_profile,
         } = next;
         if self.acting.as_ref() != Some(&principal) {
             self.exposed.clear();
@@ -1552,7 +1814,15 @@ impl Context {
         self.answer_continuation_started = false;
         self.answer_continuation_used = false;
         self.attempt = None;
-        self.interrupt_requested = false;
+        self.attempt_dispatch_unknown = false;
+        // A stop that named this turn while it was queued ends it now.
+        self.interrupt_requested =
+            if let Some(at) = self.stopped_turns.iter().position(|named| *named == turn) {
+                self.stopped_turns.swap_remove(at);
+                true
+            } else {
+                false
+            };
         self.uncertain_calls.clear();
         self.nested_calls.retain(|proposal| {
             self.tool_evidence
@@ -1561,6 +1831,7 @@ impl Context {
         });
         self.failed_call = None;
         self.idle_scripts = 0;
+        self.progress.new_turn();
         self.pre_started.clear();
         self.client_tools = client_tools;
         self.authorized_tools = authorized_tools;
@@ -1570,6 +1841,7 @@ impl Context {
         self.voice = voice;
         self.page = page;
         self.asker = asker;
+        self.specialist_profile = specialist_profile;
         self.interaction_mode = interaction_mode;
         self.last_served = None;
         self.authorized_principal = Some(principal.clone());
@@ -1615,12 +1887,10 @@ impl Context {
             let mut budget = MAX_CONTEXT_ATTACHMENTS.saturating_sub(attachments.len());
             let mut retained = vec![current];
             for mut previous in std::mem::take(&mut self.attachment_inputs) {
-                if budget == 0 {
-                    break;
-                }
                 previous
                     .attachments
                     .retain(|reference| seen.insert(reference.clone()));
+                self.attachment_history_truncated |= previous.attachments.len() > budget;
                 previous.attachments.truncate(budget);
                 if !previous.attachments.is_empty() {
                     budget -= previous.attachments.len();
@@ -1663,6 +1933,7 @@ impl Context {
             .unwrap_or_else(|| TurnId::new(String::new()));
         self.failed_call = None;
         self.idle_scripts = 0;
+        self.progress.new_input();
         for (_, principal, text) in ready {
             self.acting = Some(principal.clone());
             self.push(
@@ -1730,3 +2001,4 @@ mod principal_view;
 mod evidence_contract;
 #[cfg(test)]
 mod history_share;
+mod progress;

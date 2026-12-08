@@ -210,14 +210,24 @@ pub(crate) async fn serve_connections(
     let signal = termination_signal();
     tokio::pin!(signal);
     let mut requests = tokio::task::JoinSet::new();
+    let mut idle_check = tokio::time::interval(Duration::from_secs(30));
+    let mut last_activity = Instant::now();
     let reason = loop {
         tokio::select! {
             reason = &mut owner_loss => break reason,
             reason = &mut signal => break reason?.to_owned(),
             _ = requests.join_next(), if !requests.is_empty() => {},
+            _ = idle_check.tick(), if state.config.live_workspace => {
+                if !requests.is_empty() || state.lifecycle().active() != 0 {
+                    last_activity = Instant::now();
+                } else if last_activity.elapsed() >= Duration::from_secs(600) {
+                    break "live-workspace-idle".to_owned();
+                }
+            }
             accepted = listener.accept() => {
                 match accepted {
                     Ok((stream, _)) => {
+                        last_activity = Instant::now();
                         let state = state.clone();
                         requests.spawn(async move {
                             if let Err(error) = handle_connection(stream, state).await {

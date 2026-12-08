@@ -2213,18 +2213,18 @@ mod tests {
     #[test]
     fn vertex_models_infer_vertex_provider() {
         assert_eq!(
-            infer_provider_from_model("vertex-ai/gemini-2.5-pro"),
+            infer_provider_from_model("vertex-ai/gemini-3.1-pro-preview"),
             "vertex-ai"
         );
         assert_eq!(
-            infer_provider_from_model("vertex/gemini-2.5-pro"),
+            infer_provider_from_model("vertex/gemini-3.1-pro-preview"),
             "vertex-ai"
         );
         assert_eq!(
             native_exec_model(Some("vertex-ai"), None)
                 .expect("vertex default")
                 .as_deref(),
-            Some("vertex-ai/gemini-2.5-pro")
+            Some("vertex-ai/gemini-3.1-pro-preview")
         );
         assert_eq!(provider_api_key_env("vertex-ai"), "GOOGLE_API_KEY");
         assert_eq!(provider_api_key_env("vertex"), "GOOGLE_API_KEY");
@@ -2265,8 +2265,8 @@ mod tests {
             ("lm-studio", "lmstudio/local-model", "lmstudio/local-model"),
             (
                 "vertex",
-                "vertex-ai/gemini-2.5-pro",
-                "vertex-ai/gemini-2.5-pro",
+                "vertex-ai/gemini-3.1-pro-preview",
+                "vertex-ai/gemini-3.1-pro-preview",
             ),
         ] {
             assert_eq!(

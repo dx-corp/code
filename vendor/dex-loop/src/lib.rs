@@ -8,8 +8,8 @@
 //! log; the log is the only state.
 //!
 //! The crate holds no I/O. The host supplies the ports:
-//! [`Log`], [`Model`], [`Tools`], [`Effects`], [`Sanitizer`], and optionally
-//! a [`Compactor`]. It never spawns tasks; parallel tool calls are polled
+//! [`Log`], `Model`, `Tools`, [`Effects`], [`Sanitizer`], and optionally
+//! a `Compactor`. It never spawns tasks; parallel tool calls are polled
 //! concurrently inside [`Engine::run`].
 //!
 //! ```text
@@ -21,6 +21,14 @@
 
 #[cfg(test)]
 extern crate self as dex_loop;
+
+/// The fakes `tests/support` defines, compiled once for every unit-test
+/// module that drives the engine (one `#[path]` include per crate; two trip
+/// clippy's `duplicate_mod`).
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/support/mod.rs"]
+mod test_support;
 
 #[path = "execution/arguments.rs"]
 pub mod arguments;
@@ -81,23 +89,29 @@ pub use content_policy::{
     ContentPolicyViolation, evaluate_content_policy,
 };
 pub use context::{
-    AttachmentInput, Context, Entry, MAX_CONTEXT_ATTACHMENTS, Message, TOOL_EVIDENCE_LIMIT,
-    ToolEvidence, TurnOutput,
+    AttachmentInput, Context, Entry, MAX_CONTEXT_ATTACHMENTS, Message, POLICY_BLOCKED,
+    TOOL_EVIDENCE_LIMIT, ToolEvidence, TurnOutput, is_policy_blocked,
 };
 pub use engine::{
-    ACT, CODEMODE, CUT_OFF_NOTICE, DEFAULT_TOOL_CALL_DEADLINE, Engine, Exit, FinalCheck,
-    FinalReply, IDLE_SCRIPTS_NOTICE, RUN_REFERENCE, TOOLS_CALL, TOOLS_SEARCH, plan_digest,
-    run_reference, validate_args,
+    ACT, ANSWER_UNSUPPORTED_LINE, CODEMODE, CUT_OFF_NOTICE, DEFAULT_TOOL_CALL_DEADLINE, Engine,
+    Exit, FinalCheck, FinalReply, IDLE_SCRIPTS_NOTICE, RUN_REFERENCE, Reflection, TOOLS_CALL,
+    TOOLS_SEARCH, TurnPhase, plan_digest, rejection_code, run_reference, validate_args,
 };
 pub use event::{
     AUTO_APPROVER, ActionConfirmation, AnswerClaim, ApprovalId, ApprovalMode, ArtifactRef,
     AttemptNext, CONNECT_POSTHOG_TOOL, CallId, ClaimSource, ClientToolSpec, ConfirmationDecision,
-    Cursor, ErrorClass, ErrorCode, Event, HEADLESS_AUTO_APPROVER, InteractionMode, MessageId,
-    Outcome, Output, OutputRef, POSTHOG_SETUP_COMPLETE, PrincipalId, ProposedCall,
-    ProviderReasoning, QuestionPurpose, ReceiptId, RichBlocks, ServedBy, StepTiming,
-    ThreadContextProfile, ThreadId, ToolName, ToolResult, TurnId, Usage, args_digest,
+    Cursor, ErrorClass, ErrorCode, Event, FinishReason, GatewayAttemptFailure, GatewayDependency,
+    GatewayRetryDisposition, HEADLESS_AUTO_APPROVER, InteractionMode, MessageId, Outcome, Output,
+    OutputRef, POSTHOG_SETUP_COMPLETE, PrincipalId, ProposedCall, ProviderReasoning,
+    QuestionPurpose, ReceiptId, RichAction, RichBlocks, ServedBy, SpecialistConnection,
+    SpecialistProfile, StepTiming, ThreadContextProfile, ThreadId, ToolName, ToolResult, TurnId,
+    Usage, args_digest,
 };
-pub use event::{COMPACTION_EVIDENCE_VERSION, posthog_setup_event_id};
+pub use event::{
+    COMPACTION_EVIDENCE_VERSION, POSTHOG_PAGEVIEWS_TOOL, POSTHOG_RESULT_PREFIX,
+    PosthogPageviewQuestion, action_answer_event_id, posthog_query_event_id,
+    posthog_setup_event_id,
+};
 pub use managed_inference_contract::ManagedInferenceProviderBinding;
 pub use page::{
     PageAdmission, PageCollection, PageContext, PageFilter, PageRead, PageRecord, is_record_id,
@@ -106,6 +120,7 @@ pub use ports::{
     ActOperation, Claim, Effects, ExecutorKind, Fenced, GovernanceClass, Log, Model, ModelChunk,
     ModelError, RequestSize, ToolSpec, ToolWrapper, Tools, Verdict, WrapperRoute, model_tool_name,
 };
+pub use posthog_read_contract::ReadFailure as PosthogReadFailure;
 pub use recap::{RECAP_HISTORY_BYTES, RECAP_REPLY_BYTES, recap_after_turn};
 pub use rehydrate::rehydrate;
 pub use sanitize::{DeltaFilter, Lexicon, LexiconFilter, Sanitizer};
@@ -121,7 +136,7 @@ pub use codemode_output::validate_codemode_blocks;
 
 #[path = "context/grc_context.rs"]
 mod grc_context;
-pub use grc_context::{GRC_CONTEXT_BYTES, GRC_GRAPH_TOOL_NAME};
+pub use grc_context::{GRC_CONTEXT_BYTES, GRC_GRAPH_TOOL_NAME, GrcGraphArguments};
 
 #[path = "context/context_pocket.rs"]
 mod context_pocket;

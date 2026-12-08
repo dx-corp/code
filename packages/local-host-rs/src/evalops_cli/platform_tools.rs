@@ -26,7 +26,7 @@ use protocol::{
 };
 
 pub(super) const SERVER_NAME: &str = "evalops-platform";
-pub(super) const SERVER_DISPLAY_NAME: &str = "EvalOps Platform ToolExecution";
+pub(super) const SERVER_DISPLAY_NAME: &str = "Deixic Platform ToolExecution";
 pub(super) const TOOL_NAME: &str = "computer_shell";
 pub(super) const PLATFORM_TOOL_NAME: &str = "computer.shell";
 pub(super) const PLATFORM_TOOL_NAMESPACE: &str = "computer";
@@ -138,7 +138,7 @@ fn help_text() -> &'static str {
     "deixic-code evalops platform-tools\n\
   maestro evalops platform-tools configure [--rotate-key]\n\
       Authorize exact ToolExecution scopes, provision a least-privilege key,\n\
-      and install the user-scoped EvalOps Platform MCP server.\n\
+      and install the user-scoped Deixic Platform MCP server.\n\
   maestro evalops platform-tools serve\n\
       Run the stdio MCP server (normally started by Maestro).\n\
   maestro evalops platform-tools pending\n\

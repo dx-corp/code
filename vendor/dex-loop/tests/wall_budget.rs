@@ -105,6 +105,7 @@ async fn an_interrupt_still_wins_a_race_with_the_wall_deadline() {
     tokio::task::yield_now().await;
     log.host_append(Event::Interrupt {
         principal: PrincipalId::new("alice"),
+        turn: None,
     });
     cancel.cancel();
 

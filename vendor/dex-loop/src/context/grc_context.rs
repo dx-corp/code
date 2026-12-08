@@ -1,27 +1,99 @@
 //! Retained GRC context admission. Until compaction preserves exact revision and
 //! permission pins, a summary cannot reopen this budget. Reservations come from
 //! the actual transcript, including every call in a parallel proposed step.
-use crate::{Context, Message, Output, ProposedCall, ToolResult};
+use crate::{CallId, Context, Message, Outcome, Output, ProposedCall, ToolResult};
+use std::collections::HashSet;
 
 pub const GRC_GRAPH_TOOL_NAME: &str = "grc.graph";
 pub const GRC_CONTEXT_BYTES: usize = 12_000;
 pub const GRC_RESULT_BYTES: usize = 4_000;
-const STOP: &str = "not executed: GRC context is partial; retained context cannot admit another graph read. Continue in a fresh bounded context with owner revision and permission checks.";
+pub(crate) const STOP: &str = "not executed: GRC context is partial; retained context cannot admit another graph read. Continue in a fresh bounded context with owner revision and permission checks.";
 
-pub(crate) fn admission(ctx: &Context, call: &ProposedCall) -> Result<(), &'static str> {
-    admission_messages(ctx.history().iter().map(|e| &e.message), call)
+/// The arguments a graph read must meet before it can reserve owner access.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GrcGraphArguments {
+    pub root_id: String,
+    #[serde(default = "default_depth")]
+    pub depth: u32,
+    #[serde(default = "default_nodes")]
+    pub max_nodes: u32,
+    #[serde(default = "default_edges")]
+    pub max_edges: u32,
 }
+fn default_depth() -> u32 {
+    1
+}
+fn default_nodes() -> u32 {
+    50
+}
+fn default_edges() -> u32 {
+    100
+}
+
+impl GrcGraphArguments {
+    pub fn parse(value: &serde_json::Value) -> Result<Self, String> {
+        // The parser's message names the field at fault and the fields accepted.
+        let args = <Self as serde::Deserialize>::deserialize(value).map_err(|error| {
+            format!("GRC read arguments are invalid: {error}. Historical selectors are unsupported")
+        })?;
+        let out_of_bounds = if args.root_id.trim().is_empty() || args.root_id.len() > 256 {
+            Some("root_id must be 1 to 256 bytes")
+        } else if args.depth > 2 {
+            Some("depth must be at most 2")
+        } else if !(1..=50).contains(&args.max_nodes) {
+            Some("max_nodes must be 1 to 50")
+        } else if !(1..=100).contains(&args.max_edges) {
+            Some("max_edges must be 1 to 100")
+        } else {
+            None
+        };
+        if let Some(bound) = out_of_bounds {
+            return Err(format!("GRC read exceeds its graph bounds: {bound}"));
+        }
+        Ok(args)
+    }
+}
+
+/// Whether `call`, a graph read the model proposed directly, is the one read
+/// this context retains. A read a script already started spends it too.
+pub(crate) fn admission(ctx: &Context, call: &ProposedCall) -> Result<(), &'static str> {
+    if ctx.grc_script_read().is_some() {
+        return Err(STOP);
+    }
+    admission_messages(ctx.history().iter().map(|e| &e.message), Some(&call.id))
+}
+
+/// The same limit for a graph read a script makes: admitted only when no
+/// valid direct read was proposed or retained, the context was never summarised,
+/// and no other script read started. The same call may be admitted again, as
+/// a resumed direct read is.
+pub(crate) fn script_admission(ctx: &Context, call: &ProposedCall) -> Result<(), &'static str> {
+    if ctx.grc_script_read().is_some_and(|read| read != &call.id) {
+        return Err(STOP);
+    }
+    admission_messages(ctx.history().iter().map(|e| &e.message), None)
+}
+
 fn admission_messages<'a>(
     history: impl Iterator<Item = &'a Message>,
-    call: &ProposedCall,
+    direct: Option<&CallId>,
 ) -> Result<(), &'static str> {
+    // An invalid proposal never reaches the owner. Its rejection still occupies
+    // transcript bytes, and any successful or unpaired result counts as a read.
+    let mut invalid = HashSet::new();
     let mut first = None;
     let mut retained = 0usize;
     for message in history {
         match message {
             Message::Summary { .. } => return Err(STOP),
-            Message::Tool { call, name, .. } if name.as_str() == GRC_GRAPH_TOOL_NAME => {
-                if first.is_none() {
+            Message::Tool {
+                call,
+                name,
+                outcome,
+                ..
+            } if name.as_str() == GRC_GRAPH_TOOL_NAME => {
+                if first.is_none() && (*outcome != Outcome::Failed || !invalid.remove(call)) {
                     first = Some(call);
                 }
                 retained = retained.saturating_add(message.size());
@@ -29,14 +101,18 @@ fn admission_messages<'a>(
             Message::Assistant { calls, .. } => {
                 for proposed in calls {
                     if proposed.tool.as_str() == GRC_GRAPH_TOOL_NAME && first.is_none() {
-                        first = Some(&proposed.id);
+                        if GrcGraphArguments::parse(&proposed.args).is_ok() {
+                            first = Some(&proposed.id);
+                        } else {
+                            invalid.insert(&proposed.id);
+                        }
                     }
                 }
             }
             _ => {}
         }
     }
-    if first == Some(&call.id) && retained.saturating_add(GRC_RESULT_BYTES) <= GRC_CONTEXT_BYTES {
+    if first == direct && retained.saturating_add(GRC_RESULT_BYTES) <= GRC_CONTEXT_BYTES {
         Ok(())
     } else {
         Err(STOP)
@@ -72,12 +148,12 @@ pub(crate) fn finish(ctx: &Context, call: &ProposedCall, result: ToolResult) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CallId, Outcome, PrincipalId, ToolName};
+    use crate::{PrincipalId, ToolName};
     fn call(id: &str) -> ProposedCall {
         ProposedCall::new(
             CallId::new(id),
             ToolName::new(GRC_GRAPH_TOOL_NAME),
-            serde_json::json!({}),
+            serde_json::json!({"root_id": id}),
             PrincipalId::new("alice"),
         )
     }
@@ -94,9 +170,9 @@ mod tests {
         let a = call("a");
         let b = call("b");
         let history = [proposed(vec![a.clone(), b.clone()])];
-        assert!(admission_messages(history.iter(), &a).is_ok());
-        assert!(admission_messages(history.iter(), &b).is_err());
-        assert!(admission_messages(history.iter(), &a).is_ok());
+        assert!(admission_messages(history.iter(), Some(&a.id)).is_ok());
+        assert!(admission_messages(history.iter(), Some(&b.id)).is_err());
+        assert!(admission_messages(history.iter(), Some(&a.id)).is_ok());
     }
     #[test]
     fn oversized_or_referenced_result_cannot_enter_transcript() {
@@ -124,6 +200,24 @@ mod tests {
         );
     }
     #[test]
+    fn rejected_arguments_still_count_toward_the_retained_byte_limit() {
+        let mut invalid = call("bad");
+        invalid.args = serde_json::json!({"depth": 3});
+        let good = call("fixed");
+        let history = [
+            proposed(vec![invalid.clone()]),
+            Message::Tool {
+                call: invalid.id,
+                name: invalid.tool,
+                outcome: Outcome::Failed,
+                output: Output::Text("x".repeat(GRC_CONTEXT_BYTES)),
+            },
+            proposed(vec![good.clone()]),
+        ];
+        assert!(admission_messages(history.iter(), Some(&good.id)).is_err());
+    }
+
+    #[test]
     fn actual_retained_result_and_compaction_do_not_reset_admission() {
         let b = call("b");
         let history = [
@@ -135,13 +229,13 @@ mod tests {
             },
             proposed(vec![b.clone()]),
         ];
-        assert!(admission_messages(history.iter(), &b).is_err());
+        assert!(admission_messages(history.iter(), Some(&b.id)).is_err());
         let compacted = [
             Message::Summary {
                 text: "previous work".into(),
             },
             proposed(vec![b.clone()]),
         ];
-        assert!(admission_messages(compacted.iter(), &b).is_err());
+        assert!(admission_messages(compacted.iter(), Some(&b.id)).is_err());
     }
 }

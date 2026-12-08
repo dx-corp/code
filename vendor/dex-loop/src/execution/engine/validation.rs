@@ -61,6 +61,9 @@ pub fn validate_args(spec: &ToolSpec, args: &serde_json::Value) -> Result<(), St
         .map(|error| argument_correction(&error))
         .collect();
     if corrections.is_empty() {
+        if spec.name.as_str() == crate::GRC_GRAPH_TOOL_NAME {
+            crate::GrcGraphArguments::parse(args)?;
+        }
         return Ok(());
     }
     Err(format!("invalid arguments: {}", corrections.join("; ")))

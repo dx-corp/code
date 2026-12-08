@@ -273,6 +273,13 @@ def render_png(screen, output, font, size=18, cursor=None):
                         draw.line(
                             (center, edges[leg]), fill=fg, width=max(1, size // 16)
                         )
+            elif cell.data in ("▀", "▄", "█"):
+                # Blocks carry the pixel sprites. Terminals fill the cell or
+                # exactly half of it; a font glyph leaves seams between rows.
+                half = cell_height // 2
+                top = y + half if cell.data == "▄" else y
+                bottom = y + half - 1 if cell.data == "▀" else y + cell_height - 1
+                draw.rectangle((x, top, x + cell_width - 1, bottom), fill=fg)
             elif len(cell.data) == 1 and 0x2800 <= ord(cell.data) <= 0x28FF:
                 # Braille is used by the native welcome art. Draw its actual dot
                 # pattern because common macOS monospace fonts lack these glyphs.

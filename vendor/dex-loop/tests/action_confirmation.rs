@@ -137,7 +137,7 @@ async fn verify_wrapped_resolution(through_act: bool) {
     let model = support::FakeModel::new(steps);
     let mut operation = support::write_tool(OPERATION);
     operation.core = false;
-    operation.governance = GovernanceClass::Approval;
+    operation.governance = GovernanceClass::Guardian;
     operation.schema = json!({
         "type": "object",
         "additionalProperties": false,
@@ -382,6 +382,7 @@ fn events(decision: ConfirmationDecision, principal: &str) -> Vec<(Cursor, Event
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,
+            specialist_profile: None,
             asker: None,
         },
         Event::ModelStepCompleted {
@@ -402,6 +403,7 @@ fn events(decision: ConfirmationDecision, principal: &str) -> Vec<(Cursor, Event
         },
         Event::Question {
             call: CallId::new("question-1"),
+            choices: Vec::new(),
             text: "Confirm sending the exact message?".into(),
             purpose: None,
             confirmation: Some(ActionConfirmation {
@@ -467,6 +469,7 @@ fn action_record_capacity_expires_old_references_without_summary_authority() {
             &mut ctx,
             Event::Question {
                 call: question.clone(),
+                choices: Vec::new(),
                 text: "Exact action".into(),
                 purpose: None,
                 confirmation: Some(ActionConfirmation {

@@ -30,6 +30,14 @@
       "source": "https://docs.x.ai/docs/guides/reasoning"
     }
   ],
+  "vendor_additions": [
+    {
+      "list": "embedding_models",
+      "id": "text-embedding-005",
+      "provider": "google",
+      "source": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+    }
+  ],
   "models": [
     {
       "id": "claude-fable-5",
@@ -13320,6 +13328,116 @@
           "output": 4,
           "cache_read": 0.4
         }
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "models.dev"
+      }
+    }
+  ],
+  "embedding_models": [
+    {
+      "id": "gemini-embedding-001",
+      "name": "Gemini Embedding 001",
+      "provider": "google",
+      "context_tokens": 2048,
+      "input_modalities": [
+        "text"
+      ],
+      "cost": {
+        "input": 0.15,
+        "output": 0
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "models.dev"
+      }
+    },
+    {
+      "id": "gemini-embedding-2",
+      "name": "Gemini Embedding 2",
+      "provider": "google",
+      "context_tokens": 8192,
+      "input_modalities": [
+        "text",
+        "image",
+        "audio",
+        "video",
+        "pdf"
+      ],
+      "cost": {
+        "input": 0.2,
+        "output": 0,
+        "input_audio": 6.5
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "models.dev"
+      }
+    },
+    {
+      "id": "text-embedding-005",
+      "name": "Text Embedding 005",
+      "provider": "google",
+      "context_tokens": 2048,
+      "input_modalities": [
+        "text"
+      ],
+      "cost": {
+        "input": 0,
+        "output": 0,
+        "input_per_million_characters": 0.025
+      },
+      "verification": {
+        "state": "verified",
+        "source": "https://cloud.google.com/vertex-ai/generative-ai/pricing"
+      }
+    },
+    {
+      "id": "text-embedding-3-large",
+      "name": "text-embedding-3-large",
+      "provider": "openai",
+      "context_tokens": 8191,
+      "input_modalities": [
+        "text"
+      ],
+      "cost": {
+        "input": 0.13,
+        "output": 0
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "models.dev"
+      }
+    },
+    {
+      "id": "text-embedding-3-small",
+      "name": "text-embedding-3-small",
+      "provider": "openai",
+      "context_tokens": 8191,
+      "input_modalities": [
+        "text"
+      ],
+      "cost": {
+        "input": 0.02,
+        "output": 0
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "models.dev"
+      }
+    },
+    {
+      "id": "text-embedding-ada-002",
+      "name": "text-embedding-ada-002",
+      "provider": "openai",
+      "context_tokens": 8192,
+      "input_modalities": [
+        "text"
+      ],
+      "cost": {
+        "input": 0.1,
+        "output": 0
       },
       "verification": {
         "state": "catalog",

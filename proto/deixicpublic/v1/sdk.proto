@@ -1413,7 +1413,37 @@ message GetAuditRequestItemRequest {
   string workspace_id = 2;
   string audit_id = 3;
   string item_id = 4;
+  // Include activity for an item bound to an evidence request.
+  bool include_activity = 5;
 }
 message GetAuditRequestItemResponse {
   AuditRequestItem request = 1;
+  // Present when activity was requested and the item is bound to a request.
+  AuditRequestActivity activity = 2;
+}
+
+message AuditRequestActivity {
+  repeated AuditRequestChange changes = 1;
+  repeated AuditRequestEvidenceReview reviews = 2;
+  // True if retained changes, reviews, or the evidence page were truncated.
+  bool truncated = 3;
+}
+
+message AuditRequestChange {
+  int64 revision = 1;
+  string changed_at = 2;
+  string changed_by = 3;
+  // Empty when the edit left the request's status unchanged.
+  string status = 4;
+}
+
+message AuditRequestEvidenceReview {
+  string review_id = 1;
+  string submission_id = 2;
+  string verdict = 3;
+  string note = 4;
+  string reviewed_by = 5;
+  string reviewed_at = 6;
+  bool current = 7;
+  bool sealed_evidence = 8;
 }

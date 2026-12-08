@@ -218,7 +218,7 @@ pub(crate) fn a2a_platform_registration_requires_explicit_workspace_binding() {
     let config = Config::from_env();
     let error = resolve_a2a_platform_registration_config(&config)
         .expect_err("registration must fail closed without workspace scope");
-    assert!(error.contains("EvalOps workspace id"), "{error}");
+    assert!(error.contains("Deixic workspace id"), "{error}");
     assert!(error.contains("MAESTRO_A2A_PLATFORM_REGISTER=0"), "{error}");
 
     restore_env(snapshot);

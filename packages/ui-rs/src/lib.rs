@@ -43,6 +43,7 @@ pub mod loader;
 pub mod notification_queue;
 pub mod pager;
 pub mod paste_burst;
+pub mod pixel_art;
 pub mod render_utils;
 pub mod resize_handler;
 pub mod scroll_state;

@@ -19,6 +19,14 @@ use serde_json::Value;
 use unicode_width::UnicodeWidthStr;
 
 const PLOT_HEIGHT: u16 = 2;
+
+/// Interface copy the chart summary renders, translated at render time. Tests
+/// read these instead of repeating the labels.
+pub const LAST_LABEL: &str = "Last";
+pub const CHANGE_LABEL: &str = "Change";
+pub const TIMESTAMPS_TEMPLATE: &str = "{0} timestamps";
+/// Prefix of a negative change (a minus sign, not a hyphen).
+pub const NEGATIVE_SIGN: &str = "\u{2212}";
 const F64_EXACT_INTEGER_LIMIT: f64 = (1_u64 << 53) as f64;
 
 #[derive(Debug)]
@@ -190,7 +198,7 @@ impl AutoChart {
         ));
         let timestamps = format!(
             " · {}",
-            localization::format("{0} timestamps", &[self.axis.len().to_string()])
+            localization::format(TIMESTAMPS_TEMPLATE, &[self.axis.len().to_string()])
         );
         let scales = if self.plotted().len() > 1 {
             format!(" · {}", localization::tr("independent scales"))
@@ -230,7 +238,7 @@ impl Series {
             ),
         ]);
         let latest = self.values.last().copied().flatten();
-        let last_label = format!("  {} ", localization::tr("Last"));
+        let last_label = format!("  {} ", localization::tr(LAST_LABEL));
         let last_value = latest.map_or_else(|| "—".to_string(), format_number);
         let last_width = last_label.width() + last_value.width();
         if label.width().min(12) + last_width > width {
@@ -277,12 +285,12 @@ impl Series {
         }
         let sign = match change {
             number if number > 0.0 => "+",
-            number if number < 0.0 => "−",
+            number if number < 0.0 => NEGATIVE_SIGN,
             _ => "",
         };
         format!(
             "  {} {sign}{}",
-            localization::tr("Change"),
+            localization::tr(CHANGE_LABEL),
             format_change(change.abs()),
         )
     }
@@ -603,6 +611,52 @@ mod tests {
         assert!(
             AutoChart::from_result(text, Some(&json!({"structuredContent": conflicting})))
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn auto_chart_keeps_completed_metrics_when_a_sparse_metric_follows_the_plotted_ones() {
+        // MAX_SERIES completed metrics, then a sparse one: the display cap
+        // must not drop the sparse metric before reconciliation counts it.
+        let names: Vec<_> = (0..=MAX_SERIES).map(|index| format!("m{index}")).collect();
+        let row = |date: &str, cells: &dyn Fn(usize) -> String| {
+            let cells: Vec<_> = (0..=MAX_SERIES).map(cells).collect();
+            format!("{date}|{}", cells.join("|"))
+        };
+        let sparse = |index: usize| index == MAX_SERIES;
+        let text = format!(
+            "Date|{}\n{}\n{}\n{}\n\n\
+             Note: rows marked \"(partial)\" cover an interval that is still in progress. Timezone: UTC.",
+            names.join("|"),
+            row("2026-11-16", &|i| if sparse(i) {
+                "(null)".into()
+            } else {
+                "4".into()
+            }),
+            row("2026-11-17", &|i| (10 + i).to_string()),
+            row("2026-11-18 (partial)", &|_| "1".into()),
+        );
+        let results: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let first = if sparse(index) { json!(null) } else { json!(4) };
+                json!({
+                    "label": name,
+                    "days": ["2026-11-16", "2026-11-17", "2026-11-18"],
+                    "data": [first, 10 + index, 1]
+                })
+            })
+            .collect();
+        let details = json!({"structuredContent": {"results": results}});
+        let chart = AutoChart::from_result(&text, Some(&details)).unwrap();
+        assert_eq!(chart.series.len(), MAX_SERIES);
+        assert_eq!(chart.omitted_series(), 0);
+        assert!(
+            chart
+                .series
+                .iter()
+                .all(|series| series.name != names[MAX_SERIES])
         );
     }
 

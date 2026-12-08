@@ -23,12 +23,28 @@ pub trait DeltaFilter: Send {
 /// Replaces forbidden terms (internal tool names, product and host names)
 /// with customer-safe replacements, ASCII case-insensitively, holding back at
 /// most one term's length of text. The host builds it from the registry
-/// (tool name to label) and its fixed lexicon. Linear in text length times
-/// lexicon size; a host with a large lexicon can supply an automaton instead.
+/// (tool name to label), the owner reads and writes Dex can name, and its
+/// fixed lexicon. Each position is tried only against the terms that start
+/// with its byte, so the cost grows with text length times the terms sharing
+/// a first letter, not the whole lexicon.
 #[derive(Clone, Debug, Default)]
 pub struct Lexicon {
-    /// Longest term first, so the longest match wins.
-    terms: Arc<[(String, String)]>,
+    terms: Arc<Terms>,
+}
+
+#[derive(Debug, Default)]
+struct Terms {
+    /// For each ASCII-lowercased first byte, its terms longest first, so the
+    /// longest match wins.
+    by_first: Vec<Vec<(String, String)>>,
+}
+
+impl Terms {
+    fn starting_with(&self, byte: u8) -> &[(String, String)] {
+        self.by_first
+            .get(usize::from(byte.to_ascii_lowercase()))
+            .map_or(&[], Vec::as_slice)
+    }
 }
 
 impl Lexicon {
@@ -43,8 +59,13 @@ impl Lexicon {
             .filter(|(term, _)| !term.is_empty())
             .collect();
         terms.sort_by_key(|(term, _)| std::cmp::Reverse(term.len()));
+        let mut by_first: Vec<Vec<(String, String)>> = vec![Vec::new(); 256];
+        for (term, replacement) in terms {
+            by_first[usize::from(term.as_bytes()[0].to_ascii_lowercase())]
+                .push((term, replacement));
+        }
         Self {
-            terms: terms.into(),
+            terms: Arc::new(Terms { by_first }),
         }
     }
 }
@@ -63,7 +84,7 @@ impl Sanitizer for Lexicon {
 /// The per-call state of a `Lexicon`.
 #[derive(Debug)]
 pub struct LexiconFilter {
-    terms: Arc<[(String, String)]>,
+    terms: Arc<Terms>,
     held: String,
 }
 
@@ -85,12 +106,13 @@ impl DeltaFilter for LexiconFilter {
 /// Emits `buf` with terms replaced. Unless `eof`, stops at the first position
 /// where more text could still complete a term, and returns how many bytes it
 /// consumed.
-fn scan(terms: &[(String, String)], buf: &str, eof: bool) -> (String, usize) {
+fn scan(terms: &Terms, buf: &str, eof: bool) -> (String, usize) {
     let bytes = buf.as_bytes();
     let mut out = String::with_capacity(buf.len());
     let mut at = 0;
     while at < bytes.len() {
         let rest = &bytes[at..];
+        let terms = terms.starting_with(rest[0]);
         let could_grow = terms.iter().any(|(term, _)| {
             term.len() > rest.len() && term.as_bytes()[..rest.len()].eq_ignore_ascii_case(rest)
         });
@@ -160,6 +182,16 @@ mod tests {
         assert_eq!(filter.push("wiches!"), "the computeres!");
         assert_eq!(filter.push("héllo sa"), "héllo ");
         assert_eq!(filter.finish(), "sa");
+    }
+
+    #[test]
+    fn terms_match_whatever_case_they_start_with() {
+        let lexicon = Lexicon::new([("ListVendorEvents", "vendor events"), ("lists", "x")]);
+        assert_eq!(
+            run(&lexicon, &["via listvendorevents and LISTVENDOREVENTS"]),
+            "via vendor events and vendor events"
+        );
+        assert_eq!(run(&lexicon, &["Lists"]), "x");
     }
 
     #[test]

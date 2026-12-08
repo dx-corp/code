@@ -462,7 +462,7 @@ fn credential_mode_check(readiness: &Result<crate::credential_mode::DetectedMode
                 "credential_mode",
                 CheckStatus::Pass,
                 format!(
-                    "platform: org {} via EvalOps identity",
+                    "platform: org {} via Deixic identity",
                     session.organization_id
                 ),
                 session.email.clone(),
@@ -491,7 +491,7 @@ fn credential_mode_check(readiness: &Result<crate::credential_mode::DetectedMode
             check(
                 "credential_mode",
                 CheckStatus::Fail,
-                "EvalOps Identity is required",
+                crate::credential_mode::IDENTITY_REQUIRED_SUMMARY,
                 Some(error.to_string()),
                 false,
             )
@@ -1555,7 +1555,7 @@ mod tests {
     #[tokio::test]
     async fn offline_report_is_typed_and_skips_live_network() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let report = build_report(Some("openai/gpt-4o"), false, temp.path()).await;
+        let report = build_report(Some("openai/gpt-5.4-mini"), false, temp.path()).await;
         assert_eq!(report.schema_version, REPORT_SCHEMA_VERSION);
         assert!(report.selected_model.catalog.is_some());
         assert_eq!(
@@ -1880,7 +1880,7 @@ mod tests {
     #[tokio::test]
     async fn provider_model_mismatch_fails_report() {
         let temp = tempfile::tempdir().expect("tempdir");
-        let report = build_report(Some("anthropic/gpt-4o"), false, temp.path()).await;
+        let report = build_report(Some("anthropic/gpt-5.4-mini"), false, temp.path()).await;
         assert!(!report.ok);
         assert_eq!(report_exit_code(&report), 1);
         assert!(

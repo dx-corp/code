@@ -2,7 +2,7 @@
 
 Updated: 2026-08-17
 
-Audience: operators deploying Deixic Code against EvalOps Platform, or locally with
+Audience: operators deploying Deixic Code against Deixic Platform, or locally with
 bring-your-own-key (BYOK) provider credentials.
 
 Nav: [Docs index](README.md) · [Safety](SAFETY.md) · [Threat model](THREAT_MODEL.md)
@@ -37,7 +37,7 @@ maestro setup
 
 The command offers two ways to start:
 
-1. Sign in to EvalOps (`maestro evalops login` or `maestro setup --platform`)
+1. Sign in to Deixic (`maestro evalops login` or `maestro setup --platform`)
 2. Use your own API key (`maestro connections add` or `maestro setup --byok`)
 
 After managed Identity sign-in, interactive setup offers three optional personal

@@ -203,3 +203,16 @@ The current `zip-9-0-5-provenance.json` and `calamine-zip905-provenance.json`
 pin the security upgrade and regenerated Bazel metadata. Historical profile
 declarations and Zip 9.0.3 fixture source remain available for migration tests;
 current consumers use Zip 9.0.5.
+
+### Buffa JSON numbers
+
+The Rust workspace enables `serde_json/arbitrary_precision` so compliance
+rules can compare long decimals exactly. Buffa 0.8.1's JSON visitors reject
+decimal and exponent literals carried by that feature. Protobuf `Value`
+also reads them as objects. [Upstream issue](https://github.com/anthropics/buffa/issues/482)
+
+The two patches use Serde JSON to decode that representation and preserve
+Protobuf's numeric types, including inside objects and lists. Cargo uses the
+patched sources in the Rust and business-objects integration workspaces.
+Bazel applies the same patches to the published archives. The archive and
+patch hashes are in `buffa-json-number-provenance.json`.

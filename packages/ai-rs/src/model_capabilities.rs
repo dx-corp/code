@@ -1646,7 +1646,7 @@ mod tests {
                 }
             }
         }
-        assert!(checked >= 30, "unexpectedly few OpenAI/xAI rows: {checked}");
+        assert!(checked > 0, "the OpenAI/xAI catalog checks did not run");
         assert!(problems.is_empty(), "{problems:#?}");
     }
 

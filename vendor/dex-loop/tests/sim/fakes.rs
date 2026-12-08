@@ -584,7 +584,9 @@ impl Tools for SimTools {
             return Verdict::Deny("policy changed while this call was pending".into());
         }
         match self.spec(&call.tool) {
-            Some(spec) if spec.governance == dex_loop::GovernanceClass::Approval => {
+            // Models a customer policy that asks for approval on every
+            // reviewed mutation; the engine grants it at once.
+            Some(spec) if spec.governance == dex_loop::GovernanceClass::Guardian => {
                 Verdict::NeedsApproval {
                     approval: dex_loop::ApprovalId::new(format!("approval-{}", call.id)),
                     summary: format!("Approve {}", spec.label),

@@ -58,7 +58,7 @@ Queue modes: `/queue mode [steer|followup] <one|all>`.
 
 | Command | Description |
 |---------|-------------|
-| `/setup` | First-run modal: EvalOps browser login, or a local provider API key (OpenRouter, Anthropic, OpenAI, Google, xAI). Completing setup starts the agent. |
+| `/setup` | First-run modal: Deixic browser login, or a local provider API key (OpenRouter, Anthropic, OpenAI, Google, xAI). Completing setup starts the agent. |
 | `/init [--force]` | Write `AGENTS.md` in the current workspace (same scaffold as `maestro agents init`). If the file already exists, prints a preview; `--force` overwrites and, on first create, submits a draft prompt. |
 
 ---

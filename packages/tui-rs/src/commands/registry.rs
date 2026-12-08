@@ -2675,7 +2675,7 @@ fn build_builtin_registry() -> CommandRegistry {
     registry.register(
         Command::new(
             "setup",
-            maestro_ui::localization::tr("Sign in to EvalOps or add a local API key"),
+            maestro_ui::localization::tr("Sign in to Deixic or add a local API key"),
             CommandCategory::Config,
             Box::new(|_| Ok(CommandOutput::OpenModal(ModalType::Setup))),
         )

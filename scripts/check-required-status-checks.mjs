@@ -261,6 +261,16 @@ function parseTriggers(section) {
 	return events;
 }
 
+// `inputs` exists only on workflow_dispatch, so a name expression that reads
+// only inputs and falls back to '' renders as nothing on every other event:
+// `platform-ci${{ inputs.units != '' && ' (units dispatch)' || '' }}` reports
+// `platform-ci` on pull_request, merge_group and push.
+const DISPATCH_ONLY_NAME_SUFFIX = /\$\{\{\s*inputs\.[^{}]*\|\|\s*''\s*\}\}/gu;
+
+export function eventDisplayName(name) {
+	return name.replace(DISPATCH_ONLY_NAME_SUFFIX, "").trim();
+}
+
 /** Map of job id -> display name (job `name:` override, falling back to id). */
 function parseJobs(section) {
 	const jobs = new Map();
@@ -274,7 +284,7 @@ function parseJobs(section) {
 			if (childIndent === null) childIndent = indent;
 			if (indent === childIndent && !jobs.get(currentJob).name) {
 				const match = /^name\s*:\s*(.+)$/.exec(content);
-				if (match) jobs.get(currentJob).name = unquote(match[1]);
+				if (match) jobs.get(currentJob).name = eventDisplayName(unquote(match[1]));
 			}
 			continue;
 		}

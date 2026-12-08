@@ -95,7 +95,7 @@ pub fn is_installed(entry: &MarketplaceEntry, installed_names: &HashSet<String>)
 pub fn format_catalog(entries: &[MarketplaceEntry], installed_names: &HashSet<String>) -> String {
     let mut out = String::from(maestro_ui::localization::tr("## Plugin marketplace\n\n"));
     out.push_str(
-        maestro_ui::localization::tr("Trust tiers: **official** (EvalOps) · **curated** (reviewed third-party) · **community**.\n"),
+        maestro_ui::localization::tr("Trust tiers: **official** (Deixic) · **curated** (reviewed third-party) · **community**.\n"),
     );
     out.push_str(
         maestro_ui::localization::tr("Remote installs require `/plugins marketplace install <id> --trust` (except pure local paths).\n\n"),

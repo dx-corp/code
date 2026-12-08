@@ -116,7 +116,7 @@ where
 
     /// `tools.call`, naming the tool the model finds tools with.
     pub(super) fn call_spec(&self) -> ToolSpec {
-        call_spec(self.searcher(), self.tools.act())
+        call_spec(self.searcher())
     }
 
     pub(super) fn unknown_tool(&self, name: &ToolName) -> ToolResult {
@@ -134,26 +134,19 @@ where
 /// calls stayed named `tools.call`, every one refused before running). A
 /// call that names a catalog tool is recorded as that tool, so the ones
 /// still named `tools.call` are exactly the refusals: a name no catalog tool
-/// has (a declared wrapper, or a script's `tools.<name>` form), arguments
-/// that are not an object, or, with `act` on, a change.
-pub(super) fn call_description(searcher: &str, act: bool) -> String {
+/// has (a declared wrapper, or a script's `tools.<name>` form) or arguments
+/// that are not an object. A change runs here like any other tool: `act`'s
+/// preview is optional, never a gate.
+pub(super) fn call_description(searcher: &str) -> String {
     let run = model_tool_name(CODEMODE);
-    let changes = if act {
-        format!(
-            " A tool that changes something is refused here: preview it with {ACT}, then \
-             submit the plan."
-        )
-    } else {
-        String::new()
-    };
     format!(
         "Call a tool that {search} found and that is not one of your declared tools; \
                  request a declared tool directly. name: the tool's name exactly as the search \
                  result lists it, with no tools. prefix (tools.<name> exists only inside a {run} \
                  script); arguments: an object matching that tool's input_schema from the search \
-                 result, {{}} when it takes none. The call runs as that tool, with its own \
-                 authorization and receipt.{changes} An argument that does not fit the schema is \
-                 returned with the field and the reason; correct it and call again.",
+                 result, {{}} when it takes none. The call runs as that tool, reads and changes \
+                 alike, with its own authorization and receipt. An argument that does not fit the \
+                 schema is returned with the field and the reason; correct it and call again.",
         search = model_tool_name(searcher),
     )
 }
@@ -164,32 +157,26 @@ mod call_description_tests {
 
     /// The call of a found tool says, beside the call, each thing the engine
     /// refuses in it: a declared tool's name, the script-only `tools.<name>`
-    /// form, missing arguments and, where `act` is on, a change.
+    /// form and missing arguments. It never sends a change to `act`.
     #[test]
     fn the_found_tool_call_names_what_it_refuses() {
-        let plain = call_description("search", false);
+        let plain = call_description("search");
         for rule in [
             "Call a tool that search found and that is not one of your declared tools",
             "request a declared tool directly",
             "with no tools. prefix (tools.<name> exists only inside a run script)",
             "{} when it takes none",
+            "reads and changes alike",
         ] {
             assert!(plain.contains(rule), "lost {rule:?}: {plain}");
         }
         assert!(!plain.contains("preview it with"), "{plain}");
-        let with_act = call_description(TOOLS_SEARCH, true);
+        let named = call_description(TOOLS_SEARCH);
         assert!(
-            with_act.starts_with("Call a tool that tools_search found"),
-            "{with_act}"
-        );
-        assert!(
-            with_act.contains(
-                "A tool that changes something is refused here: preview it with act, then submit \
-                 the plan."
-            ),
-            "{with_act}"
+            named.starts_with("Call a tool that tools_search found"),
+            "{named}"
         );
         // Sent on every step: keep the whole description small.
-        assert!(with_act.len() / 4 <= 190, "{} bytes", with_act.len());
+        assert!(named.len() / 4 <= 190, "{} bytes", named.len());
     }
 }

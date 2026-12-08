@@ -16,14 +16,16 @@ import {
 	selectForEvent,
 } from "./select-maestro-ci-changes.mjs";
 
-const MONO_SETUP_JAVA_SHA = "77dd5b2ce225ea11469928ac317850245a74ae78";
+const MONO_SETUP_JAVA_SHA = "d1374f8ac74474200d16ef8ecee22c7ae7a51880";
 const PUBLIC_SETUP_JAVA_SHA = "de7274f081f381c8f8158605e0321c36c376e2e6";
 
-function expectedSetupJavaSha(testUrl) {
+function isMonoProductCheckout(testUrl) {
 	const pathSegments = fileURLToPath(testUrl).split(/[\\/]/);
-	return pathSegments.slice(-4, -1).join("/") === "products/maestro/scripts"
-		? MONO_SETUP_JAVA_SHA
-		: undefined;
+	return pathSegments.slice(-4, -1).join("/") === "products/maestro/scripts";
+}
+
+function expectedSetupJavaSha(testUrl) {
+	return isMonoProductCheckout(testUrl) ? MONO_SETUP_JAVA_SHA : undefined;
 }
 
 function assertSetupJavaConfiguration(workflowText, expectedSha) {
@@ -232,7 +234,7 @@ function readGitHubOutputs(path) {
 	);
 }
 
-test("coverage sends the CI profile to Nextest rather than test binaries", () => {
+test("coverage routes the CI profile to Nextest and retries only a corrupt profile merge", () => {
 	const root = mkdtempSync(join(tmpdir(), "maestro-coverage-routing-"));
 	try {
 		const bin = join(root, "bin");
@@ -246,18 +248,31 @@ if (args.join(' ') === 'nextest --version') { console.log('cargo-nextest 0.9.143
 fs.appendFileSync(process.env.COVERAGE_CALLS, JSON.stringify({args, target:process.env.CARGO_TARGET_DIR}) + '\\n');
 if (args[1] === 'nextest' && args.includes('--')) { console.error('Nextest received unsupported test-binary arguments'); process.exit(96); }
 if (args[1] === 'nextest' && args.includes('--ignore-run-fail') && args.includes('--no-fail-fast')) { console.error('--ignore-run-fail may not be used together with --no-fail-fast'); process.exit(97); }
+if (args[1] === 'nextest' && process.env.COVERAGE_FAILURE) {
+  if (process.env.COVERAGE_FAILURE === 'test') { console.error('test failed'); process.exit(42); }
+  const cleaned = fs.readFileSync(process.env.COVERAGE_CALLS, 'utf8').includes('--profraw-only');
+  if (!cleaned || process.env.COVERAGE_FAILURE === 'persistent') {
+    console.error('warning: test.profraw: invalid instrumentation profile data (file header is corrupt)');
+    console.error('error: failed to merge profile data: process exited with status 1');
+    process.exit(1);
+  }
+}
 `, { mode: 0o755 });
 		for (const tool of ["cargo-llvm-cov", "cargo-nextest"]) {
 			writeFileSync(join(bin, tool), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 		}
 		writeFileSync(join(bin, "timeout"), "#!/bin/sh\nshift\nshift\nshift\nexec \"$@\"\n", { mode: 0o755 });
-		const result = spawnSync("bash", [fileURLToPath(new URL("./run-ci-coverage.sh", import.meta.url))], {
-			cwd: root,
-			encoding: "utf8",
-			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, MAESTRO_CI_CACHE_ROOT: join(root, "cache"), COVERAGE_CALLS: calls },
-		});
+		function collect(failure = "") {
+			writeFileSync(calls, "");
+			const result = spawnSync("bash", [fileURLToPath(new URL("./run-ci-coverage.sh", import.meta.url))], {
+				cwd: root,
+				encoding: "utf8",
+				env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, MAESTRO_CI_CACHE_ROOT: join(root, "cache"), COVERAGE_CALLS: calls, COVERAGE_FAILURE: failure },
+			});
+			return { result, recorded: readFileSync(calls, "utf8").trim().split("\n").map(JSON.parse) };
+		}
+		const { result, recorded } = collect();
 		assert.equal(result.status, 0, result.stderr);
-		const recorded = readFileSync(calls, "utf8").trim().split("\n").map(JSON.parse);
 		const run = recorded[0];
 		assert.deepEqual(run.args.slice(0, 2), ["llvm-cov", "nextest"]);
 		assert.equal(run.args[run.args.indexOf("--profile") + 1], "ci");
@@ -270,6 +285,19 @@ if (args[1] === 'nextest' && args.includes('--ignore-run-fail') && args.includes
 			["llvm-cov", "report", "--summary-only"],
 			["llvm-cov", "report", "--lcov", "--output-path", "coverage-report/lcov.info"],
 		]);
+
+		const clean = { args: ["llvm-cov", "clean", "--profraw-only"], target: run.target };
+		const transient = collect("transient");
+		assert.equal(transient.result.status, 0, transient.result.stderr);
+		assert.deepEqual(transient.recorded, [run, clean, ...recorded]);
+
+		const persistent = collect("persistent");
+		assert.equal(persistent.result.status, 1);
+		assert.deepEqual(persistent.recorded, [run, clean, run]);
+
+		const unrelated = collect("test");
+		assert.equal(unrelated.result.status, 42);
+		assert.deepEqual(unrelated.recorded, [run]);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}
@@ -320,11 +348,18 @@ test("projected setup-java check accepts the retained public workflow pin", () =
 	}
 });
 
-test("maestro-ci concurrency is per ref and cancels in-progress PR runs", () => {
-	assert.match(
-		workflow,
-		/group: maestro-ci-\$\{\{ github\.event\.pull_request\.head\.repo\.full_name \|\| github\.repository \}\}-\$\{\{ github\.head_ref \|\| github\.ref \}\}/,
-	);
+test("maestro-ci concurrency uses its repository-owned group and cancels PR runs", () => {
+	if (isMonoProductCheckout(import.meta.url)) {
+		assert.match(
+			workflow,
+			/group: maestro-ci-\$\{\{ github\.event\.pull_request\.head\.repo\.full_name \|\| github\.repository \}\}-\$\{\{ github\.head_ref \|\| github\.ref \}\}/,
+		);
+	} else {
+		assert.match(
+			workflow,
+			/group: maestro-ci-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}/,
+		);
+	}
 	assert.match(
 		workflow,
 		/cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/,
