@@ -1132,8 +1132,12 @@ mod tests {
             )"#,
         );
         let continue_file = minimal_hook(0);
+        // Fuel is capped at WASM_FUEL_LIMIT, so the spinning hook runs out of
+        // fuel after a few milliseconds on a fast runner. The budget must end
+        // well before that, or the first hook fails on fuel with time left and
+        // the second hook runs.
         let mut executor = WasmHookExecutor::new()
-            .with_timeout(Duration::from_millis(10))
+            .with_timeout(Duration::from_micros(200))
             .with_fuel_limit(u64::MAX);
         executor
             .load_plugin_with_policy(
@@ -1193,7 +1197,7 @@ mod tests {
                 (func (export "alloc") (param i32) (result i32) (i32.const 1024))
                 (func (export "on_pre_tool_use") (param i32 i32) (result i32)
                     (loop
-                        drop (i32.const 1)
+                        (drop (i32.const 1))
                         br 0
                     )
                     unreachable
