@@ -304,15 +304,22 @@ pub fn run(path: &Path, args: &[String], cwd: &Path) -> std::io::Result<ExecOutp
 
 #[cfg(target_os = "linux")]
 fn spawn_exec(path: &Path, args: &[String], cwd: &Path) -> std::io::Result<std::process::Child> {
+    let mut command = Command::new(path);
+    command
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    retry_busy_executable(|| command.spawn())
+}
+
+#[cfg(target_os = "linux")]
+fn retry_busy_executable(
+    mut spawn: impl FnMut() -> std::io::Result<std::process::Child>,
+) -> std::io::Result<std::process::Child> {
     for retries in 0..=EXECUTABLE_BUSY_RETRIES {
-        match Command::new(path)
-            .args(args)
-            .current_dir(cwd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        {
+        match spawn() {
             Ok(child) => return Ok(child),
             Err(err)
                 if err.kind() == std::io::ErrorKind::ExecutableFileBusy
@@ -511,21 +518,30 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn run_retries_while_executable_is_temporarily_busy() {
+    fn retries_after_the_kernel_reports_a_busy_executable() {
         use std::fs::OpenOptions;
+        use std::io::ErrorKind;
 
         let tmp = tempfile::TempDir::new().unwrap();
         let script = write_script(tmp.path(), "busy", "#!/bin/sh\necho ready\n", true);
-        let writer = OpenOptions::new().write(true).open(&script).unwrap();
-        let release = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(25));
-            drop(writer);
-        });
-
-        let output = run(&script, &[], tmp.path()).unwrap();
-        release.join().unwrap();
-        assert_eq!(output.stdout.trim(), "ready");
-        assert_eq!(output.exit_code, Some(0));
+        let mut writer = Some(OpenOptions::new().write(true).open(&script).unwrap());
+        let mut command = Command::new(&script);
+        command.stdout(Stdio::piped());
+        let child = retry_busy_executable(|| {
+            let attempt = command.spawn();
+            if let Some(writer) = writer.take() {
+                assert_eq!(
+                    attempt.as_ref().unwrap_err().kind(),
+                    ErrorKind::ExecutableFileBusy
+                );
+                drop(writer);
+            }
+            attempt
+        })
+        .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "ready");
+        assert!(output.status.success());
     }
 
     #[cfg(unix)]
