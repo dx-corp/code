@@ -52,6 +52,8 @@ pub(crate) const REPEATED_CHANGE: &str = "already done: this turn made this exac
 const STALL_REPEATED_CHANGES: u32 = 2;
 // A public question permits 4096 characters, each at most four UTF-8 bytes.
 const MAX_ACTION_ARGUMENT_BYTES: usize = 16 * 1024;
+/// The longest owner-written confirmation question a preview may carry.
+const MAX_ACTION_QUESTION_CHARS: usize = 600;
 
 /// One message in the model's view of the thread.
 #[derive(Clone, Debug, PartialEq)]
@@ -321,6 +323,8 @@ pub struct Context {
     action_confirmations: Vec<(CallId, ActionConfirmation, ConfirmationDecision, bool)>,
     // Exact owner policy previews survive model-history cuts. Expired refs fail closed.
     action_previews: Vec<ProposedCall>,
+    /// The owner's plain question for a preview, by proposal call id.
+    action_questions: Vec<(CallId, String)>,
     /// Calls the engine blocked this turn because a policy check stayed
     /// unavailable, by turn: recorded only for a call that never started, so a
     /// tool's own failure text cannot manufacture a block.
@@ -426,6 +430,7 @@ impl Context {
             uncertain_calls: Vec::new(),
             action_confirmations: Vec::new(),
             action_previews: Vec::new(),
+            action_questions: Vec::new(),
             policy_blocks: Vec::new(),
             pending_turns: Vec::new(),
             turn_outputs: Vec::new(),
@@ -805,7 +810,10 @@ impl Context {
             arguments.remove("confirmation");
         }
         let details = serde_json::to_string_pretty(&arguments).ok()?;
-        let text = format!("Confirm this action?\n{action}\n\n{details}");
+        let text = match self.action_questions.iter().find(|(id, _)| id == proposal) {
+            Some((_, question)) => format!("{question}\n\n{details}"),
+            None => format!("Confirm this action?\n{action}\n\n{details}"),
+        };
         // The public question contract must show the complete preview.
         (text.chars().count() <= 4096).then_some(text)
     }
@@ -1492,6 +1500,16 @@ impl Context {
                             .is_ok_and(|text| text.len() <= MAX_ACTION_ARGUMENT_BYTES)
                         && self.action_preview(call).is_none()
                     {
+                        if let Some(question) = document
+                            .get("question")
+                            .and_then(serde_json::Value::as_str)
+                            .filter(|question| {
+                                question.chars().count() <= MAX_ACTION_QUESTION_CHARS
+                            })
+                        {
+                            self.action_questions
+                                .push((proposal.id.clone(), question.to_owned()));
+                        }
                         self.action_previews.push(ProposedCall::new(
                             proposal.id,
                             proposal.tool,
@@ -1500,6 +1518,7 @@ impl Context {
                         ));
                         if self.action_previews.len() > MAX_ACTION_RECORDS {
                             let expired = self.action_previews.remove(0);
+                            self.action_questions.retain(|(id, _)| id != &expired.id);
                             self.action_confirmations.retain(|(_, binding, _, _)| {
                                 binding.proposal_call_id != expired.id
                             });
@@ -1679,6 +1698,8 @@ impl Context {
                         let (_, expired, _, _) = self.action_confirmations.remove(0);
                         self.action_previews
                             .retain(|proposal| proposal.id != expired.proposal_call_id);
+                        self.action_questions
+                            .retain(|(id, _)| id != &expired.proposal_call_id);
                     }
                 }
                 if let Some(state) = self.state_mut(call) {
