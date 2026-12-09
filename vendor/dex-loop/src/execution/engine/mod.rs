@@ -20,6 +20,7 @@ mod posthog_pageviews;
 use posthog_pageviews::posthog_pageviews_question;
 mod codemode;
 mod final_reply;
+mod interaction_mode;
 mod policy_gate;
 mod progress;
 mod question_choices;
@@ -1429,6 +1430,7 @@ where
         if prefetch.started.len() != index
             || call.tool.as_str() == TOOLS_SEARCH
             || call.tool.as_str() == ACT
+            || !self.plan_allows_target(ctx, &call.tool)
             || call.tool.as_str() == crate::GRC_GRAPH_TOOL_NAME
             || call.tool.as_str() == crate::CONTEXT_POCKET_TOOL_NAME
         {
@@ -1547,6 +1549,21 @@ where
                 .open_step()
                 .and_then(|step| step.states.get(index))
                 .cloned();
+            // Check the resolved target before any special dispatch (including
+            // act and run) or replay of a started call.
+            if ctx.interaction_mode() == crate::InteractionMode::Plan
+                && !matches!(&state, None | Some(CallState::Done(_)))
+                && (!matches!(&state, Some(CallState::Todo | CallState::Started))
+                    || !self.plan_allows_target(ctx, &call.tool))
+            {
+                self.finish(
+                    ctx,
+                    call,
+                    ToolResult::error("not executed: Plan permits authorized reads only"),
+                )
+                .await?;
+                continue;
+            }
             let already_started = matches!(&state, Some(CallState::Started));
             let decision = match state {
                 None | Some(CallState::Done(_)) => continue,
@@ -1749,6 +1766,21 @@ where
                 }
                 verdict => verdict,
             };
+            if ctx.interaction_mode() == crate::InteractionMode::Plan
+                && !matches!(
+                    current_policy,
+                    Verdict::Allow | Verdict::Deny(_) | Verdict::Unavailable { .. }
+                )
+            {
+                prefetch.reads.discard(index);
+                self.finish(
+                    ctx,
+                    call,
+                    ToolResult::error("not executed: this read requires action authority"),
+                )
+                .await?;
+                continue;
+            }
             let verdict = match current_policy {
                 Verdict::Unavailable { check } => {
                     tracing::warn!(
@@ -2338,6 +2370,7 @@ where
             // would offer two names for one call.
             .filter(|name| !self.routed_by_wrapper(name))
             .filter_map(|name| self.tools.spec(name))
+            .filter(|spec| self.interaction_allows_spec(ctx, spec))
             .cloned()
             .collect();
         let listing = if matches.is_empty() {
@@ -2430,13 +2463,26 @@ where
         let search = (!self.search_wrapped()).then(|| self.search.clone());
         search
             .into_iter()
-            .chain(std::iter::once(codemode::spec(self.searcher())))
+            .chain(
+                ctx.interaction_mode()
+                    .allows_effects()
+                    .then(|| codemode::spec(self.searcher())),
+            )
             .chain(std::iter::once(self.call_spec()))
-            .chain(self.act_spec())
+            .chain(
+                self.act_spec()
+                    .filter(|_| ctx.interaction_mode().allows_effects()),
+            )
             .chain(
                 self.tools
                     .wrappers()
                     .iter()
+                    .filter(|wrapper| {
+                        wrapper
+                            .routes
+                            .iter()
+                            .any(|route| self.plan_allows_target(ctx, &route.tool))
+                    })
                     .map(|wrapper| wrapper.spec.clone()),
             )
             .chain(
@@ -2448,6 +2494,7 @@ where
                             && spec.name.as_str() != CODEMODE
                             && spec.name.as_str() != TOOLS_SEARCH
                             && spec.name.as_str() != TOOLS_CALL
+                            && self.interaction_allows_spec(ctx, spec)
                     })
                     .cloned(),
             )
@@ -2460,7 +2507,10 @@ where
             return None;
         }
         if name.as_str() == agent_codemode::TOOL_NAME {
-            return Some(codemode::spec(self.searcher()));
+            return ctx
+                .interaction_mode()
+                .allows_effects()
+                .then(|| codemode::spec(self.searcher()));
         }
         if name == &self.search.name {
             return Some(self.search.clone());
@@ -2469,14 +2519,14 @@ where
             return Some(self.call_spec());
         }
         if let Some(act) = self.act_spec().filter(|act| &act.name == name) {
-            return Some(act);
+            return ctx.interaction_mode().allows_effects().then_some(act);
         }
         if let Some(wrapper) = self.wrapper(name) {
             return Some(wrapper.spec.clone());
         }
         self.tools
             .spec(name)
-            .filter(|spec| self.reachable(ctx, spec))
+            .filter(|spec| self.reachable(ctx, spec) && self.interaction_allows_spec(ctx, spec))
             .cloned()
     }
 

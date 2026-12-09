@@ -899,6 +899,7 @@ pub enum InteractionMode {
     Unspecified,
     Discuss,
     Implement,
+    Plan,
 }
 
 impl InteractionMode {
@@ -907,6 +908,11 @@ impl InteractionMode {
     }
     pub(crate) fn tools_allowed(self) -> bool {
         self != Self::Discuss
+    }
+
+    /// Whether this turn can make changes or initiate work.
+    pub fn allows_effects(self) -> bool {
+        matches!(self, Self::Unspecified | Self::Implement)
     }
 }
 
@@ -1416,7 +1422,9 @@ impl Event {
                     && !matches!(
                         &event,
                         Self::UserMessage {
-                            interaction_mode: InteractionMode::Discuss | InteractionMode::Implement,
+                            interaction_mode: InteractionMode::Discuss
+                                | InteractionMode::Implement
+                                | InteractionMode::Plan,
                             ..
                         }
                     )
@@ -1504,8 +1512,20 @@ mod tests {
             Event::from_stored_json(&envelope(serde_json::json!({"type":"interrupted"})), None)
                 .is_err()
         );
+        for mode in [
+            InteractionMode::Discuss,
+            InteractionMode::Implement,
+            InteractionMode::Plan,
+        ] {
+            let mut exact = user.clone();
+            exact["interaction_mode"] = serde_json::json!(mode);
+            let decoded = Event::from_stored_json(&envelope(exact), Some("user_message")).unwrap();
+            assert!(
+                matches!(decoded, Event::UserMessage { interaction_mode, .. } if interaction_mode == mode)
+            );
+        }
         let mut exact = user;
-        exact["interaction_mode"] = "discuss".into();
+        exact["interaction_mode"] = "plan".into();
         let valid = envelope(exact);
         assert!(Event::from_stored_json(&valid, Some("user_message")).is_ok());
         assert!(Event::from_stored_json(&valid, Some("interrupted")).is_err());
