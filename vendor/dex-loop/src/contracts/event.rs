@@ -749,10 +749,6 @@ impl ErrorCode {
     }
 }
 
-/// Execution mode retained in durable ingress for compatibility and attribution.
-/// `Interactive` and `Headless` grant `NeedsApproval` through an exact
-/// `AutoApproved` receipt; `AskFirst` previews those calls for a person first.
-/// No mode overrides a hard policy `Deny`.
 /// A content-free failure class supplied by the typed model adapter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -866,14 +862,13 @@ impl ErrorClass {
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalMode {
     /// Interactive caller; approval-class calls receive a durable auto-approval.
+    /// Stored turns from the retired per-turn ask mode (`ask_first`) decode
+    /// here: they ran the same way.
     #[default]
+    #[serde(alias = "ask_first")]
     Interactive,
     /// Unattended caller; approval-class calls receive the same durable receipt.
     Headless,
-    /// A person is present and their workspace says "Ask before changes": a
-    /// call whose declared risk needs a person returns a preview for them to
-    /// confirm, instead of running.
-    AskFirst,
 }
 
 impl ApprovalMode {
@@ -881,7 +876,6 @@ impl ApprovalMode {
         match self {
             ApprovalMode::Interactive => "interactive",
             ApprovalMode::Headless => "headless",
-            ApprovalMode::AskFirst => "ask_first",
         }
     }
 }
@@ -1481,6 +1475,13 @@ mod handshake_profile_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stored_ask_first_turn_replays_as_interactive() {
+        let mode: ApprovalMode = serde_json::from_value(serde_json::json!("ask_first")).unwrap();
+        assert_eq!(mode, ApprovalMode::Interactive);
+        assert_eq!(serde_json::json!(mode), "interactive");
+    }
 
     #[test]
     fn mode_storage_marker_rejects_missing_authority_or_wrong_event() {
