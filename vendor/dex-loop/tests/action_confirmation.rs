@@ -640,3 +640,86 @@ async fn a_declared_question_purpose_parks_the_turn_on_its_fixed_question() {
     assert!(inner.runs().is_empty(), "a parked question runs nothing");
     assert_eq!(dex_loop::QuestionPurpose::for_tool("user.ask"), None);
 }
+
+/// A preview may carry the owner's own plain question; the person sees it in
+/// place of the generic "Confirm this action?" line, above the exact arguments.
+#[derive(Clone)]
+struct QuestionTools(support::FakeTools);
+
+impl Tools for QuestionTools {
+    fn catalog(&self) -> &[ToolSpec] {
+        self.0.catalog()
+    }
+    async fn search(&self, principal: &PrincipalId, query: &str) -> Vec<ToolName> {
+        self.0.search(principal, query).await
+    }
+    async fn policy(&self, ctx: &Context, call: &ProposedCall) -> Verdict {
+        if call.tool.as_str() == "user.ask" || ctx.confirmed_action(call) {
+            return Verdict::Allow;
+        }
+        let mut args = call.args.clone();
+        args.as_object_mut().unwrap().remove("confirmation");
+        Verdict::NeedsConfirmation {
+            preview: json!({"status":"needs_confirmation", "args_digest":args_digest(&args),
+                "question":"Want me to do this automatically from now on?"})
+            .to_string(),
+        }
+    }
+    async fn run(
+        &self,
+        thread: &ThreadId,
+        call: &ProposedCall,
+        cancel: &CancellationToken,
+    ) -> ToolResult {
+        self.0.run(thread, call, cancel).await
+    }
+}
+
+#[tokio::test]
+async fn the_owner_question_leads_the_confirmation() {
+    let log = support::FakeLog::default();
+    let args = json!({"fix":"signed-commits"});
+    let model = support::FakeModel::new(vec![
+        vec![support::call("automate", args.clone())],
+        vec![support::call(
+            "user.ask",
+            json!({"question":"model words", "confirmation":{"proposal_call_id":"offer-1-0"}}),
+        )],
+    ]);
+    let inner = support::FakeTools::new(vec![
+        support::write_tool("automate"),
+        support::ask_tool("user.ask"),
+    ]);
+    let engine = Engine::new(
+        log.clone(),
+        model,
+        QuestionTools(inner.clone()),
+        support::FakeEffects::default(),
+        Lexicon::default(),
+        Budget::default(),
+    );
+    let mut ctx = log.start_turn("offer", "Apply the signed commits fix");
+    let cancel = CancellationToken::new();
+    assert_eq!(
+        engine.run(&mut ctx, &cancel).await,
+        Ok(Exit::Asked(CallId::new("offer-2-0")))
+    );
+    let text = log
+        .events()
+        .into_iter()
+        .find_map(|event| match event {
+            Event::Question { text, .. } => Some(text),
+            _ => None,
+        })
+        .expect("engine question");
+    assert!(
+        text.starts_with("Want me to do this automatically from now on?\n\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("signed-commits")
+            && !text.contains("model words")
+            && !text.contains("Confirm this action?")
+    );
+    assert!(inner.runs().is_empty());
+}
