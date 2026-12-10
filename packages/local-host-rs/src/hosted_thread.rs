@@ -332,19 +332,28 @@ impl ThreadClient {
         Ok(result)
     }
 
+    /// Every thread in the list, read page by page.
     pub async fn list_channels(&self, archived: bool) -> Result<ListChannelsResponse> {
-        let result: wire::ListThreadsResponse = self
-            .call(
-                "ListThreads",
-                wire::ListThreadsRequest {
-                    scope: Some(self.scope()?),
-                    archived,
-                },
-            )
-            .await?;
-        Ok(ListChannelsResponse {
-            channels: result.threads.into_iter().map(Into::into).collect(),
-        })
+        let mut channels = Vec::new();
+        let mut page_token = String::new();
+        loop {
+            let result: wire::ListThreadsResponse = self
+                .call(
+                    "ListThreads",
+                    wire::ListThreadsRequest {
+                        scope: Some(self.scope()?),
+                        archived,
+                        page_size: 200,
+                        page_token,
+                    },
+                )
+                .await?;
+            channels.extend(result.threads.into_iter().map(Into::into));
+            if result.next_page_token.is_empty() {
+                return Ok(ListChannelsResponse { channels });
+            }
+            page_token = result.next_page_token;
+        }
     }
 
     pub async fn rename(&self, title: String) -> Result<RenameThreadResponse> {
