@@ -496,22 +496,13 @@ where
                         }
                     })
                     .collect();
+                // The attempt may have reached the model, but nothing it
+                // produced was committed: its calls never ran and its text
+                // never became the answer. A model request changes nothing
+                // outside Dex, so the turn goes on with a fresh step (the
+                // step and wall budgets still bound it) instead of failing.
                 events.push(Event::ModelAttemptAbandoned { step });
-                let dispatch_unknown =
-                    ctx.attempt_dispatch_unknown() || !self.model.can_replay_open_attempt();
-                if dispatch_unknown {
-                    events.push(Event::Error {
-                        class: Some(crate::ErrorClass::DispatchUnknown),
-                        code: ErrorCode::ModelFailed,
-                        message:
-                            "The model request may have run. Its result could not be confirmed."
-                                .into(),
-                    });
-                }
                 self.emit(ctx, events).await?;
-                if dispatch_unknown {
-                    return Ok(Exit::Failed);
-                }
             }
             if ctx.interrupt_requested() || cancel.is_cancelled() {
                 return self.interrupt(ctx, &prefetch).await;
@@ -1254,6 +1245,14 @@ where
                 // then rebuilds the complete request through normal admission.
                 self.emit(ctx, events).await?;
                 *capacity_recovery = CapacityRecovery::Pending(error);
+                return Ok(None);
+            }
+            if error.class() == crate::ErrorClass::DispatchUnknown && !cancel.is_cancelled() {
+                // The request may have run, but none of its output was
+                // committed or shown (a shown prefix was kept above), and a
+                // model request changes nothing outside Dex. Take a fresh
+                // step; the step and wall budgets bound how many.
+                self.emit(ctx, events).await?;
                 return Ok(None);
             }
             events.push(Event::Error {

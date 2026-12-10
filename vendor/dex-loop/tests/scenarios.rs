@@ -2958,3 +2958,5 @@ mod compaction_fallback;
 mod final_check;
 #[path = "scenarios/tool_exposure.rs"]
 mod tool_exposure;
+#[path = "scenarios/unconfirmed_dispatch.rs"]
+mod unconfirmed_dispatch;
