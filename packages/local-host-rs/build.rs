@@ -4,7 +4,23 @@ use std::path::PathBuf;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let proto_dir = manifest_dir.join("../../proto");
-    let public_proto = proto_dir.join("deixicpublic/v1/sdk.proto");
+    // The public protocol's one source is mono's proto/deixicpublic/v1/sdk.proto.
+    // The public Code mirror and the Maestro image carry it at proto/ beside
+    // Maestro's own protos instead.
+    let mono_public_proto = manifest_dir.join("../../../../proto/deixicpublic/v1/sdk.proto");
+    let (public_proto_dir, public_proto) = if mono_public_proto.is_file() {
+        let root = mono_public_proto
+            .ancestors()
+            .nth(3)
+            .ok_or("public protocol path has no proto root")?
+            .to_path_buf();
+        (root, mono_public_proto)
+    } else {
+        (
+            proto_dir.clone(),
+            proto_dir.join("deixicpublic/v1/sdk.proto"),
+        )
+    };
     println!("cargo:rerun-if-changed={}", public_proto.display());
     let proto_file = proto_dir.join("maestro/v1/headless.proto");
 
@@ -19,7 +35,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     config.extern_path(".google.protobuf.Struct", "::prost_types::Struct");
     config.extern_path(".google.protobuf.ListValue", "::prost_types::ListValue");
     config.extern_path(".google.protobuf.NullValue", "::prost_types::NullValue");
-    config.compile_protos(&[proto_file, public_proto], &[proto_dir])?;
+    // The public root goes first so a stale local copy under Maestro's proto/
+    // cannot shadow it.
+    let mut includes = vec![public_proto_dir];
+    if !includes.contains(&proto_dir) {
+        includes.push(proto_dir);
+    }
+    config.compile_protos(&[proto_file, public_proto], &includes)?;
 
     Ok(())
 }
