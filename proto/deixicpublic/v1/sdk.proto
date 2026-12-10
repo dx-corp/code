@@ -886,10 +886,16 @@ message GetThreadResponse {
 message ListThreadsRequest {
   Scope scope = 1;
   bool archived = 2;
+  // Threads per page; zero means 50, at most 200.
+  int32 page_size = 3;
+  // Opaque; pass next_page_token from the previous page.
+  string page_token = 4;
 }
 
 message ListThreadsResponse {
   repeated Thread threads = 1;
+  // Empty when there are no more threads.
+  string next_page_token = 2;
 }
 
 message RenameThreadRequest {
