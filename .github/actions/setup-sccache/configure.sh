@@ -90,6 +90,19 @@ gce_identity="${gce_identity//$'\n'/}"
 # artifacts out of GCP.
 SCCACHE_WIF_CREDENTIALS_FILE="${SCCACHE_WIF_CREDENTIALS_FILE:-}"
 SCCACHE_WIF_ACCESS_TOKEN="${SCCACHE_WIF_ACCESS_TOKEN:-}"
+# google-github-actions/auth writes the federated credentials into the
+# checkout (gha-creds-*.json), where they dirty a checkout that must be clean
+# (scripts/ci/connectors-native-phases.py) and outlive the job on a persistent
+# runner. Keep them in the job's temp directory, which the runner empties.
+if [[ -n "${SCCACHE_WIF_CREDENTIALS_FILE}" && -f "${SCCACHE_WIF_CREDENTIALS_FILE}" \
+  && "${SCCACHE_WIF_CREDENTIALS_FILE}" == "${GITHUB_WORKSPACE%/}/"* ]]; then
+  wif_credentials_dir="${RUNNER_TEMP:?RUNNER_TEMP is required}/sccache-wif"
+  mkdir -p "${wif_credentials_dir}"
+  chmod 700 "${wif_credentials_dir}"
+  moved_credentials="${wif_credentials_dir}/$(basename "${SCCACHE_WIF_CREDENTIALS_FILE}")"
+  mv -f "${SCCACHE_WIF_CREDENTIALS_FILE}" "${moved_credentials}"
+  SCCACHE_WIF_CREDENTIALS_FILE="${moved_credentials}"
+fi
 wif_ready=false
 if [[ ( "${SCCACHE_BACKEND}" == "gcs" || ( "${SCCACHE_BACKEND}" == "auto" && -n "${gce_identity}" ) ) \
   && -n "${SCCACHE_WIF_CREDENTIALS_FILE}" && -f "${SCCACHE_WIF_CREDENTIALS_FILE}" \
