@@ -61,6 +61,9 @@ pub fn image_block(value: Value) -> Result<OutputBlock, String> {
     })
 }
 
+/// Most text output one script selects.
+pub(crate) const MAX_TEXT_BYTES: usize = 65_536;
+
 #[derive(Default)]
 pub(crate) struct OutputSink {
     pub blocks: Vec<OutputBlock>,
@@ -77,13 +80,29 @@ impl OutputSink {
             .text_bytes
             .saturating_add(text.len())
             .saturating_add(usize::from(self.text_count > 0));
-        if self.blocks.len() >= 1024 || bytes > 65_536 {
+        if self.blocks.len() >= 1024 || bytes > MAX_TEXT_BYTES {
             return Err("maximum 64 KiB script output".into());
         }
         self.text_bytes = bytes;
         self.text_count += 1;
         self.blocks.push(OutputBlock::Text { text });
         Ok(())
+    }
+    /// The script's returned value. Unlike explicit `text()` output, a value
+    /// over the remaining budget is shortened by `crate::projection` with
+    /// every cut marked, so a script whose nested calls succeeded keeps its
+    /// result instead of failing on size alone.
+    pub fn result(&mut self, text: String) -> Result<(), String> {
+        let separator = usize::from(self.text_count > 0);
+        let used = self.text_bytes.saturating_add(separator);
+        if self.blocks.len() >= 1024 || used.saturating_add(text.len()) <= MAX_TEXT_BYTES {
+            return self.text(text);
+        }
+        let budget = MAX_TEXT_BYTES.saturating_sub(used);
+        match crate::projection::project(&text, budget) {
+            Some(projected) => self.text(projected),
+            None => self.text(text),
+        }
     }
     pub fn image(&mut self, block: OutputBlock) -> Result<(), String> {
         let OutputBlock::Image { data, .. } = &block else {
