@@ -84,12 +84,15 @@ gce_identity="$(probe_metadata "${SCCACHE_METADATA_EMAIL_URL}")"
 gce_identity="${gce_identity//$'\n'/}"
 
 # Explicit GCS callers can use GitHub OIDC workload identity federation,
-# including on a VM whose attached identity is only a reader. Auto mode
-# still uses metadata only and never pulls compiler artifacts out of GCP.
+# including on a VM whose attached identity is only a reader. Auto mode uses
+# it only on a GCE drone (a push to main, for the writer, so main's builds
+# there fill the regional cache); off GCP, auto never pulls compiler
+# artifacts out of GCP.
 SCCACHE_WIF_CREDENTIALS_FILE="${SCCACHE_WIF_CREDENTIALS_FILE:-}"
 SCCACHE_WIF_ACCESS_TOKEN="${SCCACHE_WIF_ACCESS_TOKEN:-}"
 wif_ready=false
-if [[ "${SCCACHE_BACKEND}" == "gcs" && -n "${SCCACHE_WIF_CREDENTIALS_FILE}" && -f "${SCCACHE_WIF_CREDENTIALS_FILE}" \
+if [[ ( "${SCCACHE_BACKEND}" == "gcs" || ( "${SCCACHE_BACKEND}" == "auto" && -n "${gce_identity}" ) ) \
+  && -n "${SCCACHE_WIF_CREDENTIALS_FILE}" && -f "${SCCACHE_WIF_CREDENTIALS_FILE}" \
   && -n "${SCCACHE_WIF_ACCESS_TOKEN}" ]]; then
   wif_ready=true
 fi
@@ -305,11 +308,18 @@ echo "sccache selected backend=${SCCACHE_BACKEND}"
 # jobs on the same host also fill. Only an explicit SCCACHE_LOCAL_DIR or
 # Borg's owned cache qualifies here; ephemeral fallback dirs are chosen only
 # after GCS fails.
+#
+# A GCE drone is the exception: the queen creates it for at most 12 hours and
+# its disk starts empty, so its own cache missed 366 of 376 lookups in a
+# pull-request merge-gate on 2026-12-10. There a read-only job reads main's
+# objects from the regional bucket alone and leaves the disk to main's jobs.
 gcs_disk_l0=false
 if [[ "${SCCACHE_BACKEND}" == "gcs" ]] && local_disk_ready; then
   if [[ "${gcs_rw_mode}" == "READ_WRITE" ]]; then
     gcs_disk_l0=true
     echo "sccache multi-level: L0 disk ${SCCACHE_LOCAL_DIR}, L1 gcs ${SCCACHE_GCS_BUCKET_NAME} (${gcs_rw_mode})"
+  elif [[ -n "${gce_identity}" ]]; then
+    echo "sccache regional gcs ${SCCACHE_GCS_BUCKET_NAME} alone (${gcs_rw_mode}): a GCE drone's disk cache starts empty"
   else
     SCCACHE_BACKEND="local"
     echo "sccache persistent disk ${SCCACHE_LOCAL_DIR} alone: a read-only GCS level would make the whole chain read-only"

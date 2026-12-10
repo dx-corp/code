@@ -50,8 +50,10 @@ inputs:
     default: ""
   wif-provider:
     description: >
-      GitHub Actions workload identity provider for explicitly selected GCS.
-      Auto mode does not exchange credentials. Explicit GCS needs `id-token: write`.
+      GitHub Actions workload identity provider (else env SCCACHE_GCS_WIF_PROVIDER).
+      Explicit GCS exchanges for every event; auto exchanges only for the
+      writer on a push to main, used only on a GCE drone. Needs `id-token: write`;
+      without it the exchange fails quietly and the job keeps its other backend.
     required: false
     default: ""
   reader-service-account:
@@ -113,13 +115,20 @@ runs:
         fi
     - name: Exchange GitHub OIDC for sccache bucket credentials
       id: wif
-      if: ${{ inputs.backend == 'gcs' && inputs.wif-provider != '' && inputs.reader-service-account != '' }}
+      # Explicit gcs exchanges for every event. Auto exchanges only on a push
+      # to main, for the writer: configure.sh uses it only on a GCE drone, so
+      # main's builds there fill the regional cache that pull-request jobs on
+      # other drones read. Off GCP, auto never touches GCS.
+      if: >-
+        ${{ (inputs.wif-provider || env.SCCACHE_GCS_WIF_PROVIDER) != ''
+        && (inputs.reader-service-account || env.SCCACHE_GCS_READER_SERVICE_ACCOUNT) != ''
+        && (inputs.backend == 'gcs' || (inputs.backend == 'auto' && github.event_name == 'push' && github.ref == 'refs/heads/main' && (inputs.writer-service-account || env.SCCACHE_GCS_WRITER_SERVICE_ACCOUNT) != '')) }}
       continue-on-error: true
       uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
       with:
-        workload_identity_provider: ${{ inputs.wif-provider }}
+        workload_identity_provider: ${{ inputs.wif-provider || env.SCCACHE_GCS_WIF_PROVIDER }}
         # Writes only from a push to main; every other event reads.
-        service_account: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && inputs.writer-service-account != '') && inputs.writer-service-account || inputs.reader-service-account }}
+        service_account: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' && (inputs.writer-service-account || env.SCCACHE_GCS_WRITER_SERVICE_ACCOUNT) != '') && (inputs.writer-service-account || env.SCCACHE_GCS_WRITER_SERVICE_ACCOUNT) || (inputs.reader-service-account || env.SCCACHE_GCS_READER_SERVICE_ACCOUNT) }}
         token_format: access_token
         create_credentials_file: true
         export_environment_variables: false
