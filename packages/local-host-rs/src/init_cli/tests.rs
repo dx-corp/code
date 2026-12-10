@@ -7,8 +7,8 @@ fn merge_login_scopes_appends_without_duplicates() {
         "a:read b:write c:read"
     );
     assert_eq!(
-        merge_login_scopes(REQUIRED_LOGIN_SCOPES, ""),
-        REQUIRED_LOGIN_SCOPES
+        merge_login_scopes(required_login_scopes(), ""),
+        required_login_scopes()
     );
 }
 
@@ -115,7 +115,9 @@ fn stored_untrusted_identity_snapshot_fails_closed() {
 
 #[test]
 fn login_requests_session_history_authority() {
-    let scopes = REQUIRED_LOGIN_SCOPES.split_whitespace().collect::<Vec<_>>();
+    let scopes = required_login_scopes()
+        .split_whitespace()
+        .collect::<Vec<_>>();
     assert!(scopes.contains(&"llm_gateway:invoke"));
     assert!(scopes.contains(&"product_issues:write"));
     assert!(scopes.contains(&"sessions:read"));

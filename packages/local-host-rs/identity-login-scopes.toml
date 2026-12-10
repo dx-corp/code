@@ -1,0 +1,23 @@
+# Scopes the Deixic Code CLI requests at Identity's /authorize.
+#
+# Each CLI login registers a new OAuth client that has no allowed_scopes of its
+# own, so Identity can only admit what every client may request. Identity
+# compiles this file in and always admits these scopes
+# (identity_core::cli_login_scopes); the CLI builds its requests from the same
+# file. Add a scope the CLI needs here, never to IDENTITY_ALLOWED_PRODUCT_SCOPES.
+
+# `deixic-code login` and device login.
+login = [
+  "llm_gateway:invoke",
+  "sessions:read",
+  "sessions:write",
+  "product_issues:write",
+  "console:read",
+]
+
+# Added by the private code authority login.
+code_authority = ["code:tools:execute"]
+
+# Added by `deixic-code cloud login`: what RemoteRunnerService requires
+# (proto/remoterunner/v1/remoterunner.proto, required_scopes).
+cloud = ["remote-runner:read", "remote-runner:write"]

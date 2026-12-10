@@ -51,8 +51,36 @@ fn open_browser_disabled() -> bool {
         Some("0" | "false" | "off" | "no")
     )
 }
-const REQUIRED_LOGIN_SCOPES: &str =
-    "llm_gateway:invoke sessions:read sessions:write product_issues:write console:read";
+/// Scopes the CLI requests at Identity, from the file Identity compiles in and
+/// always admits (products/maestro/packages/local-host-rs/identity-login-scopes.toml).
+const IDENTITY_LOGIN_SCOPES: &str = include_str!("../identity-login-scopes.toml");
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IdentityLoginScopes {
+    login: Vec<String>,
+    code_authority: Vec<String>,
+    cloud: Vec<String>,
+}
+
+fn identity_login_scopes() -> &'static IdentityLoginScopes {
+    static SCOPES: OnceLock<IdentityLoginScopes> = OnceLock::new();
+    SCOPES.get_or_init(|| {
+        toml::from_str(IDENTITY_LOGIN_SCOPES).expect("identity-login-scopes.toml is valid")
+    })
+}
+
+/// The scopes every login requests, space separated.
+fn required_login_scopes() -> &'static str {
+    static SCOPES: OnceLock<String> = OnceLock::new();
+    SCOPES.get_or_init(|| identity_login_scopes().login.join(" "))
+}
+
+/// The scopes `deixic-code cloud login` adds, space separated.
+pub fn cloud_login_scopes() -> &'static str {
+    static SCOPES: OnceLock<String> = OnceLock::new();
+    SCOPES.get_or_init(|| identity_login_scopes().cloud.join(" "))
+}
 const DEFAULT_API_KEY_SCOPES: &[&str] = &[
     "agent:register",
     "agent:heartbeat",
@@ -694,7 +722,7 @@ async fn ensure_login(options: &InitOptions, client: &Client) -> Result<OAuthCre
 }
 
 async fn login(options: &InitOptions, client: &Client) -> Result<OAuthCredentials> {
-    login_with_scopes(options, client, REQUIRED_LOGIN_SCOPES, None).await
+    login_with_scopes(options, client, required_login_scopes(), None).await
 }
 
 async fn login_with_scopes(
@@ -2516,7 +2544,10 @@ pub(crate) async fn perform_code_authority_login() -> Result<()> {
         force_login: true,
         ..InitOptions::default()
     };
-    let scopes = format!("{REQUIRED_LOGIN_SCOPES} code:tools:execute");
+    let scopes = merge_login_scopes(
+        required_login_scopes(),
+        &identity_login_scopes().code_authority.join(" "),
+    );
     let credentials = login_with_scopes(&options, &client, &scopes, None).await?;
     save_credentials(&credentials)?;
     Ok(())
@@ -2543,7 +2574,7 @@ mod device_login;
 pub use device_login::{DeviceSignInUnavailable, perform_evalops_device_login};
 
 /// Interactive login that requests `extra_scopes` in addition to
-/// `REQUIRED_LOGIN_SCOPES`. `deixic-code cloud login` uses it to obtain the
+/// `required_login_scopes()`. `deixic-code cloud login` uses it to obtain the
 /// `remote-runner:read` and `remote-runner:write` scopes that
 /// `RemoteRunnerService` requires. Identity issues only the scopes listed in
 /// its `IDENTITY_ALLOWED_PRODUCT_SCOPES` allowlist.
@@ -2558,7 +2589,7 @@ pub async fn perform_evalops_login_with_scopes(extra_scopes: &str) -> Result<()>
         accept_pasted_callback: true,
         ..InitOptions::default()
     };
-    let scopes = merge_login_scopes(REQUIRED_LOGIN_SCOPES, extra_scopes);
+    let scopes = merge_login_scopes(required_login_scopes(), extra_scopes);
     status(&options, "Opening Deixic login");
     let credentials = login_with_scopes(&options, &client, &scopes, None).await?;
     save_credentials(&credentials)?;
@@ -2594,7 +2625,7 @@ pub async fn perform_evalops_login_in_tui(
     let credentials = login_with_scopes(
         &options,
         &client,
-        REQUIRED_LOGIN_SCOPES,
+        required_login_scopes(),
         Some(&authorization_url_sender),
     )
     .await?;
