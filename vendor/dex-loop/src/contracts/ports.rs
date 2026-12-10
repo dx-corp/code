@@ -133,12 +133,6 @@ impl RequestSize {
 
 /// The model, streaming.
 pub trait Model: Send + Sync {
-    /// Whether a process can safely replay a persisted open attempt without
-    /// knowing how far its previous worker got.
-    fn can_replay_open_attempt(&self) -> bool {
-        true
-    }
-
     /// Streams one response to `ctx.history()` with `tools` offered. The
     /// engine drops the stream to cancel it.
     fn stream<'a>(

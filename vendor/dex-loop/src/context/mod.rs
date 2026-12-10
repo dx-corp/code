@@ -290,7 +290,6 @@ pub struct Context {
     /// here.
     stopped_turns: Vec<TurnId>,
     attempt: Option<u32>,
-    attempt_dispatch_unknown: bool,
     open_step: Option<OpenStep>,
     exposed: Vec<ToolName>,
     client_tools: Vec<ClientToolSpec>,
@@ -412,7 +411,6 @@ impl Context {
             interrupt_requested: false,
             stopped_turns: Vec::new(),
             attempt: None,
-            attempt_dispatch_unknown: false,
             open_step: None,
             exposed: Vec::new(),
             client_tools: Vec::new(),
@@ -1017,10 +1015,6 @@ impl Context {
         self.attempt
     }
 
-    pub(crate) fn attempt_dispatch_unknown(&self) -> bool {
-        self.attempt_dispatch_unknown
-    }
-
     /// Applies one log event. Events must be observed in log order.
     pub fn observe(&mut self, cursor: Cursor, event: &Event) {
         self.cursor = self.cursor.max(cursor);
@@ -1208,7 +1202,6 @@ impl Context {
             } => {
                 self.step = *step;
                 self.attempt = Some(*step);
-                self.attempt_dispatch_unknown = false;
                 self.flush_steers(cursor, *control_through);
                 if self.interrupted_answer.is_some() && !self.answer_continuation_used {
                     self.answer_continuation_started = true;
@@ -1221,15 +1214,7 @@ impl Context {
             | Event::CompactionAttempted
             | Event::CompactionEvidenceComplete { .. }
             | Event::ToolProgress { .. } => {}
-            Event::ModelAttemptFailed { step, gateway, .. } => {
-                if self.attempt == Some(*step)
-                    && gateway.as_ref().is_some_and(|failure| {
-                        failure.retry_disposition == crate::GatewayRetryDisposition::DispatchUnknown
-                    })
-                {
-                    self.attempt_dispatch_unknown = true;
-                }
-            }
+            Event::ModelAttemptFailed { .. } => {}
             Event::Usage(usage) => self.usage += *usage,
             Event::ModelStepCompleted {
                 text,
@@ -1240,7 +1225,6 @@ impl Context {
                 ..
             } => {
                 self.attempt = None;
-                self.attempt_dispatch_unknown = false;
                 self.last_served = served.clone();
                 if interruption.is_some() && calls.is_empty() && !text.is_empty() {
                     if self.answer_continuation_started {
@@ -1291,7 +1275,6 @@ impl Context {
             }
             Event::ModelAttemptAbandoned { .. } => {
                 self.attempt = None;
-                self.attempt_dispatch_unknown = false;
                 self.pre_started.clear();
             }
             Event::CodeModeStorePrepared {
@@ -1835,7 +1818,6 @@ impl Context {
         self.answer_continuation_started = false;
         self.answer_continuation_used = false;
         self.attempt = None;
-        self.attempt_dispatch_unknown = false;
         // A stop that named this turn while it was queued ends it now.
         self.interrupt_requested =
             if let Some(at) = self.stopped_turns.iter().position(|named| *named == turn) {
