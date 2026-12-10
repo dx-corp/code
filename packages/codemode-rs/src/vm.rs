@@ -144,7 +144,7 @@ fn execute(
         ctx.globals().set("__host_text", emit).map_err(|e| e.to_string())?;
         ctx.globals().set("__catalog", serde_json::to_string(&tools.iter().map(|tool| serde_json::json!({"name":tool.name})).collect::<Vec<_>>()).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         let respond: Function = ctx.eval(PRELUDE).map_err(|e| js_error(&ctx, e))?;
-        let source = format!("(async function(){{{code}\n}})().then(value => {{ if (value !== undefined) text(value); }})");
+        let source = format!("(async function(){{{code}\n}})().then(value => value === undefined ? undefined : (typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value))))");
         let mut options = rquickjs::context::EvalOptions::default();
         options.filename = Some("codemode.js".into());
         let promise: Promise = ctx.eval_with_options(source, options).map_err(|e| js_error(&ctx, e))?;
@@ -159,7 +159,14 @@ fn execute(
             }
             if let Some(error) = overflow.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() { return Err(error); }
             if let Some(result) = promise.result::<rquickjs::Value>() {
-                return result.map(|_| ()).map_err(|e| js_error(&ctx, e));
+                // The returned value is selected through the sink's result
+                // path: over budget it is projected, never a failed run.
+                let returned = result.map_err(|e| js_error(&ctx, e))?;
+                if let Some(text) = returned.as_string() {
+                    let text = text.to_string().map_err(|e| e.to_string())?;
+                    output.lock().unwrap_or_else(std::sync::PoisonError::into_inner).result(text)?;
+                }
+                return Ok(());
             }
             let calls = std::mem::take(&mut *pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
             if !calls.is_empty() {

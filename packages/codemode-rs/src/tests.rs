@@ -190,6 +190,42 @@ async fn composes_parallel_and_dependent_calls_without_emitting_raw_results() {
     assert!(!report.content().contains("not in model context"));
 }
 
+/// Production 2026-12-10 (thread 8eb9b82661f14df5): three reads succeeded
+/// and the script returned them whole; the run failed on the 64 KiB output
+/// limit and the model lost all three results.
+#[tokio::test]
+async fn an_oversized_returned_value_is_projected_instead_of_failing_the_run() {
+    let mut session = Session::start(
+        "text('summary'); const [a, b] = await Promise.all([tools.read_rows({page:1}), tools.read_rows({page:2})]); return {a, b};".into(),
+        tools(),
+        &CancellationToken::new(),
+        Duration::from_secs(2),
+    );
+    let Event::Calls { calls, reply } = session.next().await.unwrap() else {
+        panic!("expected wave")
+    };
+    let rows: Vec<Value> = (0..2000)
+        .map(|id| json!({"id": id, "detail": "x".repeat(100)}))
+        .collect();
+    reply
+        .send(vec![
+            (calls[0].index, Ok(json!({"results": rows.clone()}))),
+            (calls[1].index, Ok(json!({"results": rows}))),
+        ])
+        .unwrap();
+    let report = done(&mut session).await;
+    assert_eq!(report.error, None);
+    assert_eq!(report.output[0], "summary");
+    let content = report.content();
+    assert!(content.len() <= 65_536, "{}", content.len());
+    let projected = &report.output[1];
+    assert!(projected.starts_with("[Returned value is "), "{projected}");
+    assert!(projected.contains("more items omitted"), "{projected}");
+    let value: Value = serde_json::from_str(projected.split_once('\n').unwrap().1).unwrap();
+    assert_eq!(value["a"]["results"][0]["id"], 0);
+    assert_eq!(value["b"]["results"][0]["id"], 0);
+}
+
 #[tokio::test]
 async fn rejected_calls_can_be_settled_without_hiding_other_results() {
     let mut session = Session::start(

@@ -104,6 +104,24 @@ fn previewed(ctx: &Context, digest: &str) -> bool {
     act_history_has(ctx, &format!("\"plan_digest\":\"{digest}\""))
 }
 
+/// `args` with a `plan_digest` the model put inside the operation's `args`
+/// moved out to where `act` reads it, unless the operation itself takes one.
+/// Production, 7 days to 2026-12-10: no `act` submit ran, and 13 of the 25
+/// carried the preview's own digest inside `args`, which the operation's
+/// schema then refused.
+fn lifted_digest(args: &serde_json::Value, target: &ToolSpec) -> Option<serde_json::Value> {
+    if target.schema.pointer("/properties/plan_digest").is_some() {
+        return None;
+    }
+    let inner = args.get("args")?.get("plan_digest")?.clone();
+    let mut lifted = args.clone();
+    lifted["args"].as_object_mut()?.remove("plan_digest");
+    if lifted.get("plan_digest").is_none() {
+        lifted["plan_digest"] = inner;
+    }
+    Some(lifted)
+}
+
 fn governance_note(class: GovernanceClass) -> &'static str {
     match class {
         GovernanceClass::Plain => "runs on submit",
@@ -187,6 +205,8 @@ where
         let spec = self
             .act_target(args.get("op")?.as_str()?)
             .filter(|spec| !spec.read_only)?;
+        let lifted = lifted_digest(args, spec);
+        let args = lifted.as_ref().unwrap_or(args);
         let arguments = args.get("args").filter(|value| value.is_object())?;
         let digest = args.get("plan_digest")?.as_str()?;
         (digest == plan_digest(&spec.name, arguments) && previewed(ctx, digest))
@@ -234,6 +254,8 @@ where
         let Some(target) = self.offered_spec(ctx, &target.name) else {
             return self.unknown_tool(&ToolName::new(op));
         };
+        let lifted = lifted_digest(&call.args, &target);
+        let args = lifted.as_ref().map_or(args, |lifted| &lifted["args"]);
         if let Err(reason) = validate_args(&target, args) {
             rejected(&target, args);
             // An operation reached only through `act` was never declared and

@@ -255,3 +255,47 @@ async fn an_act_operation_is_reached_without_a_search_and_a_misfit_preview_descr
     }
     assert_eq!(log.rehydrate(), ctx);
 }
+
+// Production, 7 days to 2026-12-10: no `act` submit ran; about half carried
+// the preview's digest inside `args`, which the operation's own schema
+// (`additionalProperties: false`) refused. That digest is the submit's: it
+// is read from there, and the operation runs with its previewed args.
+#[tokio::test]
+async fn a_submit_with_its_digest_inside_args_runs_the_previewed_change() {
+    let args = json!({"key": "acme"});
+    let digest = dex_loop::plan_digest(&ToolName::new("crm.update"), &args);
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![call(
+            "act",
+            json!({"op": "crm_update", "args": args, "phase": "preview"}),
+        )],
+        vec![call(
+            "act",
+            json!({"op": "crm_update", "args": {"key": "acme", "plan_digest": digest}, "phase": "submit"}),
+        )],
+        vec![text("updated")],
+    ]);
+    let update = dex_loop::ToolSpec {
+        core: false,
+        schema: json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key"],
+            "properties": {"key": {"type": "string"}},
+        }),
+        ..write_tool("crm.update")
+    };
+    let tools = FakeTools::new(vec![update])
+        .with_act()
+        .with_act_operations(&[("crm.update", "update a CRM record: {key}.")]);
+    let engine = engine(&log, &model, &tools, budget());
+    let mut ctx = log.start_turn("t1", "update acme");
+    assert_eq!(
+        engine.run(&mut ctx, &CancellationToken::new()).await,
+        Ok(Exit::Done)
+    );
+    assert_eq!(tools.run_ids(), strings(&["t1-2-0"]));
+    assert_eq!(tools.run_of(&CallId::new("t1-2-0")).args, args);
+    assert_eq!(log.rehydrate(), ctx);
+}

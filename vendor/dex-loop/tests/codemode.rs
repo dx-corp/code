@@ -14,6 +14,33 @@ use support::*;
 #[derive(Clone)]
 struct JsonTools(FakeTools);
 
+/// Answers every read with about 100 KB of rows, as a full test detail does.
+#[derive(Clone)]
+struct BulkTools(FakeTools);
+impl Tools for BulkTools {
+    fn catalog(&self) -> &[ToolSpec] {
+        self.0.catalog()
+    }
+    async fn search(&self, principal: &dex_loop::PrincipalId, query: &str) -> Vec<ToolName> {
+        self.0.search(principal, query).await
+    }
+    async fn policy(&self, ctx: &Context, call: &ProposedCall) -> Verdict {
+        self.0.policy(ctx, call).await
+    }
+    async fn run(
+        &self,
+        thread: &ThreadId,
+        call: &ProposedCall,
+        cancel: &CancellationToken,
+    ) -> ToolResult {
+        let _ = self.0.run(thread, call, cancel).await;
+        let rows: Vec<_> = (0..1000)
+            .map(|id| json!({"id": id, "detail": "x".repeat(90)}))
+            .collect();
+        ToolResult::text(json!({"key": call.args["key"], "results": rows}).to_string())
+    }
+}
+
 #[derive(Clone)]
 struct OutcomeTools(FakeTools, Outcome);
 impl Tools for OutcomeTools {
@@ -83,6 +110,41 @@ fn outer_result(log: &FakeLog, id: &str) -> (Outcome, String) {
 
 fn script(code: &str) -> Result<dex_loop::ModelChunk, dex_loop::ModelError> {
     call("codemode", json!({"code": code}))
+}
+
+/// Production thread 8eb9b82661f14df5: every nested read succeeded and the
+/// script returned them whole; the run failed on the 64 KiB output limit.
+#[tokio::test]
+async fn a_script_returning_more_than_64_kib_succeeds_with_a_bounded_projection() {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![script(
+            r#"
+        const [a, b] = await Promise.all([tools.lookup({key:"a"}), tools.lookup({key:"b"})]);
+        return {a, b};
+    "#,
+        )],
+        vec![text("done")],
+    ]);
+    let tools = BulkTools(FakeTools::new(vec![read_tool("lookup")]));
+    let engine = Engine::new(
+        log.clone(),
+        model.clone(),
+        tools.clone(),
+        FakeEffects::default(),
+        Lexicon::default(),
+        Budget::default(),
+    );
+    let mut ctx = log.start_turn("t1", "compose");
+    assert_eq!(
+        engine.run(&mut ctx, &CancellationToken::new()).await,
+        Ok(Exit::Done)
+    );
+    let (outcome, output) = outer_result(&log, "t1-1-0");
+    assert_eq!(outcome, Outcome::Succeeded, "{output}");
+    assert!(output.len() <= 64 * 1024, "{}", output.len());
+    assert!(output.contains("more items omitted"), "{output}");
+    assert!(output.contains(r#""key":"a""#) && output.contains(r#""key":"b""#));
 }
 
 #[tokio::test]

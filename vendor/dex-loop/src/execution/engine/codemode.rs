@@ -48,6 +48,10 @@ pub fn run_reference() -> ToolSpec {
 }
 
 /// What the script that stalls the turn is told after its own output.
+/// Ends a succeeded script's output that sanitization grew past Dex's 64 KiB.
+const SANITIZED_CUT: &str =
+    "\n[Script output shortened to 64 KiB; return only the fields you need for the rest]";
+
 pub const IDLE_SCRIPTS_NOTICE: &str = "This is the second script in a row that called no tool, so no tools are offered now. Answer from what is established; what could not be found or confirmed stays unconfirmed.";
 
 pub(super) fn spec(searcher: &str) -> ToolSpec {
@@ -395,11 +399,16 @@ where
                         .cloned()
                         .collect();
                     if outcome == Outcome::Succeeded && content.len() > 64 * 1024 {
-                        return Ok(ToolResult::error(
-                            "script text exceeds Dex's 64 KiB capacity after sanitization; return a smaller projection",
-                        ));
-                    }
-                    if content.len() > 64 * 1024 {
+                        // Sanitization can grow output the VM already bounded.
+                        // The nested calls succeeded, so keep the head of the
+                        // result with an explicit cut rather than fail the run.
+                        let mut end = 64 * 1024 - SANITIZED_CUT.len();
+                        while !content.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        content.truncate(end);
+                        content.push_str(SANITIZED_CUT);
+                    } else if content.len() > 64 * 1024 {
                         // Host-added unknown evidence takes priority over a
                         // large partial projection; shortening remains explicit.
                         const NOTE: &str = "\n[Earlier partial script output shortened to preserve outcome evidence]\n";
