@@ -207,13 +207,23 @@ where
     /// as the call its route names (`unwrap_tool_call`, exactly as for a
     /// direct call); any other call unchanged. `tools.call` is the VM's own
     /// helper, which dispatches to the admitted `tools.<name>` function, so
-    /// a write keeps its own policy and nothing is redirected to `act`.
-    fn resolve_script_call(&self, ctx: &Context, name: &str, args: Value) -> (ToolName, Value) {
-        let tool = ToolName::new(name);
-        if self.wrapper(&tool).is_none() {
-            return (tool, args);
-        }
-        self.unwrap_tool_call(ctx, tool, args)
+    /// a write keeps its own policy and nothing is redirected to `act`. The
+    /// arguments are then interpreted as a direct call's are
+    /// (`routed_arguments`), with what was interpreted.
+    fn resolve_script_call(
+        &self,
+        ctx: &Context,
+        name: &str,
+        args: Value,
+    ) -> (ToolName, Value, Vec<String>) {
+        let proposed = ToolName::new(name);
+        let (tool, args) = if self.wrapper(&proposed).is_none() {
+            (proposed.clone(), args)
+        } else {
+            self.unwrap_tool_call(ctx, proposed.clone(), args)
+        };
+        let (args, interpreted) = self.routed_arguments(&proposed, &tool, args);
+        (tool, args, interpreted)
     }
 
     pub(super) async fn run_codemode(
@@ -473,7 +483,7 @@ where
                     let proposals: Vec<_> = calls
                         .iter()
                         .map(|request| {
-                            let (tool, args) =
+                            let (tool, args, interpreted) =
                                 self.resolve_script_call(ctx, &request.name, request.args.clone());
                             ProposedCall::new(
                                 CallId::new(format!(
@@ -485,6 +495,7 @@ where
                                 args,
                                 parent.principal.clone(),
                             )
+                            .interpreted(interpreted)
                         })
                         .collect();
                     self.emit(

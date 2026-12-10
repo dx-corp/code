@@ -959,3 +959,72 @@ async fn an_invalid_script_call_is_taught_the_valid_shape() {
         "the script's refusal teaches the shape: {output}"
     );
 }
+
+/// A wrapper declares the union of its routes' fields. A direct call that
+/// carries another route's field runs with only the fields its tool takes;
+/// a script's call of the same wrapper is interpreted the same way instead
+/// of being refused by the routed tool's closed schema.
+#[tokio::test]
+async fn a_script_call_drops_another_routes_fields_like_a_direct_call() {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![script(
+            r#"
+        const found = await tools.find({scope: "capabilities", query: "assign training", limit: 5});
+        text(JSON.stringify(found));
+    "#,
+        )],
+        vec![text("done")],
+    ]);
+    let closed = |name: &str, properties: serde_json::Value| ToolSpec {
+        schema: json!({"type": "object", "additionalProperties": false, "properties": properties}),
+        ..read_tool(name)
+    };
+    let route = |field: &str, tool: &str| dex_loop::WrapperRoute {
+        field: field.into(),
+        value: None,
+        tool: ToolName::new(tool),
+    };
+    let wrapper = dex_loop::ToolWrapper {
+        spec: ToolSpec {
+            schema: json!({"type": "object", "additionalProperties": false, "properties": {
+                "scope": {"type": "string"}, "query": {"type": "string"},
+                "limit": {"type": "integer"}}}),
+            ..read_tool("find")
+        },
+        routes: vec![route("scope", "x.describe"), route("query", "x.search")],
+    };
+    let tools = FakeTools::new(vec![
+        closed("x.describe", json!({"scope": {"type": "string"}})),
+        closed(
+            "x.search",
+            json!({"query": {"type": "string"}, "limit": {"type": "integer"}}),
+        ),
+    ])
+    .wrappers(vec![wrapper]);
+    let mut ctx = log.start_turn("t1", "compose");
+    assert_eq!(
+        engine(&log, &model, &tools, Budget::default())
+            .run(&mut ctx, &CancellationToken::new())
+            .await,
+        Ok(Exit::Done)
+    );
+    let runs = tools.runs();
+    assert_eq!(runs.len(), 1, "the routed read ran once");
+    assert_eq!(runs[0].args, json!({"scope": "capabilities"}));
+    let interpreted = log
+        .events()
+        .into_iter()
+        .find_map(|event| match event {
+            Event::CodeModeCallsProposed { calls, .. } => Some(calls[0].interpreted.clone()),
+            _ => None,
+        })
+        .expect("the script's call was proposed");
+    assert_eq!(
+        interpreted,
+        [
+            "left out limit 5: the tool this call routes to does not take it",
+            "left out query \"assign training\": the tool this call routes to does not take it",
+        ]
+    );
+}
