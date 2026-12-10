@@ -56,10 +56,6 @@ const EXTEND_PATH: &str = "/remoterunner.v1.RemoteRunnerService/ExtendRunnerSess
 const STEP_PATH: &str = "/remoterunner.v1.RemoteRunnerService/ExecuteRunnerSessionStep";
 const STEP_OPERATION_GENERIC: &str = "RUNNER_SESSION_STEP_OPERATION_GENERIC";
 
-/// Scopes `RemoteRunnerService` requires on top of the default login scopes
-/// (`proto/remoterunner/v1/remoterunner.proto`, `required_scopes`).
-pub const CLOUD_LOGIN_SCOPES: &str = "remote-runner:read remote-runner:write";
-
 /// Where the repository lives inside the sandbox. `/workspace` is the hosted
 /// runner's `MAESTRO_WORKSPACE_ROOT`.
 pub const CLOUD_REPO_DIR: &str = "/workspace/repo";
@@ -1599,8 +1595,9 @@ async fn cmd_login() -> Result<i32> {
     if !io::stdin().is_terminal() {
         bail!("`deixic-code cloud login` needs an interactive terminal for the browser login");
     }
-    println!("Deixic Code cloud login (scopes: {CLOUD_LOGIN_SCOPES})");
-    crate::init_cli::perform_evalops_login_with_scopes(CLOUD_LOGIN_SCOPES).await?;
+    let scopes = crate::init_cli::cloud_login_scopes();
+    println!("Deixic Code cloud login (scopes: {scopes})");
+    crate::init_cli::perform_evalops_login_with_scopes(scopes).await?;
     println!("Deixic credentials saved. Run `deixic-code cloud list` to verify the scopes.");
     Ok(0)
 }

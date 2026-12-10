@@ -14,8 +14,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::{
-    OAuthCredentials, OAuthTokenExchange, REQUIRED_LOGIN_SCOPES, identity_base_from_env,
-    metadata_string, non_empty, open_browser, provider_ref, response_detail, save_credentials,
+    OAuthCredentials, OAuthTokenExchange, identity_base_from_env, metadata_string, non_empty,
+    open_browser, provider_ref, response_detail, save_credentials,
 };
 
 /// The reviewed first-party client for device sign-in. Identity refuses the
@@ -91,7 +91,7 @@ pub async fn perform_evalops_device_login() -> Result<()> {
         &client,
         &identity_base_from_env(),
         &device_client_id(),
-        REQUIRED_LOGIN_SCOPES,
+        super::required_login_scopes(),
         terminal,
     )
     .await?;
