@@ -1924,13 +1924,19 @@ where
                         })
                     })
                     .unwrap_or_else(|| question.to_owned());
+                let purpose = crate::SlackMessageDraft::from_form(&call.args).map(|draft| {
+                    crate::QuestionPurpose::SlackMessageDraft {
+                        principal: call.principal.clone(),
+                        draft,
+                    }
+                });
                 self.emit(
                     ctx,
                     vec![Event::Question {
                         call: call.id.clone(),
                         text,
                         choices: question_choices::from_args(&call.args),
-                        purpose: None,
+                        purpose,
                         confirmation: call
                             .args
                             .get("confirmation")

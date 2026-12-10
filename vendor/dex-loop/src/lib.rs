@@ -90,7 +90,7 @@ pub use content_policy::{
 };
 pub use context::{
     AttachmentInput, Context, Entry, MAX_CONTEXT_ATTACHMENTS, Message, POLICY_BLOCKED,
-    TOOL_EVIDENCE_LIMIT, ToolEvidence, TurnOutput, is_policy_blocked,
+    SlackDraftSubmission, TOOL_EVIDENCE_LIMIT, ToolEvidence, TurnOutput, is_policy_blocked,
 };
 pub use engine::{
     ACT, ANSWER_UNSUPPORTED_LINE, CODEMODE, CUT_OFF_NOTICE, DEFAULT_TOOL_CALL_DEADLINE, Engine,
@@ -103,9 +103,9 @@ pub use event::{
     Cursor, ErrorClass, ErrorCode, Event, FinishReason, GatewayAttemptFailure, GatewayDependency,
     GatewayRetryDisposition, HEADLESS_AUTO_APPROVER, InteractionMode, MessageId, Outcome, Output,
     OutputRef, POSTHOG_SETUP_COMPLETE, PrincipalId, ProposedCall, ProviderReasoning,
-    QuestionPurpose, ReceiptId, RichAction, RichBlocks, ServedBy, SpecialistConnection,
-    SpecialistProfile, StepTiming, ThreadContextProfile, ThreadId, ToolName, ToolResult, TurnId,
-    Usage, args_digest,
+    QuestionPurpose, ReceiptId, RichAction, RichBlocks, SLACK_MESSAGE_POST, ServedBy,
+    SlackMessageDraft, SpecialistConnection, SpecialistProfile, StepTiming, ThreadContextProfile,
+    ThreadId, ToolName, ToolResult, TurnId, Usage, args_digest,
 };
 pub use event::{
     COMPACTION_EVIDENCE_VERSION, POSTHOG_PAGEVIEWS_TOOL, POSTHOG_RESULT_PREFIX,
