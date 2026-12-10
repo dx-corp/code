@@ -579,6 +579,12 @@ where
                                 "not executed: admitted model usage is unresolved; reconcile it before further spend or effects",
                             ))
                         } else if let Err(reason) = validate_args(&entry, &call.args) {
+                            // The same teaching refusal a direct call gets:
+                            // the nearest fields and a valid call built from
+                            // the tool's schema (production 2026-12-10: a
+                            // script's bare schema error left the model guessing).
+                            let reason = arguments_refusal(&entry, &call.args)
+                                .map_or(reason.clone(), |refusal| format!("{reason}. {refusal}"));
                             Some(ToolResult::error(reason))
                         } else if let Err(reason) =
                             self.script_context_admission(ctx, call, &mut graph_read_reserved)
