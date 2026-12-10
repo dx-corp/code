@@ -981,12 +981,9 @@ where
                     StreamStep::Chunk(Ok(ModelChunk::ToolCall { name, args })) => {
                         let index = calls.len();
                         let id = call_id(&turn, step, index);
-                        let offered = self
-                            .wrapper(&name)
-                            .map(|wrapper| wrapper.spec.schema.clone());
+                        let proposed = name.clone();
                         let (name, args) = self.unwrap_tool_call(ctx, name, args);
-                        let (args, interpreted) =
-                            self.interpret_arguments(&name, args, offered.as_ref());
+                        let (args, interpreted) = self.routed_arguments(&proposed, &name, args);
                         let call = ProposedCall::new(id, name, args, principal.clone())
                             .interpreted(interpreted);
                         // The answer-only call offers no tools, so nothing may

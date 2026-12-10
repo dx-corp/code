@@ -69,6 +69,23 @@ where
         (serde_json::Value::Object(normalized.args), notes)
     }
 
+    /// `args` of a call the model proposed as `proposed`, now addressed to
+    /// `tool`, as the layer interprets them: a call a wrapper routed drops
+    /// the fields only another route takes. Direct calls and a script's
+    /// calls both go through here, so a field a direct call may carry is
+    /// never a refusal inside a script.
+    pub(super) fn routed_arguments(
+        &self,
+        proposed: &ToolName,
+        tool: &ToolName,
+        args: serde_json::Value,
+    ) -> (serde_json::Value, Vec<String>) {
+        let offered = self
+            .wrapper(proposed)
+            .map(|wrapper| wrapper.spec.schema.clone());
+        self.interpret_arguments(tool, args, offered.as_ref())
+    }
+
     /// Whether a declared wrapper routes to `name`, which makes it callable.
     pub(super) fn routed_by_wrapper(&self, name: &ToolName) -> bool {
         self.tools
