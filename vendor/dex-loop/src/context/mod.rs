@@ -210,6 +210,16 @@ pub struct TurnOutput {
     pub receipt: Option<ReceiptId>,
 }
 
+/// The latest edited Slack draft and its delivery attempt in the running turn.
+/// Folded from owner events independently of bounded tool evidence and summaries.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlackDraftSubmission {
+    pub question: CallId,
+    pub principal: PrincipalId,
+    pub draft: crate::SlackMessageDraft,
+    pub delivery: Option<CallId>,
+}
+
 /// The latest owner tool completions retained independently of model history.
 /// Proposals and results are paired only by the typed event fold.
 #[derive(Clone, Debug, PartialEq)]
@@ -320,6 +330,7 @@ pub struct Context {
     uncertain_calls: Vec<ProposedCall>,
     // Derived only from exact Question/Answer rows, retained outside summaries.
     action_confirmations: Vec<(CallId, ActionConfirmation, ConfirmationDecision, bool)>,
+    slack_draft_submission: Option<SlackDraftSubmission>,
     // Exact owner policy previews survive model-history cuts. Expired refs fail closed.
     action_previews: Vec<ProposedCall>,
     /// The owner's plain question for a preview, by proposal call id.
@@ -427,6 +438,7 @@ impl Context {
             authorized_principal: None,
             uncertain_calls: Vec::new(),
             action_confirmations: Vec::new(),
+            slack_draft_submission: None,
             action_previews: Vec::new(),
             action_questions: Vec::new(),
             policy_blocks: Vec::new(),
@@ -464,6 +476,8 @@ impl Context {
     /// This carries no executable capability and never uses model-authored text as proof.
     pub(crate) fn retain_owner_evidence_from(&mut self, source: &Self) {
         self.tool_evidence.clone_from(&source.tool_evidence);
+        self.slack_draft_submission
+            .clone_from(&source.slack_draft_submission);
         self.context_pocket_authority_lost = source.context_pocket_authority_lost;
         self.grc_script_read.clone_from(&source.grc_script_read);
     }
@@ -472,6 +486,10 @@ impl Context {
     /// folded into this evidence. The records remain in event cursor order.
     pub fn tool_evidence(&self) -> &[ToolEvidence] {
         &self.tool_evidence
+    }
+
+    pub fn slack_draft_submission(&self) -> Option<&SlackDraftSubmission> {
+        self.slack_draft_submission.as_ref()
     }
 
     /// Paired outcomes from the current turn, including recorded read failures.
@@ -1320,7 +1338,19 @@ impl Context {
                     }
                 }
             }
-            Event::ToolStarted { call, .. } => {
+            Event::ToolStarted {
+                call,
+                tool,
+                principal,
+                ..
+            } => {
+                if tool.as_str() == crate::SLACK_MESSAGE_POST
+                    && let Some(submission) = &mut self.slack_draft_submission
+                    && &submission.principal == principal
+                    && submission.delivery.is_none()
+                {
+                    submission.delivery = Some(call.clone());
+                }
                 // A crash after a nested dispatch must block a fresh script
                 // from repeating it, even when the outer ledger is unknown.
                 if let Some(proposal) = self
@@ -1373,6 +1403,25 @@ impl Context {
                 receipt,
                 ..
             } => {
+                if *outcome == Outcome::Succeeded
+                    && let Some(proposal) = self.proposed_call(call)
+                    && proposal.tool.as_str() == "user.ask"
+                    && crate::SlackMessageDraft::from_form(&proposal.args).is_some()
+                    && let Output::Text(answer) = output
+                    && let Ok(draft) = serde_json::from_str::<crate::SlackMessageDraft>(answer)
+                    && draft.is_valid()
+                    && self
+                        .slack_draft_submission
+                        .as_ref()
+                        .is_none_or(|submission| submission.question != *call)
+                {
+                    self.slack_draft_submission = Some(SlackDraftSubmission {
+                        question: call.clone(),
+                        principal: proposal.principal.clone(),
+                        draft,
+                        delivery: None,
+                    });
+                }
                 if *outcome == Outcome::Succeeded {
                     let proposed = self.proposed_call(call);
                     self.turn_outputs.push(TurnOutput {
@@ -1806,6 +1855,7 @@ impl Context {
         }
         self.turn = Some(turn.clone());
         self.turn_outputs.clear();
+        self.slack_draft_submission = None;
         self.acting = Some(principal.clone());
         self.status = Status::Running;
         self.step = 0;

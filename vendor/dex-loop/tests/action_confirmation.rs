@@ -595,6 +595,86 @@ fn starting_a_dispatch_consumes_consent_even_when_the_effect_fails_or_is_unknown
 }
 
 #[tokio::test]
+async fn ask_human_parks_the_turn_with_its_editable_slack_draft() {
+    let log = support::FakeLog::default();
+    let draft = dex_loop::SlackMessageDraft {
+        recipient: "Jane Alvarez".into(),
+        text: "Hi Jane,\n\nCould you share the rollout notes?".into(),
+    };
+    let edited = json!({"recipient":"C123","text":"Edited message\nSecond line. "});
+    let args = json!({
+        "channel_id":"C123", "text":edited["text"],
+        "idempotency_key":support::thread().call_idempotency_key(&CallId::new("slack-draft-1-0"))
+    });
+    let model = support::FakeModel::new(vec![
+        vec![support::call(
+            "user.ask",
+            json!({"question":"Send a Slack message","form":{"op":dex_loop::SLACK_MESSAGE_POST,"draft":draft}}),
+        )],
+        vec![support::call(
+            "act",
+            json!({
+                "phase":"preview", "op":dex_loop::SLACK_MESSAGE_POST, "args":args
+            }),
+        )],
+        vec![support::call(
+            "act",
+            json!({
+                "phase":"submit", "op":dex_loop::SLACK_MESSAGE_POST, "args":args,
+                "plan_digest":dex_loop::plan_digest(&ToolName::new(dex_loop::SLACK_MESSAGE_POST), &args)
+            }),
+        )],
+        vec![support::text("Done.")],
+    ]);
+    let tools = support::FakeTools::new(vec![
+        support::ask_tool("user.ask"),
+        support::write_tool(dex_loop::SLACK_MESSAGE_POST),
+    ])
+    .with_act()
+    .with_act_operations(&[(dex_loop::SLACK_MESSAGE_POST, "Send a Slack message")]);
+    let engine = Engine::new(
+        log.clone(),
+        model.clone(),
+        tools.clone(),
+        support::FakeEffects::default(),
+        Lexicon::default(),
+        Budget::default(),
+    );
+    let mut ctx = log.start_turn("slack-draft", "Draft a Slack follow-up");
+    let Exit::Asked(asked) = engine
+        .run(&mut ctx, &CancellationToken::new())
+        .await
+        .unwrap()
+    else {
+        panic!("the turn must wait on the draft");
+    };
+    assert!(log.events().iter().any(|event| matches!(
+        event,
+        Event::Question { call, confirmation: None, purpose: Some(dex_loop::QuestionPurpose::SlackMessageDraft { draft: saved, .. }), .. }
+            if call == &asked && saved == &draft
+    )));
+    assert!(tools.runs().is_empty());
+    log.host_append(Event::Answer {
+        call: asked.clone(),
+        principal: support::alice(),
+        text: edited.to_string(),
+        confirmation_decision: ConfirmationDecision::Unspecified,
+        args_digest: String::new(),
+    });
+    ctx = log.rehydrate();
+    assert_eq!(
+        engine.run(&mut ctx, &CancellationToken::new()).await,
+        Ok(Exit::Done)
+    );
+    assert!(model.seen().iter().flatten().any(|message| matches!(
+        message, dex_loop::Message::Tool { call, output: Output::Text(text), .. }
+            if call == &asked && text == &edited.to_string()
+    )));
+    assert_eq!(tools.runs().last().unwrap().args, args);
+    assert_eq!(ctx, log.rehydrate());
+}
+
+#[tokio::test]
 async fn a_declared_question_purpose_parks_the_turn_on_its_fixed_question() {
     let log = support::FakeLog::default();
     let model = support::FakeModel::new(vec![vec![support::call(

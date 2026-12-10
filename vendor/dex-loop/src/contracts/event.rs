@@ -110,6 +110,13 @@ pub struct ThreadId {
     pub thread: String,
 }
 
+impl ThreadId {
+    /// Qualify a thread-local call ID for idempotency at a downstream owner.
+    pub fn call_idempotency_key(&self, call: &CallId) -> String {
+        format!("{}:{}:{}:{call}", self.org, self.workspace, self.thread)
+    }
+}
+
 /// The immutable context boundary of an owner-reserved runtime thread.
 /// A restricted execution never shares an id with a normal workspace chat.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -930,6 +937,41 @@ pub fn posthog_setup_event_id(call: &str) -> String {
 pub enum QuestionPurpose {
     PosthogConnection,
     PosthogPageviews(posthog_read_contract::PageviewRead),
+    SlackMessageDraft {
+        principal: PrincipalId,
+        draft: SlackMessageDraft,
+    },
+}
+
+pub const SLACK_MESSAGE_POST: &str = "slack.message.post";
+
+/// Editable text for a Slack send requested from a person in the conversation.
+/// The recipient is a lookup term, not an authorized Slack destination.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlackMessageDraft {
+    pub recipient: String,
+    pub text: String,
+}
+
+impl SlackMessageDraft {
+    pub fn from_form(args: &serde_json::Value) -> Option<Self> {
+        let form = args.get("form")?;
+        if form.get("op")?.as_str()? != SLACK_MESSAGE_POST {
+            return None;
+        }
+        let draft: Self = serde_json::from_value(form.get("draft")?.clone()).ok()?;
+        draft.is_valid().then_some(draft)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        !self.recipient.trim().is_empty()
+            && !self.recipient.contains(['\r', '\n', '\0'])
+            && self.recipient.chars().count() <= 256
+            && !self.text.trim().is_empty()
+            && !self.text.contains('\0')
+            && self.text.chars().count() <= 3_000
+    }
 }
 
 pub fn posthog_query_event_id(call: &str) -> String {
@@ -996,6 +1038,7 @@ impl QuestionPurpose {
             Self::PosthogConnection => "Connect your PostHog account to continue this request.",
             // The engine writes this question with the exact project and SQL.
             Self::PosthogPageviews(_) => "Approve one read-only PostHog pageview query?",
+            Self::SlackMessageDraft { .. } => "Send a Slack message",
         }
     }
 }
