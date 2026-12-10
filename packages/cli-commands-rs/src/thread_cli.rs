@@ -505,6 +505,7 @@ mod tests {
                                 unread_count: 2,
                                 ..Default::default()
                             }],
+                            ..Default::default()
                         }
                         .encode_to_vec()
                     }
