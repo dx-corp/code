@@ -917,3 +917,45 @@ fn the_declared_script_tool_says_what_scripts_are_for_and_not_how_to_inspect_the
     assert!(run.description.contains("use tools_search for that"));
     assert!(run.description.len() < dex_loop::RUN_REFERENCE.len() / 2);
 }
+
+/// A script call with a field the tool does not declare gets the same
+/// teaching refusal as a direct call: the nearest fields and a valid call
+/// built from the schema (production 2026-12-10: `search` from a script
+/// with `query` on a describe scope failed with the bare schema error).
+#[tokio::test]
+async fn an_invalid_script_call_is_taught_the_valid_shape() {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![script(
+            r#"
+        const [result] = await Promise.allSettled([tools.closed({scope:"procedures", query:"x"})]);
+        text(String(result.reason?.message ?? result.reason));
+    "#,
+        )],
+        vec![text("done")],
+    ]);
+    let closed = ToolSpec {
+        schema: json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["scope"],
+            "properties": {"scope": {"type": "string"}, "name": {"type": "string"}},
+        }),
+        ..read_tool("closed")
+    };
+    let tools = FakeTools::new(vec![closed]);
+    let mut ctx = log.start_turn("t1", "compose");
+    assert_eq!(
+        engine(&log, &model, &tools, Budget::default())
+            .run(&mut ctx, &CancellationToken::new())
+            .await,
+        Ok(Exit::Done)
+    );
+    assert!(tools.runs().is_empty());
+    let (_, output) = outer_result(&log, "t1-1-0");
+    assert!(output.contains("invalid arguments:"), "{output}");
+    assert!(
+        output.contains("A valid call built from its schema"),
+        "the script's refusal teaches the shape: {output}"
+    );
+}
