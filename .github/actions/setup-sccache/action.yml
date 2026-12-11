@@ -18,9 +18,9 @@ inputs:
     description: >
       sccache release tag. A runner that retains tools reuses the binary kept
       by an earlier job; otherwise mozilla-actions/sccache-action downloads it,
-      falling back to install.sh's verified download (v0.15.0 is pinned).
+      falling back to install.sh's verified download (v0.21.0 is pinned).
     required: false
-    default: v0.15.0
+    default: v0.21.0
   backend:
     description: >
       sccache storage backend. `auto` (default) probes the GCE metadata
