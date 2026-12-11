@@ -250,10 +250,14 @@ pub const MAX_CONTEXT_ATTACHMENTS: usize = 20;
 /// verifies message admission, principal access and immutable versions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttachmentInput {
+    /// The turn that admitted the files: the message's own turn, or for the
+    /// files of a reply that answered a question, the reply's channel turn.
     pub turn: TurnId,
     pub message_id: Option<MessageId>,
     pub principal: PrincipalId,
     pub attachments: Vec<ArtifactRef>,
+    /// The turn whose question these files answered. `None` for a message.
+    pub answered: Option<TurnId>,
 }
 
 /// Everything the engine knows about a thread.
@@ -1162,6 +1166,7 @@ impl Context {
                 text,
                 confirmation_decision,
                 args_digest,
+                reply,
             } => {
                 for (question, binding, decision, used) in &mut self.action_confirmations {
                     if question == call
@@ -1196,6 +1201,20 @@ impl Context {
                     && answer.is_none()
                 {
                     *answer = Some(text.clone());
+                    // The files of the reply that answered are this turn's
+                    // newest input. The reply's own channel turn admitted
+                    // them, so the attachment owner verifies them there.
+                    if let (Some(reply), Some(answered)) = (reply, self.turn.clone())
+                        && !reply.attachments.is_empty()
+                    {
+                        self.newest_attachment_input(AttachmentInput {
+                            turn: reply.turn.clone(),
+                            message_id: None,
+                            principal: principal.clone(),
+                            attachments: reply.attachments.clone(),
+                            answered: Some(answered),
+                        });
+                    }
                 }
             }
             Event::ClientToolResult {
@@ -1930,29 +1949,35 @@ impl Context {
             ..
         } = &message
         {
-            let current = AttachmentInput {
+            self.newest_attachment_input(AttachmentInput {
                 turn: turn.clone(),
                 message_id: message_id.clone(),
                 principal: principal.clone(),
                 attachments: attachments.clone(),
-            };
-            let mut seen: std::collections::BTreeSet<_> = attachments.iter().cloned().collect();
-            let mut budget = MAX_CONTEXT_ATTACHMENTS.saturating_sub(attachments.len());
-            let mut retained = vec![current];
-            for mut previous in std::mem::take(&mut self.attachment_inputs) {
-                previous
-                    .attachments
-                    .retain(|reference| seen.insert(reference.clone()));
-                self.attachment_history_truncated |= previous.attachments.len() > budget;
-                previous.attachments.truncate(budget);
-                if !previous.attachments.is_empty() {
-                    budget -= previous.attachments.len();
-                    retained.push(previous);
-                }
-            }
-            self.attachment_inputs = retained;
+                answered: None,
+            });
         }
         Arc::make_mut(&mut self.history).push(Entry { cursor, message });
+    }
+
+    /// Makes `current` the newest input and keeps earlier batches within the
+    /// context budget, newest first, without the references it repeats.
+    fn newest_attachment_input(&mut self, current: AttachmentInput) {
+        let mut seen: std::collections::BTreeSet<_> = current.attachments.iter().cloned().collect();
+        let mut budget = MAX_CONTEXT_ATTACHMENTS.saturating_sub(current.attachments.len());
+        let mut retained = vec![current];
+        for mut previous in std::mem::take(&mut self.attachment_inputs) {
+            previous
+                .attachments
+                .retain(|reference| seen.insert(reference.clone()));
+            self.attachment_history_truncated |= previous.attachments.len() > budget;
+            previous.attachments.truncate(budget);
+            if !previous.attachments.is_empty() {
+                budget -= previous.attachments.len();
+                retained.push(previous);
+            }
+        }
+        self.attachment_inputs = retained;
     }
 
     fn state_mut(&mut self, call: &CallId) -> Option<&mut CallState> {

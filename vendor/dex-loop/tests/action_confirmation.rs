@@ -326,6 +326,7 @@ async fn engine_confirmation(compact: bool) {
             text: "typed choice".into(),
             confirmation_decision: decision,
             args_digest: binding.args_digest,
+            reply: None,
         });
         // Resume from the durable Question/Answer log, as a new actor would.
         ctx = log.rehydrate();
@@ -419,6 +420,7 @@ fn events(decision: ConfirmationDecision, principal: &str) -> Vec<(Cursor, Event
             text: "a reply does not decide consent".into(),
             confirmation_decision: decision,
             args_digest: args_digest(&p.args),
+            reply: None,
         },
     ]
     .into_iter()
@@ -488,6 +490,7 @@ fn action_record_capacity_expires_old_references_without_summary_authority() {
                 text: String::new(),
                 confirmation_decision: ConfirmationDecision::Confirm,
                 args_digest: digest,
+                reply: None,
             },
         );
         let covered = ctx.cursor();
@@ -660,6 +663,7 @@ async fn ask_human_parks_the_turn_with_its_editable_slack_draft() {
         text: edited.to_string(),
         confirmation_decision: ConfirmationDecision::Unspecified,
         args_digest: String::new(),
+        reply: None,
     });
     ctx = log.rehydrate();
     assert_eq!(

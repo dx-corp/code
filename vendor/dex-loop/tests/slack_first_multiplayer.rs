@@ -204,6 +204,7 @@ fn answer(change: &PendingChange, principal: PrincipalId, decision: Confirmation
         text: "confirm".into(),
         confirmation_decision: decision,
         args_digest: change.binding.args_digest.clone(),
+        reply: None,
     });
 }
 

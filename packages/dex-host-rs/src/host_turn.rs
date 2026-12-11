@@ -389,6 +389,7 @@ impl<M: Model + 'static> HostTurnRun<M> {
                     ConfirmationDecision::Decline
                 },
                 args_digest: binding.args_digest.clone(),
+                reply: None,
             }])
             .await
             .map_err(|fenced| fenced.to_string())?;

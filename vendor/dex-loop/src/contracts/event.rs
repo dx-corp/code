@@ -84,6 +84,17 @@ string_id!(
     ArtifactRef
 );
 
+/// The channel reply an [`Event::Answer`] arrived on. The channel admitted the
+/// reply as `turn` and retained its files there, so `turn` is both the key a
+/// redelivered reply is recognised by and the coordinate the attachment owner
+/// verifies `attachments` against. It names no turn of the thread's own log.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnswerReply {
+    pub turn: TurnId,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<ArtifactRef>,
+}
+
 /// Owner-bound action details attached to a chat question. No prose grants authority.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionConfirmation {
@@ -1141,6 +1152,9 @@ pub enum Event {
         confirmation_decision: ConfirmationDecision,
         #[serde(default)]
         args_digest: String,
+        /// The channel reply this answer arrived on, when it brought files.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply: Option<AnswerReply>,
     },
     /// Control: a client session's outcome for one `ClientToolRequested`
     /// call. Only `Outcome::Succeeded` or `Outcome::Failed` are accepted
