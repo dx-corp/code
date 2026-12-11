@@ -160,6 +160,7 @@ async fn drive_to_completion<M: Model>(
                     // An unattended assumption is text, never human action consent.
                     confirmation_decision: ConfirmationDecision::Unspecified,
                     args_digest: String::new(),
+                    reply: None,
                 }])
                 .await
                 .map_err(|_fenced| {
@@ -353,6 +354,7 @@ mod tests {
                     text,
                     confirmation_decision,
                     args_digest,
+                    ..
                 } => Some((call, principal, text, confirmation_decision, args_digest)),
                 _ => None,
             })

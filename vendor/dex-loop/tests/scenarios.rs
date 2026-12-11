@@ -2026,6 +2026,7 @@ async fn question_parks_and_answer_resumes() {
         text: "eu".into(),
         confirmation_decision: dex_loop::ConfirmationDecision::Unspecified,
         args_digest: String::new(),
+        reply: None,
     });
     assert_eq!(engine.run(&mut ctx, &cancel).await, Ok(Exit::Done));
     assert_eq!(
@@ -2070,6 +2071,7 @@ async fn answer_from_another_principal_does_not_resume_a_question() {
         text: "us".into(),
         confirmation_decision: dex_loop::ConfirmationDecision::Unspecified,
         args_digest: String::new(),
+        reply: None,
     });
     assert_eq!(
         engine.run(&mut ctx, &cancel).await,
@@ -2950,6 +2952,8 @@ async fn failed_attempt_rows_precede_the_commit_and_never_change_history() {
     );
 }
 
+#[path = "scenarios/answer_files.rs"]
+mod answer_files;
 #[path = "scenarios/capacity_controls.rs"]
 mod capacity_controls;
 #[path = "scenarios/compaction_fallback.rs"]

@@ -245,6 +245,7 @@ impl Turn {
                 text: format!("{decision:?}"),
                 confirmation_decision: decision,
                 args_digest: binding.args_digest,
+                reply: None,
             }])
             .await
             .expect("append answer");
