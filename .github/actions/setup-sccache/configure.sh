@@ -283,6 +283,22 @@ if [[ "${SCCACHE_BACKEND}" == "gcs" ]]; then
     else
       echo "::warning::sccache GCS bucket ${SCCACHE_GCS_BUCKET_NAME} probe failed: ${bucket_reason}; falling back to the GitHub Actions cache backend"
     fi
+  elif [[ "${gcs_rw_mode}" == "READ_WRITE" && "${wif_ready}" != true ]]; then
+    # A push to main without the federated writer keeps the machine identity.
+    # GCE drones run as a read-only reader, so every cache write would fail
+    # without a word (clippy job 149655303348): ask GCS whether this identity
+    # may create objects, and read only when it may not.
+    : "${SCCACHE_GCS_WRITE_PROBE_URL:=https://storage.googleapis.com/storage/v1/b/${SCCACHE_GCS_BUCKET_NAME}/iam/testPermissions?permissions=storage.objects.create}"
+    set +e
+    write_grant="$("${SCCACHE_CURL}" -sS --connect-timeout 2 --max-time 5 \
+      -H "Authorization: Bearer ${access_token}" \
+      -H "Accept: application/json" \
+      "${SCCACHE_GCS_WRITE_PROBE_URL}")"
+    set -e
+    if [[ "${write_grant}" != *'"storage.objects.create"'* ]]; then
+      gcs_rw_mode="READ_ONLY"
+      echo "::warning::sccache ${gce_identity:-this identity} cannot write gs://${SCCACHE_GCS_BUCKET_NAME} and no writer credential was exchanged (give the job id-token: write and setup-sccache's wif-provider, reader-service-account and writer-service-account); reading only"
+    fi
   fi
 fi
 
