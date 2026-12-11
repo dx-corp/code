@@ -354,15 +354,28 @@ server_key="$(
 SCCACHE_SERVER_UDS="${RUNNER_TEMP:?RUNNER_TEMP is required}/sccache-${server_key}.sock"
 rm -f "${SCCACHE_SERVER_UDS}"
 
+# Strip each job's own roots from Rust cache keys so jobs share objects across
+# slots and job kinds. A drone slot gives every job its own checkout path and
+# Cargo home (registry crates compile with their source under CARGO_HOME as the
+# working directory), and sccache hashes the working directory and every
+# CARGO_* variable. sccache 0.21 strips these base directories from both and
+# leaves CARGO_TARGET_DIR and CARGO_BUILD_* out of the key; with 0.15 any
+# difference in those paths missed every crate. A Cargo home set after this
+# step is not covered; its registry crates then miss as before.
+sccache_basedirs="${GITHUB_WORKSPACE}"
+if [[ "${CARGO_HOME:-}" == /* && "${CARGO_HOME}" != *:* && "${CARGO_HOME%/}" != "${GITHUB_WORKSPACE%/}" ]]; then
+  sccache_basedirs="${sccache_basedirs}:${CARGO_HOME%/}"
+fi
+
 {
   echo "SCCACHE_IDLE_TIMEOUT=0"
   echo "RUSTC_WRAPPER=${SCCACHE_BIN}"
-  echo "SCCACHE_BASEDIRS=${GITHUB_WORKSPACE}"
+  echo "SCCACHE_BASEDIRS=${sccache_basedirs}"
   echo "SCCACHE_SERVER_UDS=${SCCACHE_SERVER_UDS}"
 } >>"${GITHUB_ENV}"
 export SCCACHE_IDLE_TIMEOUT=0
 export RUSTC_WRAPPER="${SCCACHE_BIN}"
-export SCCACHE_BASEDIRS="${GITHUB_WORKSPACE}"
+export SCCACHE_BASEDIRS="${sccache_basedirs}"
 export SCCACHE_SERVER_UDS
 
 if [[ "${SCCACHE_BACKEND}" != "gcs" ]]; then
