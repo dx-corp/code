@@ -20,7 +20,7 @@ else
   done
 fi
 if [[ ! -x "$BIN" ]]; then
-  echo "maestro binary not found; build with cargo build -p maestro" >&2
+  echo "maestro binary not found; build with cargo build --locked -p maestro-tui --bin maestro-tui or set MAESTRO_TUI_BIN" >&2
   exit 1
 fi
 if ! command -v tmux >/dev/null 2>&1; then
