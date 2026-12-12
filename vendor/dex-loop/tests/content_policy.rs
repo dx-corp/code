@@ -842,10 +842,25 @@ async fn a_grounded_buffered_reply_is_published_without_rewriting() {
     )));
 }
 
-/// On the answer-only call no rewrite fits the budget, so the answer is
-/// delivered as Dex wrote it instead of being withdrawn with no reply.
+fn assert_withheld(log: &FakeLog) {
+    assert!(log.text_writes().is_empty());
+    let events = log.events();
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::Final { .. }))
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        Event::Error {
+            code: dex_loop::ErrorCode::AnswerUnsupported,
+            ..
+        }
+    )));
+}
+
 #[tokio::test]
-async fn a_mismatch_on_the_last_budgeted_answer_is_delivered_not_withdrawn() {
+async fn a_mismatch_on_the_answer_only_step_is_withheld() {
     let (log, exit, _) = reflected_within(
         "unused",
         Budget {
@@ -854,36 +869,31 @@ async fn a_mismatch_on_the_last_budgeted_answer_is_delivered_not_withdrawn() {
         },
     )
     .await;
-    assert_eq!(exit, Ok(Exit::Done));
-    let events = log.events();
+    assert_eq!(exit, Ok(Exit::Failed));
+    assert_withheld(&log);
     assert!(
-        !events
+        !log.events()
             .iter()
             .any(|event| matches!(event, Event::ContentPolicyRepairRequested { .. }))
     );
-    assert!(events.iter().any(|event| matches!(
-        event, Event::Final { text, .. } if text == "I fixed the GitHub sync."
-    )));
 }
 
-/// One reflection per turn: what Dex writes after it is delivered as written.
 #[tokio::test]
-async fn after_one_reflection_the_reply_is_delivered_as_dex_wrote_it() {
-    let second = "I fixed the GitHub sync, and the re-read is queued.";
-    let (log, exit, _) = reflected(second).await;
-    assert_eq!(exit, Ok(Exit::Done));
-    let repairs = log
-        .events()
-        .iter()
-        .filter(|event| matches!(event, Event::ContentPolicyRepairRequested { .. }))
-        .count();
-    assert_eq!(repairs, 1);
-    assert!(log.events().iter().any(|event| matches!(
-        event, Event::Final { text, .. } if text == second
-    )));
+async fn a_rewrite_that_still_disagrees_is_withheld_without_looping() {
+    let (log, exit, ctx) = reflected("I fixed the GitHub sync, and the re-read is queued.").await;
+    assert_eq!(exit, Ok(Exit::Failed));
+    assert_withheld(&log);
+    assert_eq!(ctx, log.rehydrate());
+    assert_eq!(
+        log.events()
+            .iter()
+            .filter(|event| matches!(event, Event::ContentPolicyRepairRequested { .. }))
+            .count(),
+        1
+    );
 }
 
-/// A reviewer that disagrees with every draft and reports what its own model
+/// A reviewer that rejects an unsupported completion claim and reports what its own model
 /// call spent.
 struct MeteredReviewer(dex_loop::Usage);
 
@@ -895,13 +905,13 @@ impl dex_loop::FinalCheck for MeteredReviewer {
     fn reflect_metered<'a>(
         &'a self,
         _thread: &'a dex_loop::ThreadId,
-        _reply: &'a str,
+        reply: &'a str,
         _outputs: &'a [dex_loop::TurnOutput],
         _held: &'a [dex_loop::ToolName],
     ) -> futures_util::future::BoxFuture<'a, dex_loop::Reflection> {
         Box::pin(async move {
             dex_loop::Reflection {
-                facts: Some(QUEUED_FACT.to_owned()),
+                facts: reply.contains("fixed").then(|| QUEUED_FACT.to_owned()),
                 usage: self.0,
             }
         })
@@ -921,7 +931,7 @@ impl dex_loop::FinalCheck for MeteredReviewer {
 
 /// The review's own spend is recorded in the turn's usage, and a review that
 /// spends the rest of the token budget allows no rewrite: the draft is
-/// delivered as Dex wrote it.
+/// withheld without another model step.
 #[tokio::test]
 async fn a_review_that_spends_the_budget_counts_and_allows_no_rewrite() {
     let draft = "I fixed the GitHub sync.";
@@ -944,7 +954,8 @@ async fn a_review_that_spends_the_budget_counts_and_allows_no_rewrite() {
     .with_final_check(std::sync::Arc::new(MeteredReviewer(spent)))
     .run(&mut ctx, &CancellationToken::new())
     .await;
-    assert_eq!(exit, Ok(Exit::Done));
+    assert_eq!(exit, Ok(Exit::Failed));
+    assert_withheld(&log);
     let events = log.events();
     assert!(events.contains(&Event::Usage(spent)));
     assert!(
@@ -952,9 +963,6 @@ async fn a_review_that_spends_the_budget_counts_and_allows_no_rewrite() {
             .iter()
             .any(|event| matches!(event, Event::ContentPolicyRepairRequested { .. }))
     );
-    assert!(events.iter().any(|event| matches!(
-        event, Event::Final { text, .. } if text == draft
-    )));
     assert!(ctx.usage().input_tokens >= spent.input_tokens);
 }
 
