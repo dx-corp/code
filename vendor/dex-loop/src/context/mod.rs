@@ -957,6 +957,12 @@ impl Context {
         self.content_policy_repairs
     }
 
+    /// The next model step consumes the feedback. The cumulative count is
+    /// retained separately for the turn's repair budget.
+    pub fn repair_pending(&self) -> bool {
+        self.content_policy_feedback.is_some()
+    }
+
     /// Latest safe validation feedback, kept outside compactable history.
     pub fn content_policy_repair_guidance(&self) -> Option<String> {
         self.content_policy_feedback.as_ref().map(|feedback| format!("The prior draft was rejected before publication or tool execution. Repair attempt {}/2. Apply the following validation feedback using the original request and workspace writing rules. Do not retry an accepted or uncertain write. Do not invent sources. {feedback}", self.content_policy_repairs))

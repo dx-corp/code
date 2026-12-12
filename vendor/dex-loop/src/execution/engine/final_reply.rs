@@ -184,7 +184,7 @@ pub struct Reflection {
     pub usage: Usage,
 }
 
-/// Reflections a turn may spend: one. After it, what Dex wrote is delivered.
+/// Limit rewrites, never the review of a deferred candidate.
 pub(super) const MAX_REFLECTIONS: u32 = 1;
 
 /// What a [`FinalCheck`] makes of a reply: the text the turn's `Final`
@@ -252,9 +252,7 @@ where
         Ok(())
     }
 
-    /// The facts that send a finished reply back to Dex once, when its
-    /// claims disagree with this turn's records. `None` once the turn has
-    /// spent its reflection, when no check is set, or when the claims match.
+    /// Review a deferred reply even when no further rewrite is possible.
     /// Return the event that replaces this attempt's publication, if any.
     pub(super) async fn review_candidate(
         &self,
@@ -274,11 +272,22 @@ where
                 usage += *reported;
             }
         }
-        if self
-            .budget
-            .exhausted(step, usage, started.elapsed())
-            .is_some()
-        {
+        let deferred = self
+            .final_check
+            .as_deref()
+            .is_some_and(FinalCheck::defers_publication);
+        let unsupported = || Event::Error {
+            class: Some(crate::ErrorClass::Rejected),
+            code: ErrorCode::AnswerUnsupported,
+            message: ANSWER_UNSUPPORTED_LINE.to_owned(),
+        };
+        // A last answer-only call may still be checked, but there must be
+        // time, tokens and cost left for the review itself.
+        if self.budget.exhausted(0, usage, started.elapsed()).is_some() {
+            return Ok(deferred.then(unsupported));
+        }
+        let last = ctx.content_policy_repairs() >= MAX_REFLECTIONS || step > self.budget.max_steps;
+        if last && !deferred {
             return Ok(None);
         }
         let remaining_wall = self.budget.wall.saturating_sub(started.elapsed());
@@ -301,19 +310,17 @@ where
             return Ok(None);
         }
         Ok(match result {
-            // A review that spent the rest of the budget allows no rewrite:
-            // the draft is delivered as written.
+            Ok(Some(_)) if ctx.has_queued_steers() => None,
             Ok(Some(_))
-                if self
-                    .budget
-                    .exhausted(step, usage, started.elapsed())
-                    .is_some() =>
+                if last
+                    || self
+                        .budget
+                        .exhausted(step, usage, started.elapsed())
+                        .is_some() =>
             {
-                None
+                deferred.then(unsupported)
             }
-            Ok(Some(feedback)) if !ctx.has_queued_steers() => {
-                Some(Event::ContentPolicyRepairRequested { step, feedback })
-            }
+            Ok(Some(feedback)) => Some(Event::ContentPolicyRepairRequested { step, feedback }),
             Ok(_) => None,
             Err(_) => Some(Event::Error {
                 class: Some(crate::ErrorClass::BudgetExhausted),
@@ -324,7 +331,7 @@ where
     }
 
     async fn reflection(&self, ctx: &Context, reply: &str) -> Reflection {
-        if ctx.content_policy_repairs() >= MAX_REFLECTIONS || reply.trim().is_empty() {
+        if reply.trim().is_empty() {
             return Reflection::default();
         }
         let Some(check) = self.final_check.as_ref() else {
@@ -347,7 +354,7 @@ where
         tracing::info!(
             event = "dex_turn_reflection",
             step = ctx.step(),
-            "a reply's claims disagreed with the turn's records; Dex revises it once"
+            "a reply's claims disagreed with the turn's records"
         );
         reflection
     }
