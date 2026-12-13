@@ -2,6 +2,7 @@
 
 use crate::support;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use dex_loop::{
@@ -1184,4 +1185,118 @@ async fn an_empty_salvage_ends_the_turn_unsupported() {
         assert_eq!(exit, Ok(Exit::Failed));
         assert_withheld(&log);
     }
+}
+
+struct PolicyCheckedSalvage {
+    become_compliant_after_repair: bool,
+    salvage_count: AtomicUsize,
+}
+
+impl dex_loop::FinalCheck for PolicyCheckedSalvage {
+    fn defers_publication(&self) -> bool {
+        true
+    }
+
+    fn reflect<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        _reply: &'a str,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, Option<String>> {
+        Box::pin(async { Some("A claim needs another check.".into()) })
+    }
+
+    fn salvage_reflected<'a>(
+        &'a self,
+        _ctx: &'a Context,
+        _reply: String,
+        _reflection: &'a dex_loop::Reflection,
+    ) -> futures_util::future::BoxFuture<'a, Option<String>> {
+        let becomes_compliant = self.become_compliant_after_repair
+            && self.salvage_count.fetch_add(1, Ordering::Relaxed) > 0;
+        Box::pin(async move {
+            Some(if becomes_compliant {
+                "Supported answer.".into()
+            } else {
+                "Supported answer. forbidden".into()
+            })
+        })
+    }
+
+    fn check<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        _asked: &'a str,
+        reply: String,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, dex_loop::FinalReply> {
+        Box::pin(async move { reply.into() })
+    }
+}
+
+async fn run_policy_checked_salvage(
+    become_compliant_after_repair: bool,
+) -> (FakeLog, Result<Exit, dex_loop::Fenced>) {
+    let log = FakeLog::default();
+    let mut ctx = start(
+        &log,
+        TurnContentPolicy {
+            forbidden_terms: vec!["forbidden".into()],
+            ..Default::default()
+        },
+    );
+    let model = FakeModel::new(vec![
+        vec![text("Supported answer.")],
+        vec![text("Supported answer.")],
+        vec![text("Supported answer.")],
+    ]);
+    let exit = dex_loop::Engine::new(
+        log.clone(),
+        model,
+        FakeTools::new(Vec::new()),
+        FakeEffects::default(),
+        dex_loop::Lexicon::new([("dex.read_attachment", "Read an attachment")]),
+        budget(),
+    )
+    .with_final_check(std::sync::Arc::new(PolicyCheckedSalvage {
+        become_compliant_after_repair,
+        salvage_count: AtomicUsize::new(0),
+    }))
+    .run(&mut ctx, &CancellationToken::new())
+    .await;
+    (log, exit)
+}
+
+#[tokio::test]
+async fn reflected_salvage_violations_use_the_remaining_policy_repair() {
+    let (log, exit) = run_policy_checked_salvage(true).await;
+    assert_eq!(exit, Ok(Exit::Done));
+    let repairs: Vec<_> = log
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::ContentPolicyRepairRequested { feedback, .. } => Some(feedback),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(repairs.len(), 2);
+    assert!(repairs[1].contains("forbidden_terms"), "{repairs:?}");
+    assert_eq!(log.text_writes(), ["Supported answer."]);
+    assert!(!log.text_writes().concat().contains("forbidden"));
+}
+
+#[tokio::test]
+async fn reflected_salvage_cannot_publish_after_policy_repairs_are_exhausted() {
+    let (log, exit) = run_policy_checked_salvage(false).await;
+    assert_eq!(exit, Ok(Exit::Failed));
+    assert_eq!(
+        log.events()
+            .iter()
+            .filter(|event| matches!(event, Event::ContentPolicyRepairRequested { .. }))
+            .count(),
+        2
+    );
+    assert_withheld(&log);
 }
