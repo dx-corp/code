@@ -559,7 +559,8 @@ pub struct AnswerClaim {
     /// as the read's contract names it; `None` when the read declares none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub population: Option<String>,
-    /// When the source last observed the value, as the record states it.
+    /// When the value was last true, as the record states it: when its
+    /// verdict was last evaluated, else when the source observed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub as_of: Option<String>,
     /// True when the value is a tally of one page of a larger read and no
@@ -574,6 +575,11 @@ pub struct AnswerClaim {
     /// read declares no row identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_id: Option<String>,
+    /// For a list claim (`list.fail`), the names of the records the reply
+    /// listed, in its order, each one a row of the source result in that
+    /// status; `value` is how many. Empty for any other claim.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<String>,
 }
 
 impl AnswerClaim {

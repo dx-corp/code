@@ -41,7 +41,9 @@ fn description(operations: &[ActOperation]) -> String {
          and that plan_digest. The change runs as that operation, with its own authorization, \
          review and receipt; nobody is asked to approve it. Changed arguments need a new preview. A preview whose args do \
          not fit returns the operation's description and input schema; preview again with \
-         args that fit. Reads do not go through act.",
+         args that fit. Reads do not go through act: a question that only reads (a list, a \
+         count, an earlier result's rows) never needs act or a computer, and the rest of a \
+         long earlier result is read by its ref.",
     );
     if !operations.is_empty() {
         description.push_str("\n\nOperations, with no search first:");
@@ -59,7 +61,10 @@ fn description(operations: &[ActOperation]) -> String {
 fn spec(operations: &[ActOperation]) -> ToolSpec {
     ToolSpec {
         name: ToolName::new(ACT),
-        label: "Proposing a change".into(),
+        // Shown only for a preview, which runs nothing: a submit is unwrapped
+        // into its operation and shows that operation's own label. Production
+        // 2026-12-13: a read-only question showed "Proposing a change".
+        label: "Checking a plan".into(),
         description: description(operations),
         schema: serde_json::json!({
             "type": "object",
@@ -310,6 +315,10 @@ mod tests {
         let react = text.find("\n- slack_react: react.").expect("react named");
         assert!(make < react, "{text}");
         assert!(!description(&[]).contains("Operations"));
+        // A preview runs nothing, so its label must not say a change is
+        // being made; reads never belong in act.
+        assert_eq!(spec(&[]).label, "Checking a plan");
+        assert!(description(&[]).contains("never needs act or a computer"));
         // Only the description depends on the operations; the schema the
         // model fills does not.
         assert_eq!(spec(&operations).schema, spec(&[]).schema);
