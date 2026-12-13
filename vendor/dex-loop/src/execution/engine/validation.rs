@@ -58,7 +58,7 @@ pub fn validate_args(spec: &ToolSpec, args: &serde_json::Value) -> Result<(), St
     let corrections: Vec<String> = validator
         .iter_errors(args)
         .take(MAX_ARGUMENT_CORRECTIONS)
-        .map(|error| argument_correction(&error))
+        .map(|error| argument_correction(&error, &spec.schema))
         .collect();
     if corrections.is_empty() {
         if spec.name.as_str() == crate::GRC_GRAPH_TOOL_NAME {
@@ -110,10 +110,14 @@ pub(super) fn broken_rules(spec: &ToolSpec, args: &serde_json::Value) -> String 
 pub(super) fn arguments_refusal(spec: &ToolSpec, args: &serde_json::Value) -> Option<String> {
     let args = args.as_object()?;
     let refused = crate::arguments::normalize(&spec.schema, args).err()?;
-    Some(format!(
-        "{refused} A valid call built from its schema: {}",
-        serde_json::Value::Object(refused.example.clone())
-    ))
+    let example = serde_json::Value::Object(refused.example.clone());
+    let valid_example =
+        if compiled_validator(&spec.schema).is_ok_and(|validator| validator.is_valid(&example)) {
+            format!(" A valid call built from its schema: {example}")
+        } else {
+            String::new()
+        };
+    Some(format!("{refused}{valid_example}"))
 }
 
 /// A failed call's message names what the engine interpreted in its
@@ -150,17 +154,17 @@ fn json_type_name(value: &serde_json::Value) -> &'static str {
 
 /// What the model must change: the field by its path, then for a wrong type the
 /// expected type and what it sent. Never coerces: the model sends the value again.
-fn argument_correction(error: &jsonschema::ValidationError<'_>) -> String {
-    let path = error
-        .instance_path()
-        .as_str()
-        .trim_start_matches('/')
-        .replace('/', ".");
-    let field = if path.is_empty() {
-        "arguments"
-    } else {
-        path.as_str()
+fn argument_correction(
+    error: &jsonschema::ValidationError<'_>,
+    schema: &serde_json::Value,
+) -> String {
+    use jsonschema::error::ValidationErrorKind;
+
+    let property = match error.kind() {
+        ValidationErrorKind::Required { property } => property.as_str(),
+        _ => None,
     };
+    let field = argument_field(error, property);
     if let jsonschema::error::ValidationErrorKind::Type { kind } = error.kind() {
         let sent = error.instance().to_string();
         let sent = if sent.chars().count() > MAX_SENT_VALUE_CHARS {
@@ -179,10 +183,192 @@ fn argument_correction(error: &jsonschema::ValidationError<'_>) -> String {
                 .collect::<Vec<_>>()
                 .join(" or "),
         };
+        let expected = error_schema(schema, error)
+            .and_then(schema_shape)
+            .unwrap_or(expected);
         return format!(
             "{field}: expected {expected}, got {} {sent}",
             json_type_name(error.instance()),
         );
     }
-    format!("{field}: {error}")
+    match error.kind() {
+        ValidationErrorKind::Required { .. } => {
+            let expected = error_schema(schema, error)
+                .and_then(schema_shape)
+                .unwrap_or_else(|| "a value allowed by the schema".into());
+            format!("{field}: missing required field; expected {expected}")
+        }
+        ValidationErrorKind::Enum { options } => {
+            format!("{field}: expected one of {options}")
+        }
+        ValidationErrorKind::Constant { expected_value } => {
+            format!("{field}: expected exactly {expected_value}")
+        }
+        ValidationErrorKind::Format { format } => {
+            format!("{field}: expected a string in {format} format")
+        }
+        ValidationErrorKind::Pattern { pattern } => {
+            format!("{field}: expected a string matching pattern `{pattern}`")
+        }
+        _ => format!("{field}: {error}"),
+    }
+}
+
+fn argument_field(error: &jsonschema::ValidationError<'_>, property: Option<&str>) -> String {
+    let mut path: Vec<String> = error
+        .instance_path()
+        .as_str()
+        .split('/')
+        .skip(1)
+        .filter(|segment| !segment.is_empty())
+        .map(|segment| segment.replace("~1", "/").replace("~0", "~"))
+        .collect();
+    if let Some(property) = property {
+        path.push(property.to_owned());
+    }
+    if path.is_empty() {
+        "arguments".into()
+    } else {
+        path.join(".")
+    }
+}
+
+fn error_schema<'a>(
+    schema: &'a serde_json::Value,
+    error: &jsonschema::ValidationError<'_>,
+) -> Option<&'a serde_json::Value> {
+    use jsonschema::error::ValidationErrorKind;
+
+    let schema_path = error.schema_path().as_str();
+    let parent_path = schema_path
+        .rsplit_once('/')
+        .map_or("", |(parent, _)| parent);
+    let parent = if parent_path.is_empty() {
+        schema
+    } else {
+        schema.pointer(parent_path)?
+    };
+    match error.kind() {
+        ValidationErrorKind::Type { .. } => Some(parent),
+        ValidationErrorKind::Required { property } => {
+            parent.get("properties")?.get(property.as_str()?)
+        }
+        _ => None,
+    }
+}
+
+fn schema_shape(schema: &serde_json::Value) -> Option<String> {
+    if let Some(value) = schema.get("const") {
+        return Some(format!("exactly {value}"));
+    }
+    if let Some(values) = schema.get("enum").and_then(serde_json::Value::as_array) {
+        return Some(format!(
+            "one of {}",
+            serde_json::Value::Array(values.clone())
+        ));
+    }
+    let kind = schema.get("type")?.as_str()?;
+    let mut shape = match kind {
+        "array" => {
+            let item = schema
+                .get("items")
+                .and_then(schema_shape)
+                .unwrap_or_else(|| "any value".into());
+            let item = match item.as_str() {
+                "string" => "strings".into(),
+                "integer" => "integers".into(),
+                "number" => "numbers".into(),
+                "boolean" => "booleans".into(),
+                "object" => "objects".into(),
+                item if item.starts_with("string ") => format!("strings{}", &item[6..]),
+                item if item.starts_with("object ") => format!("objects{}", &item[6..]),
+                item if item.starts_with("array of ") => format!("arrays of {}", &item[9..]),
+                _ => format!("{item} values"),
+            };
+            format!("array of {item}")
+        }
+        "object" => {
+            let required: Vec<&str> = schema
+                .get("required")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+                .collect();
+            if required.is_empty() {
+                "object".into()
+            } else {
+                format!("object with required fields {}", required.join(", "))
+            }
+        }
+        "string" => "string".into(),
+        "integer" => "integer".into(),
+        "number" => "number".into(),
+        "boolean" => "boolean".into(),
+        "null" => "null".into(),
+        _ => return None,
+    };
+    if let Some(format) = schema.get("format").and_then(serde_json::Value::as_str) {
+        shape.push_str(&format!(" in {format} format"));
+    }
+    if let Some(pattern) = schema.get("pattern").and_then(serde_json::Value::as_str) {
+        shape.push_str(&format!(" matching pattern `{pattern}`"));
+    }
+    Some(shape)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(schema: serde_json::Value) -> ToolSpec {
+        ToolSpec {
+            name: ToolName::new("example"),
+            label: String::new(),
+            description: String::new(),
+            schema,
+            read_only: false,
+            core: false,
+            governance: GovernanceClass::Plain,
+            executor: ExecutorKind::InProcess,
+        }
+    }
+
+    #[test]
+    fn invalid_shapes_name_the_field_and_expected_schema_shape() {
+        let spec = spec(serde_json::json!({
+            "type": "object",
+            "required": ["resource_id", "record_ids"],
+            "properties": {
+                "resource_id": {"type": "string", "format": "uuid"},
+                "record_ids": {"type": "array", "items": {"type": "string"}}
+            }
+        }));
+        let reason = validate_args(&spec, &serde_json::json!({"record_ids": "r-1"}))
+            .expect_err("the required id and list shape are invalid");
+        assert!(
+            reason.contains("resource_id: missing required field; expected string in uuid format"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("record_ids: expected array of strings, got string"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn invalid_enum_names_the_exact_accepted_values() {
+        let spec = spec(serde_json::json!({
+            "type": "object",
+            "properties": {
+                "state": {"type": "string", "enum": ["Draft", "InProgress"]}
+            }
+        }));
+        let reason = validate_args(&spec, &serde_json::json!({"state": "draft"}))
+            .expect_err("enum casing is exact");
+        assert!(
+            reason.contains("state: expected one of [\"Draft\",\"InProgress\"]"),
+            "{reason}"
+        );
+    }
 }

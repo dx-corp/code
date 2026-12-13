@@ -151,6 +151,20 @@ fn rejected(spec: &ToolSpec, args: &serde_json::Value) {
     );
 }
 
+/// The model-facing refusal for invalid `act` arguments. Keep the correction
+/// and the schema the validator used in the same response.
+pub fn act_argument_refusal(spec: &ToolSpec, args: &serde_json::Value, reason: &str) -> String {
+    let correction = arguments_refusal(spec, args)
+        .map(|suggestion| format!("{reason}; {suggestion}"))
+        .unwrap_or_else(|| reason.to_owned());
+    format!(
+        "{correction}; {}: {} Input schema: {}",
+        model_tool_name(spec.name.as_str()),
+        spec.description,
+        spec.schema
+    )
+}
+
 impl<L, M, T, E, S, C> Engine<L, M, T, E, S, C>
 where
     L: Log,
@@ -266,12 +280,7 @@ where
             // An operation reached only through `act` was never declared and
             // no search returned it, so a misfit carries what a search result
             // would: its description and input schema.
-            return ToolResult::error(format!(
-                "{reason}; {}: {} Input schema: {}",
-                model_tool_name(target.name.as_str()),
-                target.description,
-                target.schema
-            ));
+            return ToolResult::error(act_argument_refusal(&target, args, &reason));
         }
         let digest = plan_digest(&target.name, args);
         if call.args["phase"] == SUBMIT {
@@ -383,6 +392,43 @@ mod tests {
                 &serde_json::json!({"op": "dex_make", "args": {}})
             ),
             "/required:phase"
+        );
+    }
+
+    #[test]
+    fn operation_refusal_names_enum_values_and_publishes_the_validated_schema() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "title"],
+            "properties": {
+                "kind": {"type": "string", "enum": ["document", "presentation"]},
+                "title": {"type": "string"}
+            }
+        });
+        let target = ToolSpec {
+            name: ToolName::new("dex.make"),
+            description: "make an artifact".into(),
+            schema: schema.clone(),
+            ..spec(&[])
+        };
+        let args = serde_json::json!({"kind": "Presentation"});
+        let reason = validate_args(&target, &args).expect_err("enum casing is exact");
+        let refusal = act_argument_refusal(&target, &args, &reason);
+
+        assert!(
+            refusal.contains("kind: expected one of [\"document\",\"presentation\"]"),
+            "{refusal}"
+        );
+        assert!(refusal.contains("document"), "{refusal}");
+        assert!(refusal.contains("presentation"), "{refusal}");
+        assert!(
+            refusal.contains(&format!("Input schema: {schema}")),
+            "{refusal}"
+        );
+        assert!(
+            !refusal.contains("A valid call built from its schema"),
+            "the example omits required `title`: {refusal}"
         );
     }
 }
