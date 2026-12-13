@@ -386,14 +386,42 @@ where
             .salvage_reflected(ctx, reply.clone(), &reflection)
             .await
             .filter(|text| !text.trim().is_empty());
+        let policy_violation = salvaged.as_deref().and_then(|text| {
+            ctx.voice()
+                .and_then(|voice| voice.policy.as_ref())
+                .and_then(|policy| {
+                    evaluate_content_policy(
+                        policy,
+                        &AuthoredContent::from_text(text),
+                        ContentPolicyScope::Response,
+                    )
+                    .violations
+                    .into_iter()
+                    .next()
+                })
+        });
         tracing::info!(
             event = "dex_turn_reflection_salvage",
             step,
             reason = %reflection.reason_codes(),
             disputed = reflection.disputed.len(),
-            salvaged = salvaged.is_some(),
+            salvaged = salvaged.is_some() && policy_violation.is_none(),
             "no rewrite left after the records disagreed"
         );
+        if let Some(violation) = policy_violation {
+            log_policy_rejection(ctx, step, &violation);
+            let feedback = format!(
+                "{} at {} ({}): {}",
+                violation.rule_id, violation.field_path, violation.code, violation.message
+            );
+            return Ok(Some(
+                if ctx.content_policy_repairs() < MAX_CONTENT_POLICY_REPAIRS {
+                    Event::ContentPolicyRepairRequested { step, feedback }
+                } else {
+                    unsupported()
+                },
+            ));
+        }
         Ok(match salvaged {
             Some(salvaged) => {
                 *reply = salvaged;
