@@ -29,8 +29,9 @@ pub fn plan_digest(op: &ToolName, args: &serde_json::Value) -> String {
 }
 
 /// `act`'s description: how to use it, then the operations it reaches
-/// without a search.
-fn description(operations: &[ActOperation]) -> String {
+/// without a search. The outer args schema is generic, so include each
+/// registered operation's schema here for the model's first proposal.
+fn description(operations: &[ActOperation], catalog: &[ToolSpec]) -> String {
     let mut description = String::from(
         "Preview a change before making it, when showing the plan first helps; optional, since \
          a change can also run directly as its own tool or through call. Works for one \
@@ -53,19 +54,23 @@ fn description(operations: &[ActOperation]) -> String {
                 model_tool_name(operation.tool.as_str()),
                 operation.summary
             ));
+            if let Some(target) = catalog.iter().find(|target| target.name == operation.tool) {
+                description.push_str("\n  Input schema: ");
+                description.push_str(&target.schema.to_string());
+            }
         }
     }
     description
 }
 
-fn spec(operations: &[ActOperation]) -> ToolSpec {
+fn spec(operations: &[ActOperation], catalog: &[ToolSpec]) -> ToolSpec {
     ToolSpec {
         name: ToolName::new(ACT),
         // Shown only for a preview, which runs nothing: a submit is unwrapped
         // into its operation and shows that operation's own label. Production
         // 2026-12-13: a read-only question showed "Proposing a change".
         label: "Checking a plan".into(),
-        description: description(operations),
+        description: description(operations, catalog),
         schema: serde_json::json!({
             "type": "object",
             "additionalProperties": false,
@@ -176,7 +181,9 @@ where
 {
     /// `act`'s spec when the host declares it.
     pub(super) fn act_spec(&self) -> Option<ToolSpec> {
-        self.tools.act().then(|| spec(self.tools.act_operations()))
+        self.tools
+            .act()
+            .then(|| spec(self.tools.act_operations(), self.tools.catalog()))
     }
 
     /// Whether `act` reaches `name` without a search.
@@ -247,7 +254,7 @@ where
         ctx: &mut Context,
         call: &ProposedCall,
     ) -> Result<(), Fenced> {
-        let spec = spec(self.tools.act_operations());
+        let spec = spec(self.tools.act_operations(), self.tools.catalog());
         self.emit(ctx, vec![started(call, &spec)]).await?;
         let result = self.act_result(ctx, call);
         self.finish(ctx, call, result).await
@@ -255,8 +262,8 @@ where
 
     // formal: begin dex_act_protocol/ActProtocol.ActResult
     fn act_result(&self, ctx: &Context, call: &ProposedCall) -> ToolResult {
-        if let Err(reason) = validate_args(&spec(&[]), &call.args) {
-            rejected(&spec(&[]), &call.args);
+        if let Err(reason) = validate_args(&spec(&[], &[]), &call.args) {
+            rejected(&spec(&[], &[]), &call.args);
             return ToolResult::error(reason);
         }
         let op = call.args["op"].as_str().unwrap_or_default();
@@ -319,18 +326,44 @@ mod tests {
                 summary: "react.".into(),
             },
         ];
-        let text = description(&operations);
+        let text = description(&operations, &[]);
         let make = text.find("\n- dex_make: make it.").expect("make named");
         let react = text.find("\n- slack_react: react.").expect("react named");
         assert!(make < react, "{text}");
-        assert!(!description(&[]).contains("Operations"));
+        assert!(!description(&[], &[]).contains("Operations"));
         // A preview runs nothing, so its label must not say a change is
         // being made; reads never belong in act.
-        assert_eq!(spec(&[]).label, "Checking a plan");
-        assert!(description(&[]).contains("never needs act or a computer"));
+        assert_eq!(spec(&[], &[]).label, "Checking a plan");
+        assert!(description(&[], &[]).contains("never needs act or a computer"));
         // Only the description depends on the operations; the schema the
         // model fills does not.
-        assert_eq!(spec(&operations).schema, spec(&[]).schema);
+        assert_eq!(spec(&operations, &[]).schema, spec(&[], &[]).schema);
+    }
+
+    #[test]
+    fn listed_operations_include_the_catalog_input_schema_before_the_first_call() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "required": ["kind", "title", "content"],
+            "properties": {
+                "kind": {"type": "string", "enum": ["document", "table"]},
+                "title": {"type": "string"},
+                "content": {"type": "object"}
+            }
+        });
+        let target = ToolSpec {
+            name: ToolName::new("dex.make"),
+            schema: schema.clone(),
+            ..spec(&[], &[])
+        };
+        let operation = ActOperation {
+            tool: ToolName::new("dex.make"),
+            summary: "make a deliverable".into(),
+        };
+
+        let text = description(&[operation], &[target]);
+
+        assert!(text.contains(&format!("Input schema: {schema}")), "{text}");
     }
 
     /// The rejection log names the schema rules that were broken and repeats
@@ -349,7 +382,7 @@ mod tests {
                     "content": {"type": "object"}
                 }
             }),
-            ..spec(&[])
+            ..spec(&[], &[])
         };
         for (args, rules) in [
             (
@@ -388,7 +421,7 @@ mod tests {
         // A preview through `act` breaks `act`'s own rules the same way.
         assert_eq!(
             broken_rules(
-                &spec(&[]),
+                &spec(&[], &[]),
                 &serde_json::json!({"op": "dex_make", "args": {}})
             ),
             "/required:phase"
@@ -410,7 +443,7 @@ mod tests {
             name: ToolName::new("dex.make"),
             description: "make an artifact".into(),
             schema: schema.clone(),
-            ..spec(&[])
+            ..spec(&[], &[])
         };
         let args = serde_json::json!({"kind": "Presentation"});
         let reason = validate_args(&target, &args).expect_err("enum casing is exact");
