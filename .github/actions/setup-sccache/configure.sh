@@ -356,6 +356,10 @@ if [[ "${SCCACHE_BACKEND}" == "gcs" ]] && local_disk_ready; then
   fi
 fi
 
+if [[ "${SCCACHE_BACKEND}" == "gcs" && "${gcs_rw_mode}" == "READ_ONLY" ]]; then
+  echo "::notice::sccache GCS is read-only for this event; misses are not saved, and sccache reports rejected post-miss uploads as Cache write errors. Only pushes to main populate this shared cache."
+fi
+
 # Self-hosted machines run several Actions runners against one network
 # namespace. Give each job its own Unix socket so concurrent sccache servers
 # cannot contend for the default 127.0.0.1:4226 endpoint.
