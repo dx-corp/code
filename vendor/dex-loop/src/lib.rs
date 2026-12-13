@@ -95,7 +95,8 @@ pub use context::{
 pub use engine::{
     ACT, ANSWER_UNSUPPORTED_LINE, CODEMODE, CUT_OFF_NOTICE, DEFAULT_TOOL_CALL_DEADLINE, Engine,
     Exit, FinalCheck, FinalReply, IDLE_SCRIPTS_NOTICE, RUN_REFERENCE, Reflection, TOOLS_CALL,
-    TOOLS_SEARCH, TurnPhase, plan_digest, rejection_code, run_reference, validate_args,
+    TOOLS_SEARCH, TurnPhase, act_argument_refusal, plan_digest, rejection_code, run_reference,
+    validate_args,
 };
 pub use event::{
     AUTO_APPROVER, ActionConfirmation, AnswerClaim, AnswerReply, ApprovalId, ApprovalMode,

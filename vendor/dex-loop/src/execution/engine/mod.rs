@@ -30,7 +30,7 @@ pub use transitions::TurnPhase;
 mod validation;
 mod wrappers;
 
-pub use act::{ACT, plan_digest};
+pub use act::{ACT, act_argument_refusal, plan_digest};
 pub use final_reply::{
     ANSWER_UNSUPPORTED_LINE, CUT_OFF_NOTICE, FinalCheck, FinalReply, Reflection, rejection_code,
 };
