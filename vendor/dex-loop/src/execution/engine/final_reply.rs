@@ -133,6 +133,23 @@ pub trait FinalCheck: Send + Sync {
         None
     }
 
+    /// The reply to publish when [`reflect`](Self::reflect) still disagrees
+    /// with a deferred reply and no rewrite is left: the draft with the
+    /// statements the check disputed corrected or removed, saying plainly
+    /// what it could not confirm. The engine publishes it through
+    /// [`check`](Self::check), so its claims are verified like any reply's.
+    /// `None`, or only whitespace, ends the turn with
+    /// `ErrorCode::AnswerUnsupported`. The default is
+    /// [`salvage_reply`](Self::salvage_reply).
+    fn salvage_reflected<'a>(
+        &'a self,
+        ctx: &'a Context,
+        reply: String,
+        _reflection: &'a Reflection,
+    ) -> futures_util::future::BoxFuture<'a, Option<String>> {
+        Box::pin(async move { self.salvage_reply(ctx, reply) })
+    }
+
     /// Where the finished reply's claims disagree with this turn's records,
     /// stated as facts for Dex to revise its own reply once (reflection).
     /// `None` when every claim it checks matches. It never edits the reply:
@@ -161,7 +178,7 @@ pub trait FinalCheck: Send + Sync {
         Box::pin(async move {
             Reflection {
                 facts: self.reflect(thread, reply, outputs, held).await,
-                usage: Usage::default(),
+                ..Reflection::default()
             }
         })
     }
@@ -182,6 +199,32 @@ pub trait FinalCheck: Send + Sync {
 pub struct Reflection {
     pub facts: Option<String>,
     pub usage: Usage,
+    /// Which kinds of claim disagreed, each with how many statements: stable
+    /// codes for logs (`failure_list.unread`, `answer_review`), never reply
+    /// or record text.
+    pub reasons: std::collections::BTreeMap<&'static str, u32>,
+    /// The reply's statements, verbatim, that the records contradicted, for
+    /// [`FinalCheck::salvage_reflected`] to correct or remove.
+    pub disputed: Vec<String>,
+}
+
+impl Reflection {
+    /// `reasons` as one log value (`answer_review=1 failure_list.unread=3`),
+    /// else the code that leads `facts`.
+    pub fn reason_codes(&self) -> String {
+        if self.reasons.is_empty() {
+            return self
+                .facts
+                .as_deref()
+                .map_or("none", rejection_code)
+                .to_owned();
+        }
+        self.reasons
+            .iter()
+            .map(|(code, count)| format!("{code}={count}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
 }
 
 /// Limit rewrites, never the review of a deferred candidate.
@@ -254,15 +297,20 @@ where
 
     /// Review a deferred reply even when no further rewrite is possible.
     /// Return the event that replaces this attempt's publication, if any.
+    /// When the records still disagree and no rewrite is left, `reply`
+    /// becomes the salvaged reply rather than being discarded.
     pub(super) async fn review_candidate(
         &self,
         ctx: &mut Context,
-        reply: &str,
+        reply: &mut String,
         pending_usage: &mut Vec<Event>,
         cancel: &CancellationToken,
         started: Instant,
     ) -> Result<Option<Event>, Fenced> {
-        if self.final_check.is_none() || ctx.has_queued_steers() || ctx.interrupt_requested() {
+        let Some(check) = self.final_check.as_deref() else {
+            return Ok(None);
+        };
+        if ctx.has_queued_steers() || ctx.interrupt_requested() {
             return Ok(None);
         }
         let step = ctx.step();
@@ -272,10 +320,7 @@ where
                 usage += *reported;
             }
         }
-        let deferred = self
-            .final_check
-            .as_deref()
-            .is_some_and(FinalCheck::defers_publication);
+        let deferred = check.defers_publication();
         let unsupported = || Event::Error {
             class: Some(crate::ErrorClass::Rejected),
             code: ErrorCode::AnswerUnsupported,
@@ -294,39 +339,67 @@ where
         let result = tokio::select! {
             biased;
             () = cancel.cancelled() => Ok(Reflection::default()),
-            result = tokio::time::timeout(remaining_wall, self.reflection(ctx, reply)) => result,
+            result = tokio::time::timeout(remaining_wall, self.reflection(ctx, reply.as_str())) => result,
         };
         // The review's own model spend joins the step's usage, so the turn's
         // budget counts it whatever happens next.
-        let result = result.map(|reflection| {
-            if reflection.usage != Usage::default() {
-                usage += reflection.usage;
-                pending_usage.push(Event::Usage(reflection.usage));
-            }
-            reflection.facts
-        });
+        if let Ok(reflection) = &result
+            && reflection.usage != Usage::default()
+        {
+            usage += reflection.usage;
+            pending_usage.push(Event::Usage(reflection.usage));
+        }
         self.read_control(ctx).await?;
         if cancel.is_cancelled() || ctx.interrupt_requested() {
             return Ok(None);
         }
-        Ok(match result {
-            Ok(Some(_)) if ctx.has_queued_steers() => None,
-            Ok(Some(_))
-                if last
-                    || self
-                        .budget
-                        .exhausted(step, usage, started.elapsed())
-                        .is_some() =>
-            {
-                deferred.then(unsupported)
+        let reflection = match result {
+            Ok(reflection) => reflection,
+            Err(_) => {
+                return Ok(Some(Event::Error {
+                    class: Some(crate::ErrorClass::BudgetExhausted),
+                    code: ErrorCode::BudgetExhausted,
+                    message: self.budget_message(ctx, BudgetAxis::Wall),
+                }));
             }
-            Ok(Some(feedback)) => Some(Event::ContentPolicyRepairRequested { step, feedback }),
-            Ok(_) => None,
-            Err(_) => Some(Event::Error {
-                class: Some(crate::ErrorClass::BudgetExhausted),
-                code: ErrorCode::BudgetExhausted,
-                message: self.budget_message(ctx, BudgetAxis::Wall),
-            }),
+        };
+        let Some(feedback) = reflection.facts.clone() else {
+            return Ok(None);
+        };
+        if ctx.has_queued_steers() {
+            return Ok(None);
+        }
+        let no_rewrite_left = last
+            || self
+                .budget
+                .exhausted(step, usage, started.elapsed())
+                .is_some();
+        if !no_rewrite_left {
+            return Ok(Some(Event::ContentPolicyRepairRequested { step, feedback }));
+        }
+        if !deferred {
+            return Ok(None);
+        }
+        // Never discard an answer the model wrote: publish what the check
+        // can still stand behind, and say plainly what it could not.
+        let salvaged = check
+            .salvage_reflected(ctx, reply.clone(), &reflection)
+            .await
+            .filter(|text| !text.trim().is_empty());
+        tracing::info!(
+            event = "dex_turn_reflection_salvage",
+            step,
+            reason = %reflection.reason_codes(),
+            disputed = reflection.disputed.len(),
+            salvaged = salvaged.is_some(),
+            "no rewrite left after the records disagreed"
+        );
+        Ok(match salvaged {
+            Some(salvaged) => {
+                *reply = salvaged;
+                None
+            }
+            None => Some(unsupported()),
         })
     }
 
@@ -354,6 +427,9 @@ where
         tracing::info!(
             event = "dex_turn_reflection",
             step = ctx.step(),
+            reason = %reflection.reason_codes(),
+            disputed = reflection.disputed.len(),
+            repairs_used = ctx.content_policy_repairs(),
             "a reply's claims disagreed with the turn's records"
         );
         reflection

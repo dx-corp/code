@@ -684,7 +684,10 @@ fn resolve(text: &str, accepted: &[String]) -> Resolution {
                 .to_owned()
         })
         .collect();
-    let near = nearest(&bare, stripped.iter().map(String::as_str));
+    let mut near = nearest(&bare, stripped.iter().map(String::as_str));
+    if near.is_empty() {
+        near = same_stem(&bare, stripped.iter().map(String::as_str));
+    }
     Resolution::Near(
         accepted
             .iter()
@@ -744,6 +747,38 @@ fn nearest<'a>(sent: &str, candidates: impl Iterator<Item = &'a str>) -> Vec<&'a
         .filter(|(distance, _)| *distance == best)
         .map(|(_, candidate)| candidate)
         .collect()
+}
+
+/// Fewest leading characters two words share to be forms of one word.
+const STEM: usize = 4;
+
+/// The one candidate that is another form of the word `sent` is ("FAILED"
+/// for `FAILING`): it shares at least [`STEM`] leading characters with
+/// `sent`, more than any other candidate does, and at least half of each.
+fn same_stem<'a>(sent: &str, candidates: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let shared = |candidate: &str| {
+        sent.chars()
+            .zip(candidate.chars())
+            .take_while(|(a, b)| a == b)
+            .count()
+    };
+    let scored: Vec<(usize, &str)> = candidates
+        .map(|candidate| (shared(candidate), candidate))
+        .filter(|(shared, candidate)| {
+            *shared >= STEM
+                && 2 * *shared >= candidate.chars().count()
+                && 2 * *shared >= sent.chars().count()
+        })
+        .collect();
+    let Some(best) = scored.iter().map(|(shared, _)| *shared).max() else {
+        return Vec::new();
+    };
+    let best: Vec<&str> = scored
+        .into_iter()
+        .filter(|(shared, _)| *shared == best)
+        .map(|(_, candidate)| candidate)
+        .collect();
+    if best.len() == 1 { best } else { Vec::new() }
 }
 
 /// Character edits (insert, delete, substitute) between `a` and `b`.
