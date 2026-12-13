@@ -1323,10 +1323,10 @@ where
         if calls.is_empty() {
             // A steer that arrived during the answer continues the turn.
             self.read_control(ctx).await?;
-            let final_text = ctx.final_answer(&text);
-            if final_text == text
+            // A salvaged review replaces the step's text with what publishes.
+            if ctx.final_answer(&text) == text
                 && let Some(event) = self
-                    .review_candidate(ctx, &final_text, &mut pending_usage, cancel, started)
+                    .review_candidate(ctx, &mut text, &mut pending_usage, cancel, started)
                     .await?
             {
                 let failed = matches!(event, Event::Error { .. });
@@ -1335,6 +1335,7 @@ where
                 *capacity_recovery = CapacityRecovery::Available;
                 return Ok(failed.then_some(Exit::Failed));
             }
+            let final_text = ctx.final_answer(&text);
             let interrupted = ctx.interrupt_requested() || cancel.is_cancelled();
             let continues = ctx.has_queued_steers() && !interrupted;
             if defer_publication && continues {

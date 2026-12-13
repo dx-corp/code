@@ -267,6 +267,16 @@ fn a_value_of_another_enum_of_the_same_kind_is_one_correction_to_retry() {
         typo.corrected().map(|call| call.args["states"].clone()),
         Some(json!(["FRAMEWORK_COVERAGE_STATE_FAILING"]))
     );
+    // Another form of the one word (the dogfood SOC 2 turn sent "FAILED").
+    for sent in ["FAILED", "failed", "Fail"] {
+        let refusal = refused(json!({"states": [sent]}));
+        assert_eq!(
+            refusal.corrected().map(|call| call.args["states"].clone()),
+            Some(json!(["FRAMEWORK_COVERAGE_STATE_FAILING"])),
+            "{sent}: {refusal}"
+        );
+        round_trips(&refusal);
+    }
 }
 
 #[test]

@@ -913,6 +913,7 @@ impl dex_loop::FinalCheck for MeteredReviewer {
             dex_loop::Reflection {
                 facts: reply.contains("fixed").then(|| QUEUED_FACT.to_owned()),
                 usage: self.0,
+                ..Default::default()
             }
         })
     }
@@ -1072,4 +1073,115 @@ async fn stopping_during_the_final_check_publishes_no_final() {
 async fn stopping_during_a_buffered_final_check_never_shows_the_draft() {
     let log = stop_during_final_check(true).await;
     assert!(log.text_writes().is_empty());
+}
+
+/// Records that disagree with every draft, and a salvage that keeps what
+/// the records do not contradict (`None` when nothing is left).
+struct SalvagingReviewer(Option<&'static str>);
+
+impl dex_loop::FinalCheck for SalvagingReviewer {
+    fn defers_publication(&self) -> bool {
+        true
+    }
+
+    fn reflect_metered<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        reply: &'a str,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, dex_loop::Reflection> {
+        Box::pin(async move {
+            dex_loop::Reflection {
+                facts: Some(QUEUED_FACT.to_owned()),
+                reasons: [("promise.unverified_done", 1)].into(),
+                disputed: vec![reply.to_owned()],
+                ..Default::default()
+            }
+        })
+    }
+
+    fn salvage_reflected<'a>(
+        &'a self,
+        _ctx: &'a Context,
+        _reply: String,
+        reflection: &'a dex_loop::Reflection,
+    ) -> futures_util::future::BoxFuture<'a, Option<String>> {
+        assert_eq!(reflection.disputed.len(), 1);
+        Box::pin(async move { self.0.map(str::to_owned) })
+    }
+
+    fn check<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        _asked: &'a str,
+        reply: String,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, dex_loop::FinalReply> {
+        Box::pin(async move { format!("checked: {reply}").into() })
+    }
+}
+
+async fn salvaged(salvage: Option<&'static str>) -> (FakeLog, Result<Exit, dex_loop::Fenced>) {
+    let log = FakeLog::default();
+    let mut ctx = start(&log, TurnContentPolicy::default());
+    let exit = dex_loop::Engine::new(
+        log.clone(),
+        FakeModel::new(vec![
+            vec![text("I fixed the GitHub sync.")],
+            vec![text("I fixed it again.")],
+        ]),
+        FakeTools::new(Vec::new()),
+        FakeEffects::default(),
+        dex_loop::Lexicon::new([("dex.read_attachment", "Read an attachment")]),
+        budget(),
+    )
+    .with_final_check(std::sync::Arc::new(SalvagingReviewer(salvage)))
+    .run(&mut ctx, &CancellationToken::new())
+    .await;
+    (log, exit)
+}
+
+/// The founder rule: never discard an answer the model wrote. When the
+/// rewrite still disagrees, what the check can stand behind is published
+/// through the final check, with a line saying what it left out.
+#[tokio::test]
+async fn the_last_reflection_disagreement_publishes_the_salvaged_reply() {
+    let kept =
+        "The GitHub re-read is queued.\n\n_I left out 1 statement your records contradicted._";
+    let (log, exit) = salvaged(Some(kept)).await;
+    assert_eq!(exit, Ok(Exit::Done));
+    let events = log.events();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, Event::ContentPolicyRepairRequested { .. }))
+            .count(),
+        1
+    );
+    let finals: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Final { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(finals, [format!("checked: {kept}")]);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::Error { .. }))
+    );
+    // Only the salvaged text was shown; the disputed drafts never were.
+    assert_eq!(log.text_writes().concat(), kept);
+}
+
+#[tokio::test]
+async fn an_empty_salvage_ends_the_turn_unsupported() {
+    for salvage in [None, Some("  \n ")] {
+        let (log, exit) = salvaged(salvage).await;
+        assert_eq!(exit, Ok(Exit::Failed));
+        assert_withheld(&log);
+    }
 }
