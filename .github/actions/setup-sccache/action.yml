@@ -137,7 +137,7 @@ runs:
       env:
         SCCACHE_WIF_CREDENTIALS_FILE: ${{ steps.wif.outputs.credentials_file_path }}
         SCCACHE_WIF_ACCESS_TOKEN: ${{ steps.wif.outputs.access_token }}
-        SCCACHE_REQUIRE_WIF: ${{ inputs.backend == 'gcs' && inputs.wif-provider != '' && inputs.writer-service-account != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        SCCACHE_REQUIRE_WIF: ${{ (inputs.backend == 'gcs' || inputs.backend == 'auto') && (inputs.wif-provider || env.SCCACHE_GCS_WIF_PROVIDER) != '' && (inputs.writer-service-account || env.SCCACHE_GCS_WRITER_SERVICE_ACCOUNT) != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         SCCACHE_BACKEND: ${{ inputs.backend }}
         SCCACHE_GCS_BUCKET_NAME: ${{ inputs.gcs-bucket }}
         SCCACHE_RUST_TOOLCHAIN: ${{ inputs.rust-toolchain }}
