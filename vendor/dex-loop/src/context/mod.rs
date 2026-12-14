@@ -2079,6 +2079,7 @@ impl Context {
     }
 }
 
+mod output_refs;
 mod principal_view;
 
 #[cfg(test)]

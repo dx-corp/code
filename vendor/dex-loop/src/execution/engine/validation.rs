@@ -108,15 +108,36 @@ pub(super) fn broken_rules(spec: &ToolSpec, args: &serde_json::Value) -> String 
 /// fields or values and a valid call built from the tool's schema, added to
 /// a schema rejection so the model can correct the call in one step.
 pub(super) fn arguments_refusal(spec: &ToolSpec, args: &serde_json::Value) -> Option<String> {
+    refusal_with_example(spec, args, false)
+}
+
+/// [`arguments_refusal`] for a change the model may preview and submit as
+/// offered. The example is offered only when it keeps every value sent, each
+/// problem corrected by its one candidate; an example that left out a field
+/// with no unique match (a file's `body` for `content`) or guessed a value
+/// would run a different change, such as writing an empty file.
+pub(super) fn change_arguments_refusal(
+    spec: &ToolSpec,
+    args: &serde_json::Value,
+) -> Option<String> {
+    refusal_with_example(spec, args, true)
+}
+
+fn refusal_with_example(
+    spec: &ToolSpec,
+    args: &serde_json::Value,
+    exact_only: bool,
+) -> Option<String> {
     let args = args.as_object()?;
     let refused = crate::arguments::normalize(&spec.schema, args).err()?;
     let example = serde_json::Value::Object(refused.example.clone());
-    let valid_example =
-        if compiled_validator(&spec.schema).is_ok_and(|validator| validator.is_valid(&example)) {
-            format!(" A valid call built from its schema: {example}")
-        } else {
-            String::new()
-        };
+    let valid_example = if exact_only && refused.corrected().is_none() {
+        String::new()
+    } else if compiled_validator(&spec.schema).is_ok_and(|validator| validator.is_valid(&example)) {
+        format!(" A valid call built from its schema: {example}")
+    } else {
+        String::new()
+    };
     Some(format!("{refused}{valid_example}"))
 }
 

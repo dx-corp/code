@@ -159,7 +159,7 @@ fn rejected(spec: &ToolSpec, args: &serde_json::Value) {
 /// The model-facing refusal for invalid `act` arguments. Keep the correction
 /// and the schema the validator used in the same response.
 pub fn act_argument_refusal(spec: &ToolSpec, args: &serde_json::Value, reason: &str) -> String {
-    let correction = arguments_refusal(spec, args)
+    let correction = change_arguments_refusal(spec, args)
         .map(|suggestion| format!("{reason}; {suggestion}"))
         .unwrap_or_else(|| reason.to_owned());
     format!(
@@ -462,6 +462,53 @@ mod tests {
         assert!(
             !refusal.contains("A valid call built from its schema"),
             "the example omits required `title`: {refusal}"
+        );
+    }
+
+    /// A file write that names its text `body` has no unique field for it,
+    /// so the refusal must not offer a runnable example that leaves the text
+    /// out: previewing and submitting it would write an empty file. A
+    /// misspelling with one candidate keeps its corrected example.
+    #[test]
+    fn a_change_refusal_never_offers_an_example_that_drops_a_sent_value() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["action", "path"],
+            "properties": {
+                "action": {"type": "string", "enum": ["read", "write"]},
+                "path": {"type": "string"},
+                "content": {"type": "string"}
+            }
+        });
+        let target = ToolSpec {
+            name: ToolName::new("dex.compute"),
+            description: "run a file action".into(),
+            schema: schema.clone(),
+            ..spec(&[], &[])
+        };
+        let dropped = serde_json::json!({
+            "action": "write", "path": "/workspace/notes.txt", "body": "Meeting notes"
+        });
+        let reason = validate_args(&target, &dropped).expect_err("body is not a field");
+        let refusal = act_argument_refusal(&target, &dropped, &reason);
+        assert!(refusal.contains("body"), "{refusal}");
+        assert!(
+            !refusal.contains("A valid call built from its schema"),
+            "the example would drop the file's text: {refusal}"
+        );
+
+        let misspelled = serde_json::json!({
+            "action": "write", "path": "/workspace/notes.txt", "contnet": "Meeting notes"
+        });
+        let reason = validate_args(&target, &misspelled).expect_err("contnet is not a field");
+        let refusal = act_argument_refusal(&target, &misspelled, &reason);
+        let (_, example) = refusal
+            .split_once("A valid call built from its schema: ")
+            .unwrap_or_else(|| panic!("a unique correction keeps its example: {refusal}"));
+        assert!(
+            example.contains(r#""content":"Meeting notes""#),
+            "{refusal}"
         );
     }
 }
