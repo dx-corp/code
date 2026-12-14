@@ -124,7 +124,7 @@ impl PageContext {
     const MAX_JSON_BYTES: usize = 16 * 1024;
     const MAX_IDS: usize = 50;
     const MAX_FILTERS: usize = 12;
-    const MAX_READS: usize = 8;
+    const MAX_READS: usize = 16;
     const MAX_PARAMS: usize = 8;
     const MAX_TEXT: usize = 256;
 
@@ -179,7 +179,7 @@ impl PageContext {
                         .any(|(field, value)| !name(field) || !text(value))
             })
         {
-            return Err("reads must be at most 8 named reads with at most 8 parameters each");
+            return Err("reads must be at most 16 named reads with at most 8 parameters each");
         }
         if serde_json::to_vec(self).map_or(true, |bytes| bytes.len() > Self::MAX_JSON_BYTES) {
             return Err("page context exceeds 16 KiB");
@@ -313,6 +313,16 @@ mod tests {
         assert!(page.validate().is_err());
         let mut page = test_page();
         page.filters[0].value = "a\nb".into();
+        assert!(page.validate().is_err());
+    }
+
+    #[test]
+    fn a_page_names_up_to_sixteen_reads() {
+        let mut page = test_page();
+        let read = page.reads[0].clone();
+        page.reads = vec![read; 16];
+        assert_eq!(page.validate(), Ok(()));
+        page.reads.push(page.reads[0].clone());
         assert!(page.validate().is_err());
     }
 }
