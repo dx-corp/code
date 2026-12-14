@@ -82,6 +82,11 @@ test("failed preflight or staged smoke leaves existing commands untouched", (t) 
 	}
 });
 
+test("prebuilt keychain-upgrade smoke skips only the Rust-build free-space reserve", () => {
+	const smoke = readFileSync(new URL("smoke-macos-keychain-upgrade.sh", import.meta.url), "utf8");
+	assert.match(smoke, /PATH="\$fixture\/tools:\$PATH" LOCAL_BUILD_MINIMUM_FREE_GIB=0 \\\s+MAESTRO_SMOKE_EXECUTABLE="\$binary"/);
+});
+
 test("managed upgrades switch one pointer and retain the previous build", (t) => {
 	const f = fixture(t);
 	assert.equal(f.run({ CARGO_BUILD_JOBS: "16" }).status, 0);
