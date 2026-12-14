@@ -28,7 +28,9 @@ CARGO
 chmod 755 "$fixture/tools/cargo"
 for version in 1 2; do
   mkdir -p "$fixture/v$version"
-  PATH="$fixture/tools:$PATH" MAESTRO_SMOKE_EXECUTABLE="$binary" \
+  # Fake cargo returns the prebuilt release binary; this path does not compile Rust.
+  PATH="$fixture/tools:$PATH" LOCAL_BUILD_MINIMUM_FREE_GIB=0 \
+    MAESTRO_SMOKE_EXECUTABLE="$binary" \
     MAESTRO_INSTALL_PREFIX="$fixture/v$version" bash "$ROOT/scripts/install-native-local.sh"
   node "$ROOT/scripts/check-macos-release-signature.mjs" "$fixture/v$version/maestro"
   # These distinct C probes exercise only the real disposable Keychain APIs.
