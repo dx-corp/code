@@ -51,6 +51,12 @@ versioning when releases are cut.
   and keep scheduled public runs inert so public publishing stays downstream of
   the internal source-of-truth release.
 
+## [0.10.116] - 2026-12-14
+
+### Changed
+
+- Maintenance release with repository, CI, or documentation updates since the previous tag.
+
 ## [0.10.115] - 2026-11-18
 
 ### Added
