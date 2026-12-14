@@ -1385,3 +1385,68 @@ async fn a_reaction_cut_off_by_a_restart_is_not_repeated() {
     );
     assert!(matches!(log.events().last(), Some(Event::Final { .. })));
 }
+
+/// Production 2026-12-13: a read of a stored result sent
+/// `vfs-object-<version id>` for `vfs-object-<object id>@vfs-version-<version id>`
+/// and was refused as unavailable. A ref that names exactly one stored
+/// result of this thread by an id only it carries reads that result, and the
+/// call says so.
+#[tokio::test]
+async fn a_shortened_stored_ref_reads_the_one_result_it_names() {
+    let turn = "01a26d1d-a44c-7b11-b67d-0dbf133e6683";
+    let reader = ToolSpec {
+        schema: json!({"type": "object", "properties": {"ref": {"type": "string"}}}),
+        ..read_tool("reader")
+    };
+    let log = FakeLog::default();
+    let model = support::FakeModel::new(vec![
+        vec![support::call("lookup", json!({"key": "a"}))],
+        vec![support::call(
+            "reader",
+            json!({"ref": format!("out/{turn}")}),
+        )],
+        vec![support::text("done")],
+    ]);
+    let tools = FakeTools::new(vec![read_tool("lookup"), reader]);
+    let engine = support::engine(&log, &model, &tools, Budget::default());
+    let mut ctx = log.start_turn(turn, "read it");
+
+    let exit = engine
+        .run(&mut ctx, &CancellationToken::new())
+        .await
+        .unwrap();
+
+    assert_eq!(exit, Exit::Done);
+    let stored = format!("out/{}", support::call_id(turn, 1, 0));
+    let read = tools.run_of(&support::call_id(turn, 2, 0));
+    assert_eq!(read.args["ref"], json!(stored));
+}
+
+/// A ref that is already stored, or that names no stored result, is sent
+/// unchanged, so the store still decides what it can read.
+#[tokio::test]
+async fn a_ref_naming_no_stored_result_is_sent_unchanged() {
+    let turn = "01a26d1d-a44c-7b11-b67d-0dbf133e6683";
+    let reader = ToolSpec {
+        schema: json!({"type": "object", "properties": {"ref": {"type": "string"}}}),
+        ..read_tool("reader")
+    };
+    let log = FakeLog::default();
+    let other = "out/11111111-2222-3333-4444-555555555555";
+    let model = support::FakeModel::new(vec![
+        vec![support::call("lookup", json!({"key": "a"}))],
+        vec![support::call("reader", json!({"ref": other}))],
+        vec![support::text("done")],
+    ]);
+    let tools = FakeTools::new(vec![read_tool("lookup"), reader]);
+    let engine = support::engine(&log, &model, &tools, Budget::default());
+    let mut ctx = log.start_turn(turn, "read it");
+
+    engine
+        .run(&mut ctx, &CancellationToken::new())
+        .await
+        .unwrap();
+
+    let read = tools.run_of(&support::call_id(turn, 2, 0));
+    assert_eq!(read.args["ref"], json!(other));
+}

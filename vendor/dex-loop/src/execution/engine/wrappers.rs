@@ -69,6 +69,51 @@ where
         (serde_json::Value::Object(normalized.args), notes)
     }
 
+    /// [`Self::routed_arguments`], then [`Self::stored_ref_named`]: a call's
+    /// arguments as the engine runs them, direct or from a script.
+    pub(super) fn routed(
+        &self,
+        ctx: &Context,
+        principal: &crate::PrincipalId,
+        proposed: &ToolName,
+        tool: &ToolName,
+        args: serde_json::Value,
+    ) -> (serde_json::Value, Vec<String>) {
+        let routed = self.routed_arguments(proposed, tool, args);
+        self.stored_ref_named(ctx, tool, principal, routed)
+    }
+
+    /// `args` with a `ref` that names no stored result of this thread
+    /// replaced by the one stored result it identifies
+    /// (`Context::stored_output_named`), for a read whose schema takes a
+    /// `ref`. The call says what it read in its interpretations.
+    pub(super) fn stored_ref_named(
+        &self,
+        ctx: &Context,
+        tool: &ToolName,
+        principal: &crate::PrincipalId,
+        (mut args, mut interpreted): (serde_json::Value, Vec<String>),
+    ) -> (serde_json::Value, Vec<String>) {
+        let reads_refs = self
+            .tools
+            .spec(tool)
+            .is_some_and(|spec| spec.read_only && spec.schema.pointer("/properties/ref").is_some());
+        let Some(sent) = args
+            .get("ref")
+            .and_then(serde_json::Value::as_str)
+            .filter(|_| reads_refs)
+        else {
+            return (args, interpreted);
+        };
+        if let Some(named) = ctx.stored_output_named(sent, principal) {
+            interpreted.push(format!(
+                "ref {sent:?} read as {named:?}, the one stored result here it names"
+            ));
+            args["ref"] = serde_json::Value::String(named);
+        }
+        (args, interpreted)
+    }
+
     /// `args` of a call the model proposed as `proposed`, now addressed to
     /// `tool`, as the layer interprets them: a call a wrapper routed drops
     /// the fields only another route takes. Direct calls and a script's

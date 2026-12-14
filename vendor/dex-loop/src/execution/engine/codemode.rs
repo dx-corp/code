@@ -213,6 +213,7 @@ where
     fn resolve_script_call(
         &self,
         ctx: &Context,
+        principal: &crate::PrincipalId,
         name: &str,
         args: Value,
     ) -> (ToolName, Value, Vec<String>) {
@@ -222,7 +223,7 @@ where
         } else {
             self.unwrap_tool_call(ctx, proposed.clone(), args)
         };
-        let (args, interpreted) = self.routed_arguments(&proposed, &tool, args);
+        let (args, interpreted) = self.routed(ctx, principal, &proposed, &tool, args);
         (tool, args, interpreted)
     }
 
@@ -483,8 +484,12 @@ where
                     let proposals: Vec<_> = calls
                         .iter()
                         .map(|request| {
-                            let (tool, args, interpreted) =
-                                self.resolve_script_call(ctx, &request.name, request.args.clone());
+                            let (tool, args, interpreted) = self.resolve_script_call(
+                                ctx,
+                                &parent.principal,
+                                &request.name,
+                                request.args.clone(),
+                            );
                             ProposedCall::new(
                                 CallId::new(format!(
                                     "{}:codemode:{}",

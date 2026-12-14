@@ -37,7 +37,7 @@ pub use final_reply::{
 pub use validation::validate_args;
 #[cfg(test)]
 use validation::{argument_schema_cache, compiled_validator};
-use validation::{arguments_refusal, broken_rules, with_interpreted};
+use validation::{arguments_refusal, broken_rules, change_arguments_refusal, with_interpreted};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -974,7 +974,8 @@ where
                         let id = call_id(&turn, step, index);
                         let proposed = name.clone();
                         let (name, args) = self.unwrap_tool_call(ctx, name, args);
-                        let (args, interpreted) = self.routed_arguments(&proposed, &name, args);
+                        let (args, interpreted) =
+                            self.routed(ctx, &principal, &proposed, &name, args);
                         let call = ProposedCall::new(id, name, args, principal.clone())
                             .interpreted(interpreted);
                         // The answer-only call offers no tools, so nothing may
