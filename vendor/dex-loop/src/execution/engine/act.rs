@@ -499,9 +499,9 @@ mod tests {
         );
 
         let misspelled = serde_json::json!({
-            "action": "write", "path": "/workspace/notes.txt", "contnet": "Meeting notes"
+            "action": "write", "path": "/workspace/notes.txt", "contant": "Meeting notes"
         });
-        let reason = validate_args(&target, &misspelled).expect_err("contnet is not a field");
+        let reason = validate_args(&target, &misspelled).expect_err("contant is not a field");
         let refusal = act_argument_refusal(&target, &misspelled, &reason);
         let (_, example) = refusal
             .split_once("A valid call built from its schema: ")
