@@ -4,6 +4,7 @@ import {
   assertReleaseIdentity,
   releaseIdentityConfiguration,
   renewReleaseIdentity,
+  secretManagerStore,
 } from "./refresh-release-identity.mjs";
 
 const env = {
@@ -67,4 +68,43 @@ test("configuration requires a distinct managed session and exact tenant binding
     /Secret Manager resource/,
   );
   assert.throws(() => releaseIdentityConfiguration({ ...env, MAESTRO_RELEASE_TEST_SUBJECT: "" }), /MAESTRO_RELEASE_TEST_SUBJECT/);
+});
+
+test("secret manager store uses the auth step's minted token without gcloud", async () => {
+  const requests = [];
+  const store = await secretManagerStore(config, {
+    env: { MAESTRO_RELEASE_TEST_GCP_ACCESS_TOKEN: " minted-token \n" },
+    run: async () => {
+      throw new Error("gcloud must not run");
+    },
+    fetcher: async (url, init) => {
+      requests.push({ url, authorization: init.headers.authorization });
+      return new Response(JSON.stringify({ payload: { data: Buffer.from('{"refresh":"r"}').toString("base64") } }));
+    },
+  });
+  assert.deepEqual(await store.read(), { refresh: "r" });
+  assert.deepEqual(requests, [
+    {
+      url: "https://secretmanager.googleapis.com/v1/projects/evalops-prod/secrets/maestro-release-test-identity-session/versions/latest:access",
+      authorization: "Bearer minted-token",
+    },
+  ]);
+});
+
+test("secret manager store falls back to gcloud and fails closed without a token", async () => {
+  const viaGcloud = await secretManagerStore(config, {
+    env: {},
+    run: async () => ({ stdout: "gcloud-token\n" }),
+    fetcher: async (_url, init) => {
+      assert.equal(init.headers.authorization, "Bearer gcloud-token");
+      return new Response("{}");
+    },
+  });
+  await viaGcloud.save({ refresh: "next" });
+  for (const run of [async () => ({ stdout: "  " }), async () => { throw new Error("ENOENT"); }]) {
+    await assert.rejects(
+      secretManagerStore(config, { env: {}, run, fetcher: async () => assert.fail("no request without a token") }),
+      /could not obtain a Secret Manager access token/,
+    );
+  }
 });

@@ -94,18 +94,21 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/workflows
       - name: Authenticate to the release-test Secret Manager lane
+        id: release-test-auth
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
         with:
           workload_identity_provider: \${{ vars.MAESTRO_RELEASE_TEST_GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: \${{ vars.MAESTRO_RELEASE_TEST_GCP_SERVICE_ACCOUNT }}
           create_credentials_file: true
           export_environment_variables: true
+          token_format: access_token
       - name: Rotate and verify release-test Identity session
         env:
           MAESTRO_RELEASE_TEST_SESSION_SECRET: \${{ vars.MAESTRO_RELEASE_TEST_SESSION_SECRET }}
           MAESTRO_RELEASE_TEST_ORG_ID: \${{ vars.MAESTRO_RELEASE_TEST_ORG_ID }}
           MAESTRO_RELEASE_TEST_WORKSPACE_ID: \${{ vars.MAESTRO_RELEASE_TEST_WORKSPACE_ID }}
           MAESTRO_RELEASE_TEST_SUBJECT: \${{ vars.MAESTRO_RELEASE_TEST_SUBJECT }}
+          MAESTRO_RELEASE_TEST_GCP_ACCESS_TOKEN: \${{ steps.release-test-auth.outputs.access_token }}
         run: node .github/workflows/refresh-release-identity.mjs
       - name: Verify release-test Identity session
         env:
@@ -324,18 +327,21 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
       - name: Authenticate to the release-test Secret Manager lane
+        id: release-test-auth
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
         with:
           workload_identity_provider: \${{ vars.MAESTRO_RELEASE_TEST_GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: \${{ vars.MAESTRO_RELEASE_TEST_GCP_SERVICE_ACCOUNT }}
           create_credentials_file: true
           export_environment_variables: true
+          token_format: access_token
       - name: Rotate release-test Identity session
         env:
           MAESTRO_RELEASE_TEST_SESSION_SECRET: \${{ vars.MAESTRO_RELEASE_TEST_SESSION_SECRET }}
           MAESTRO_RELEASE_TEST_ORG_ID: \${{ vars.MAESTRO_RELEASE_TEST_ORG_ID }}
           MAESTRO_RELEASE_TEST_WORKSPACE_ID: \${{ vars.MAESTRO_RELEASE_TEST_WORKSPACE_ID }}
           MAESTRO_RELEASE_TEST_SUBJECT: \${{ vars.MAESTRO_RELEASE_TEST_SUBJECT }}
+          MAESTRO_RELEASE_TEST_GCP_ACCESS_TOKEN: \${{ steps.release-test-auth.outputs.access_token }}
         run: node .release-workflow/.github/workflows/refresh-release-identity.mjs
       - name: Verify published package from npm
         env:
