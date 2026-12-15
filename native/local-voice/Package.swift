@@ -2,8 +2,19 @@
 import Foundation
 import PackageDescription
 
-let usage = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-    .appendingPathComponent("VoiceCheckInfo.plist")
+func executable(_ name: String) -> Target {
+    let usage = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("\(name)Info.plist")
+    return .executableTarget(
+        name: name, dependencies: ["LocalVoice"],
+        linkerSettings: [
+            .unsafeFlags([
+                "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
+                "-Xlinker", "__info_plist", "-Xlinker", usage.path,
+            ])
+        ]
+    )
+}
 
 let package = Package(
     name: "LocalVoice",
@@ -11,18 +22,12 @@ let package = Package(
     products: [
         .library(name: "LocalVoice", targets: ["LocalVoice"]),
         .executable(name: "voice-check", targets: ["VoiceCheck"]),
+        .executable(name: "voice-stream", targets: ["VoiceStream"]),
     ],
     targets: [
         .target(name: "LocalVoice"),
-        .executableTarget(
-            name: "VoiceCheck", dependencies: ["LocalVoice"],
-            linkerSettings: [
-                .unsafeFlags([
-                    "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",
-                    "-Xlinker", "__info_plist", "-Xlinker", usage.path,
-                ])
-            ]
-        ),
+        executable("VoiceCheck"),
+        executable("VoiceStream"),
         .testTarget(name: "LocalVoiceTests", dependencies: ["LocalVoice"]),
     ]
 )

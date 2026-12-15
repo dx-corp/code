@@ -101,12 +101,7 @@ struct VoiceCheck {
         for speed in [130, 155, 180, 205] {
             for prompt in Prompt.allCases {
                 let file = root.appending(path: "\(prompt)-\(speed).aiff")
-                let say = Process()
-                say.executableURL = URL(filePath: "/usr/bin/say")
-                say.arguments = ["-v", "Samantha", "-r", String(speed), "-o", file.path, prompt.rawValue]
-                try say.run()
-                say.waitUntilExit()
-                guard say.terminationStatus == 0 else { throw CheckFailure.synthesis }
+                try synthesize(prompt.rawValue, speed: speed, file: file)
 
                 var previews = 0
                 let text = try await voice.transcribe(.file(file)) { _ in previews += 1 }
@@ -122,6 +117,48 @@ struct VoiceCheck {
         print("Microphone off. Matched \(matches)/20 intents and \(literal)/20 literal commands.")
         guard matches >= 18 else { throw CheckFailure.mismatch }
         try await silence(voice, root.appending(path: "silence.caf"))
+        try await continuous(root.appending(path: "session.aiff"))
+    }
+
+    static func synthesize(_ text: String, speed: Int, file: URL) throws {
+        let say = Process()
+        say.executableURL = URL(filePath: "/usr/bin/say")
+        say.arguments = ["-v", "Samantha", "-r", String(speed), "-o", file.path, text]
+        try say.run()
+        say.waitUntilExit()
+        guard say.terminationStatus == 0 else { throw CheckFailure.synthesis }
+    }
+
+    static func continuous(_ file: URL) async throws {
+        let commands: [Prompt] = [.show, .fill, .clear, .stop]
+        let text = commands.map { $0.rawValue + "." }.joined(separator: " [[slnc 1500]] ")
+        try synthesize(text, speed: 155, file: file)
+        let voice = LocalVoice()
+        var finals: [Prompt?] = []
+        var previews = 0
+        var firstFinal: ContinuousClock.Instant?
+        var lastFinal: ContinuousClock.Instant?
+        try await voice.stream(.file(file), partial: { _ in previews += 1 }, final: {
+            firstFinal = firstFinal ?? .now
+            lastFinal = .now
+            finals.append(Prompt.recognize($0))
+        })
+        // A batch replay would deliver the whole session in one burst.
+        guard let firstFinal, let lastFinal, firstFinal.duration(to: lastFinal) >= .seconds(3),
+              previews > 0, finals == commands.map(Optional.some), !voice.isListening
+        else { throw CheckFailure.mismatch }
+        print("Continuous session recognized four successive commands in order")
+
+        finals.removeAll()
+        do {
+            try await voice.stream(.file(file), partial: { _ in voice.stop() }, final: {
+                finals.append(Prompt.recognize($0))
+            })
+            throw CheckFailure.interrupted
+        } catch is CancellationError {
+            guard finals.isEmpty, !voice.isListening else { throw CheckFailure.interrupted }
+            print("Stopping a partial discarded all pending commands")
+        }
     }
 
     static func interrupt(_ voice: LocalVoice, _ file: URL) async throws {
