@@ -172,29 +172,28 @@ public final class LocalVoice {
         let source = file.processingFormat
         guard source.sampleRate > 0, let converter = AVAudioConverter(from: source, to: format)
         else { throw Failure.unsupportedAudio }
-        let (stream, output) = AsyncThrowingStream<AnalyzerInput, Error>.makeStream(
-            bufferingPolicy: .bufferingOldest(16)
-        )
-        let feed = Task {
-            let start = ContinuousClock.now
-            do {
-                while file.framePosition < file.length {
-                    guard let buffer = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 2048)
-                    else { throw Failure.unsupportedAudio }
-                    try file.read(into: buffer)
-                    let offset = Double(file.framePosition) / source.sampleRate
-                    try await Task.sleep(until: start.advanced(by: .seconds(offset)), clock: .continuous)
-                    let input = try Microphone.convert(buffer, using: converter)
-                    guard case .enqueued = output.yield(input) else { throw Failure.unsupportedAudio }
-                }
-                output.finish()
-            } catch {
-                output.finish(throwing: error)
-            }
-        }
-        defer { feed.cancel() }
+        let stream = Self.fileStream(file, converter: converter)
         try await analyzer.start(inputSequence: stream)
         try await analyzer.finalizeAndFinishThroughEndOfInput()
+    }
+
+    // The recognizer pulls each buffer. Decoder stalls can delay a replay,
+    // but cannot overflow a producer queue or lose unconsumed audio.
+    static func fileStream(
+        _ file: AVAudioFile, converter: AVAudioConverter
+    ) -> AsyncThrowingStream<AnalyzerInput, Error> {
+        let start = ContinuousClock.now
+        return AsyncThrowingStream(unfolding: { @MainActor in
+            try Task.checkCancellation()
+            guard file.framePosition < file.length else { return nil }
+            let source = file.processingFormat
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 2048)
+            else { throw Failure.unsupportedAudio }
+            try file.read(into: buffer)
+            let offset = Double(file.framePosition) / source.sampleRate
+            try await Task.sleep(until: start.advanced(by: .seconds(offset)), clock: .continuous)
+            return try Microphone.convert(buffer, using: converter)
+        })
     }
 
     private func check(_ session: Session) throws {

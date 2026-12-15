@@ -73,6 +73,36 @@ struct VoiceTests {
         #expect(!voice.isListening)
     }
 
+    @Test func fileReplayWaitsForConsumerWithoutDroppingBuffers() async throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        defer { try? FileManager.default.removeItem(at: path) }
+        let source = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let target = try #require(AVAudioFormat(
+            commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false
+        ))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 2048))
+        buffer.frameLength = buffer.frameCapacity
+        let samples = try #require(buffer.floatChannelData)
+        samples[0].update(repeating: 0, count: Int(buffer.frameLength))
+        let count = 20
+        do {
+            let writer = try AVAudioFile(forWriting: path, settings: source.settings)
+            for _ in 0..<count { try writer.write(from: buffer) }
+        }
+        let file = try AVAudioFile(forReading: path)
+        let converter = try #require(AVAudioConverter(from: file.processingFormat, to: target))
+        var iterator = LocalVoice.fileStream(file, converter: converter).makeAsyncIterator()
+        _ = try #require(try await iterator.next())
+        let position = file.framePosition
+        // Pause longer than the previous 16-buffer replay queue could hold.
+        try await Task.sleep(for: .seconds(1))
+        #expect(file.framePosition == position)
+        var consumed = 1
+        while try await iterator.next() != nil { consumed += 1 }
+        #expect(consumed == count)
+        #expect(file.framePosition == file.length)
+    }
+
     @Test func microphoneConverterAcceptsMultipleHardwareBuffers() throws {
         let source = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
         let target = try #require(AVAudioFormat(
