@@ -730,29 +730,24 @@ mod tests {
         let models = builtin_models();
         let shared = shared_catalog::bundled_models();
 
-        assert_eq!(
-            models
-                .iter()
-                .filter(|model| {
-                    model.provider != "openai-codex" && model.provider != "vertex-ai"
-                })
-                .count(),
-            shared.len(),
-            "every shared snapshot model must appear under its own provider"
-        );
-
-        let shared_gemini_count = shared
+        // The bundle contains native Vertex routes as well as Google rows
+        // that gain a Vertex mirror. Compare identities so an extra model
+        // cannot hide a lost one with the same provider.
+        let mut expected = Vec::new();
+        for model in shared {
+            expected.push((model.provider.as_str(), model.id.as_str()));
+            if model.provider == "google" && model.id.starts_with("gemini-") {
+                expected.push(("vertex-ai", model.id.as_str()));
+            }
+        }
+        let mut actual: Vec<_> = models
             .iter()
-            .filter(|model| model.provider == "google" && model.id.starts_with("gemini-"))
-            .count();
-        assert_eq!(
-            models
-                .iter()
-                .filter(|model| model.provider == "vertex-ai")
-                .count(),
-            shared_gemini_count,
-            "Vertex should expose the shared Gemini metadata under its own provider"
-        );
+            .filter(|model| model.provider != "openai-codex")
+            .map(|model| (model.provider.as_str(), model.id.as_str()))
+            .collect();
+        expected.sort_unstable();
+        actual.sort_unstable();
+        assert_eq!(actual, expected);
 
         let codex = models
             .iter()

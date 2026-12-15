@@ -934,10 +934,15 @@ async function main() {
 	// retires it. Keep the Vertex route and its own price without reviving
 	// a retired direct route or duplicating a still-active Google row.
 	for (const [id, model] of Object.entries(modelsDevCatalog["google-vertex"]?.models ?? {})) {
-		if (!id.startsWith("gemini-") || model?.status === "deprecated" || model?.tool_call !== true ||
-			!Number.isInteger(model.limit?.context) || model.limit.context <= 0 ||
-			models.some((row) => row.id === id)) continue;
-		models.push({ ...mapModel("google", id, model), provider: "vertex-ai" });
+		if (!id.startsWith("gemini-") || model?.status === "deprecated" ||
+			!Number.isInteger(model?.limit?.context) || model.limit.context <= 0) continue;
+		if (model.type === "embedding") {
+			if (!embeddingModels.some((row) => row.provider === "google" && row.id === id)) {
+				embeddingModels.push(mapEmbeddingModel("vertex-ai", id, model));
+			}
+		} else if (model.tool_call === true && !models.some((row) => row.id === id)) {
+			models.push({ ...mapModel("google", id, model), provider: "vertex-ai" });
+		}
 	}
 
 	// Native launch metadata from OpenAI while models.dev catches up.
