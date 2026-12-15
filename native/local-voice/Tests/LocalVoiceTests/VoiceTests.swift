@@ -94,6 +94,37 @@ struct VoiceTests {
         #expect(boundaries.first?.seconds == 2.6)
     }
 
+    @Test(arguments: [9_599, 9_600, 10_400])
+    func quietSamplesAtBothBufferEdgesCountTowardThePause(gap: Int) throws {
+        // 16 kHz audio. Only four complete 2048-frame buffers are silent.
+        // The gap straddles the end of channel 1 and the start of channel 0.
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 2))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2048))
+        buffer.frameLength = 2048
+        let data = try #require(buffer.floatChannelData)
+        let end = 800
+        let resume = end + gap - 5 * 2048
+        let pauses = SpeechPauses { _ in }
+        for i in 0...5 {
+            for channel in 0..<2 { data[channel].update(repeating: 0.001, count: 2048) }
+            if i == 0 {
+                data[0][0] = 0.1
+                data[1][end - 1] = -0.1
+            }
+            if i == 5 {
+                data[0][resume] = -0.1
+                data[1][2047] = 0.1
+            }
+            let boundary = pauses.observe(buffer)
+            if i < 5 || gap < 9_600 {
+                #expect(boundary == nil)
+            } else {
+                #expect(boundary == CMTime(value: Int64(end + gap / 2), timescale: 16_000))
+            }
+        }
+        #expect(pauses.observe(buffer) == nil)
+    }
+
     @Test func muteWinsBeforeOpeningAnyAudioSource() async throws {
         let voice = LocalVoice()
         voice.isMuted = true
