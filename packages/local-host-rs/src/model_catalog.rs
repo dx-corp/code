@@ -2089,12 +2089,24 @@ mod tests {
                 "{} must be tool-capable",
                 model.id
             );
-            assert!(
-                CATALOG_PROVIDERS.contains(&model.provider.as_str()),
-                "{} has unexpected provider {}",
-                model.id,
-                model.provider
-            );
+            if model.provider == "vertex-ai" {
+                assert!(model.id.starts_with("gemini-"));
+                assert_eq!(model.capabilities.protocol, ModelProtocol::Google);
+                assert!(
+                    !bundled_models()
+                        .iter()
+                        .any(|other| other.provider == "google" && other.id == model.id),
+                    "{} would also be mirrored from Google",
+                    model.id
+                );
+            } else {
+                assert!(
+                    CATALOG_PROVIDERS.contains(&model.provider.as_str()),
+                    "{} has unexpected provider {}",
+                    model.id,
+                    model.provider
+                );
+            }
             assert!(
                 !model.id.contains('/'),
                 "catalog id {} must not contain a provider qualifier",

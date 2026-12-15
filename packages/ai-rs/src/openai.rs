@@ -234,6 +234,8 @@ async fn send_with_response_open_timeout(
     .context("Failed to send request to OpenAI API")
 }
 
+#[path = "openai/chat_tools.rs"]
+mod chat_tools;
 #[cfg(test)]
 #[path = "openai/disconnected_endpoint_tests.rs"]
 mod disconnected_endpoint_tests;
@@ -2833,7 +2835,7 @@ impl OpenAiClient {
             tokio::spawn(async move {
                 let mut buffer = Vec::new();
                 let mut message_id = String::new();
-                let mut current_tool_calls: Vec<ToolCallAccumulator> = Vec::new();
+                let mut current_tool_calls = chat_tools::Batch::default();
                 let mut content_started = false;
                 let mut thinking_started = false;
                 let mut content_block_stopped = false;
@@ -2877,38 +2879,21 @@ impl OpenAiClient {
                                     };
                                     if !content_block_stopped
                                         && (content_started || thinking_started)
-                                        && current_tool_calls.is_empty()
                                     {
                                         let _ = tx.send(StreamEvent::ContentBlockStop {
                                             index: 0,
                                             thinking_signature: None,
                                         });
                                     }
-                                    // Flush any completed tool calls
-                                    for (idx, call) in current_tool_calls.iter().enumerate() {
-                                        if !call.name.is_empty()
-                                            && !call.arguments.trim().is_empty()
-                                        {
-                                            let block_idx = idx + 1; // reserve 0 for text
-                                            let _ = tx.send(StreamEvent::ContentBlockStart {
-                                                index: block_idx,
-                                                block: ContentBlock::ToolUse {
-                                                    id: call.id.clone(),
-                                                    name: call.name.clone(),
-                                                    input: serde_json::from_str(&call.arguments)
-                                                        .unwrap_or(serde_json::json!({})),
-                                                    gemini_context: None,
-                                                },
-                                            });
-                                            let _ = tx.send(StreamEvent::InputJsonDelta {
-                                                index: block_idx,
-                                                partial_json: call.arguments.clone(),
-                                            });
-                                            let _ = tx.send(StreamEvent::ContentBlockStop {
-                                                index: block_idx,
-                                                thinking_signature: None,
-                                            });
-                                        }
+                                    // finish_reason can precede usage, errors or a disconnect.
+                                    // Commit the batch once, only at the terminal SSE marker.
+                                    if !current_tool_calls.emit(stop_reason, &tx) {
+                                        let _ = tx.send(StreamEvent::ProviderError {
+                                            kind: ProviderStreamErrorKind::TransientProtocol,
+                                            message: "Chat stream returned an invalid tool batch"
+                                                .into(),
+                                        });
+                                        return;
                                     }
                                     let _ = tx.send(StreamEvent::MessageStop {
                                         stop_reason: Some(stop_reason),
@@ -2917,27 +2902,32 @@ impl OpenAiClient {
                                 }
 
                                 if let Some(data) = chat_sse_data(line) {
-                                    if let Ok(payload) =
+                                    let Ok(payload) =
                                         serde_json::from_str::<serde_json::Value>(data)
-                                    {
-                                        if let Some(error) = payload.get("error") {
-                                            let (kind, classified) =
-                                                response_failed_error(Some(&payload));
-                                            let code = error
-                                                .get("code")
-                                                .and_then(serde_json::Value::as_str)
-                                                .unwrap_or("unknown");
-                                            let source = if managed_gateway {
-                                                "managed_gateway_stream_error"
-                                            } else {
-                                                "chat_stream_error"
-                                            };
-                                            let _ = tx.send(StreamEvent::ProviderError {
-                                                kind,
-                                                message: format!("{source}: {code}: {classified}"),
-                                            });
-                                            return;
-                                        }
+                                    else {
+                                        let _ = tx.send(StreamEvent::ProviderError {
+                                            kind: ProviderStreamErrorKind::TransientProtocol,
+                                            message: "Chat stream contained invalid JSON".into(),
+                                        });
+                                        return;
+                                    };
+                                    if let Some(error) = payload.get("error") {
+                                        let (kind, classified) =
+                                            response_failed_error(Some(&payload));
+                                        let code = error
+                                            .get("code")
+                                            .and_then(serde_json::Value::as_str)
+                                            .unwrap_or("unknown");
+                                        let source = if managed_gateway {
+                                            "managed_gateway_stream_error"
+                                        } else {
+                                            "chat_stream_error"
+                                        };
+                                        let _ = tx.send(StreamEvent::ProviderError {
+                                            kind,
+                                            message: format!("{source}: {code}: {classified}"),
+                                        });
+                                        return;
                                     }
                                     if let Ok(chunk) = serde_json::from_str::<OpenAiChunk>(data) {
                                         if message_id.is_empty() {
@@ -2949,6 +2939,19 @@ impl OpenAiClient {
                                         }
 
                                         for choice in &chunk.choices {
+                                            if terminal_reason.is_some()
+                                                && choice
+                                                    .delta
+                                                    .tool_calls
+                                                    .as_ref()
+                                                    .is_some_and(|calls| !calls.is_empty())
+                                            {
+                                                let _ = tx.send(StreamEvent::ProviderError {
+                                                    kind: ProviderStreamErrorKind::TransientProtocol,
+                                                    message: "Chat stream returned tool data after finish".into(),
+                                                });
+                                                return;
+                                            }
                                             if let Some(reason) = choice.finish_reason.as_deref() {
                                                 let reason = match reason {
                                                     "stop" => StopReason::EndTurn,
@@ -3012,91 +3015,25 @@ impl OpenAiClient {
 
                                             if let Some(tool_calls) = &choice.delta.tool_calls {
                                                 for tc in tool_calls {
-                                                    let idx = tc.index.unwrap_or(0);
-
-                                                    while current_tool_calls.len() <= idx {
-                                                        current_tool_calls.push(
-                                                            ToolCallAccumulator {
-                                                                id: String::new(),
-                                                                name: String::new(),
-                                                                arguments: String::new(),
-                                                            },
-                                                        );
-                                                    }
-
-                                                    if let Some(id) = &tc.id {
-                                                        current_tool_calls[idx].id = id.clone();
-                                                    }
-                                                    if let Some(func) = &tc.function {
-                                                        if let Some(name) = &func.name {
-                                                            current_tool_calls[idx].name =
-                                                                name.clone();
-                                                        }
-                                                        if let Some(args) = &func.arguments {
-                                                            current_tool_calls[idx]
-                                                                .arguments
-                                                                .push_str(args);
-                                                        }
+                                                    if !current_tool_calls.append(tc) {
+                                                        let _ = tx.send(StreamEvent::ProviderError {
+                                                            kind: ProviderStreamErrorKind::TransientProtocol,
+                                                            message: "Chat stream changed tool identity".into(),
+                                                        });
+                                                        return;
                                                     }
                                                 }
                                             }
 
-                                            if choice.finish_reason.is_some() {
-                                                if !content_block_stopped
-                                                    && (content_started || thinking_started)
-                                                    && current_tool_calls.is_empty()
-                                                {
-                                                    content_block_stopped = true;
-                                                    let _ =
-                                                        tx.send(StreamEvent::ContentBlockStop {
-                                                            index: 0,
-                                                            thinking_signature: None,
-                                                        });
-                                                }
-                                                // On tool_calls finish, flush completed tool calls
-                                                if choice.finish_reason.as_deref()
-                                                    == Some("tool_calls")
-                                                {
-                                                    for (idx, call) in
-                                                        current_tool_calls.iter().enumerate()
-                                                    {
-                                                        if call.name.is_empty()
-                                                            || call.arguments.trim().is_empty()
-                                                        {
-                                                            continue;
-                                                        }
-                                                        let block_idx = idx + 1; // reserve 0 for text
-                                                        let _ = tx.send(
-                                                            StreamEvent::ContentBlockStart {
-                                                                index: block_idx,
-                                                                block: ContentBlock::ToolUse {
-                                                                    id: call.id.clone(),
-                                                                    name: call.name.clone(),
-                                                                    input: serde_json::from_str(
-                                                                        &call.arguments,
-                                                                    )
-                                                                    .unwrap_or(
-                                                                        serde_json::json!({}),
-                                                                    ),
-                                                                    gemini_context: None,
-                                                                },
-                                                            },
-                                                        );
-                                                        let _ =
-                                                            tx.send(StreamEvent::InputJsonDelta {
-                                                                index: block_idx,
-                                                                partial_json: call
-                                                                    .arguments
-                                                                    .clone(),
-                                                            });
-                                                        let _ = tx.send(
-                                                            StreamEvent::ContentBlockStop {
-                                                                index: block_idx,
-                                                                thinking_signature: None,
-                                                            },
-                                                        );
-                                                    }
-                                                }
+                                            if choice.finish_reason.is_some()
+                                                && !content_block_stopped
+                                                && (content_started || thinking_started)
+                                            {
+                                                content_block_stopped = true;
+                                                let _ = tx.send(StreamEvent::ContentBlockStop {
+                                                    index: 0,
+                                                    thinking_signature: None,
+                                                });
                                             }
                                         }
 
@@ -3128,6 +3065,19 @@ impl OpenAiClient {
                                                 });
                                             }
                                         }
+                                    } else if payload
+                                        .get("choices")
+                                        .and_then(serde_json::Value::as_array)
+                                        .is_some_and(|choices| !choices.is_empty())
+                                    {
+                                        // Dropping a malformed fragment can turn the remaining
+                                        // argument bytes into a different, valid action.
+                                        let _ = tx.send(StreamEvent::ProviderError {
+                                            kind: ProviderStreamErrorKind::TransientProtocol,
+                                            message: "Chat stream contained a malformed choice"
+                                                .into(),
+                                        });
+                                        return;
                                     }
                                 }
                             }
@@ -3541,34 +3491,6 @@ fn apply_prompt_cache_key(body: &mut serde_json::Value, provider: Option<&str>, 
     ) {
         body["prompt_cache_key"] = serde_json::json!(key);
     }
-}
-
-/// Accumulator for building tool calls from streaming deltas
-///
-/// # Problem
-///
-/// In Chat Completions API, tool calls arrive as incremental deltas:
-///
-/// ```json
-/// {"index": 0, "id": "call_123"}
-/// {"index": 0, "function": {"name": "read"}}
-/// {"index": 0, "function": {"arguments": "{\"pa"}}
-/// {"index": 0, "function": {"arguments": "th\":"}}
-/// {"index": 0, "function": {"arguments": "\"/tmp\""}}
-/// {"index": 0, "function": {"arguments": "}"}}
-/// ```
-///
-/// # Solution
-///
-/// This struct accumulates the fragments into complete tool calls.
-/// We maintain a `Vec<ToolCallAccumulator>` indexed by the `index` field,
-/// appending to the appropriate accumulator as deltas arrive.
-///
-/// Once the stream completes, we serialize the complete tool calls.
-struct ToolCallAccumulator {
-    id: String,
-    name: String,
-    arguments: String,
 }
 
 #[cfg(test)]
@@ -4421,6 +4343,7 @@ mod tests {
         (format!("http://{address}/v1"), request_rx)
     }
 
+    mod chat_tool_replay;
     mod managed_gateway_renewal;
 
     fn managed_gateway_test_client(
