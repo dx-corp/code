@@ -2864,23 +2864,12 @@ async fn process_budget_refusal_deduplicates_tool_calls_in_checkpoint() {
     let server = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
         read_scripted_provider_request(&mut stream).await;
-        let calls = (0..2)
-            .map(|index| {
-                serde_json::json!({
-                    "index":index, "id":"duplicate-call", "type":"function",
-                    "function":{"name":"read","arguments":"{\"path\":\"Cargo.toml\"}"}
-                })
-            })
-            .collect::<Vec<_>>();
-        let tool = serde_json::json!({
-            "id":"duplicate-response","object":"chat.completion.chunk","created":0,"model":"gpt-4o",
-            "choices":[{"index":0,"delta":{"tool_calls":calls},"finish_reason":"tool_calls"}]
-        });
-        let usage = serde_json::json!({
-            "id":"duplicate-response","object":"chat.completion.chunk","created":0,"model":"gpt-4o",
-            "choices":[],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11}
-        });
-        let body = format!("data: {tool}\n\ndata: {usage}\n\ndata: [DONE]\n\n");
+        // Chat Completions rejects duplicate IDs before the runner sees them.
+        // Replay Messages blocks so both copies reach the checkpoint logic.
+        let body = format!(
+            "{}\n\n",
+            include_str!("tests/replayed_budget_call.sse").trim_end()
+        );
         let wire = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             body.len(),
@@ -2890,12 +2879,12 @@ async fn process_budget_refusal_deduplicates_tool_calls_in_checkpoint() {
     });
     let (agent, mut events) = NativeAgent::new_with_test_client(
         NativeAgentConfig {
-            model: "openai/gpt-4o".into(),
+            model: "anthropic/claude-sonnet-5-5".into(),
             cwd: workspace.path().display().to_string(),
             ..NativeAgentConfig::default()
         },
-        UnifiedClient::OpenAI(
-            crate::ai::OpenAiClient::with_base_url("test-key", format!("http://{address}/v1"))
+        UnifiedClient::Anthropic(
+            crate::ai::AnthropicClient::with_base_url("test-key", format!("http://{address}"))
                 .unwrap(),
         ),
     )

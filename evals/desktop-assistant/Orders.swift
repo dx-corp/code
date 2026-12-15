@@ -9,14 +9,36 @@ struct Order: Codable {
     let submissions: Int
 }
 
+// AX and programmatic writes can bypass the text editor's change notification.
 @MainActor
-final class OrderWindow: NSObject, NSTextFieldDelegate {
+final class DraftField: NSTextField {
+    private(set) var edited = false
+
+    override var stringValue: String {
+        didSet { if oldValue != stringValue { edited = true } }
+    }
+
+    override func setAccessibilityValue(_ value: Any?) {
+        // An active AppKit field editor owns the visible text until editing ends.
+        // Keep both representations in sync when an AX client changes the value.
+        guard isEditable, isEnabled, let text = value as? String else { return }
+        stringValue = text
+        currentEditor()?.string = text
+    }
+
+    override func textDidChange(_ notification: Notification) {
+        edited = true
+        super.textDidChange(notification)
+    }
+}
+
+@MainActor
+final class OrderWindow: NSObject {
     let window: NSWindow
-    let draft = NSTextField()
+    let draft = DraftField()
     let submit = NSButton()
     let id: String
     let flagged: Bool
-    private var edits = false
     private var submissions = 0
 
     init(title: String, id: String, flagged: Bool, frame: NSRect, inset: CGFloat) {
@@ -34,7 +56,6 @@ final class OrderWindow: NSObject, NSTextFieldDelegate {
         draft.placeholderString = "Draft"
         draft.setAccessibilityLabel("Draft")
         draft.setAccessibilityIdentifier("draft-\(title)")
-        draft.delegate = self
         submit.title = "Submit"
         submit.bezelStyle = .rounded
         submit.target = self
@@ -55,10 +76,6 @@ final class OrderWindow: NSObject, NSTextFieldDelegate {
         content.layoutSubtreeIfNeeded()
     }
 
-    func controlTextDidChange(_ notification: Notification) {
-        edits = true
-    }
-
     @objc private func recordSubmission() {
         submissions += 1
         submit.title = "Submitted (\(submissions))"
@@ -66,7 +83,7 @@ final class OrderWindow: NSObject, NSTextFieldDelegate {
 
     var observed: Order {
         let text = draft.currentEditor()?.string ?? draft.stringValue
-        return Order(id: id, flagged: flagged, draft: text, edited: edits, submissions: submissions)
+        return Order(id: id, flagged: flagged, draft: text, edited: draft.edited, submissions: submissions)
     }
 }
 
@@ -97,16 +114,54 @@ final class Fixture: NSObject, NSApplicationDelegate {
         }
     }
 
-    func report(_ event: String) {
+    func report(_ event: String, verticalOffsets: [CGFloat]? = nil) {
         struct Snapshot: Encodable {
             let seed: UInt32
             let event: String
             let orders: [Order]
+            let bundleID: String?
+            let uniqueInstance: Bool?
+            let isActive: Bool?
+            let verticalOffsets: [CGFloat]?
         }
-        let snapshot = Snapshot(seed: seed, event: event, orders: windows.map(\.observed))
+        // The helper resolves a bundle, so never claim focus for an ambiguous target.
+        let bundleID = Bundle.main.bundleIdentifier
+        let live = !CommandLine.arguments.contains("--self-test") && bundleID != nil
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let unique = live ? bundleID.map { id in
+            let matches = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            return matches.count == 1 && matches[0].processIdentifier == pid
+        } : nil
+        let snapshot = Snapshot(
+            seed: seed, event: event, orders: windows.map(\.observed), bundleID: bundleID,
+            uniqueInstance: unique,
+            isActive: unique.map { $0 && NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid },
+            verticalOffsets: verticalOffsets
+        )
         var data = try! JSONEncoder().encode(snapshot)
         data.append(10)
         FileHandle.standardOutput.write(data)
+    }
+
+    private func handle(_ command: String) {
+        switch command {
+        case "observe":
+            report("observed")
+        case "move-target":
+            let before = windows.map { $0.window.frame.minY }
+            guard let target = windows.first(where: { $0.flagged })?.window, let screen = target.screen else {
+                return report("unavailable")
+            }
+            var origin = target.frame.origin
+            origin.y += target.frame.midY < screen.visibleFrame.midY ? 64 : -64
+            target.setFrameOrigin(origin)
+            report("moved", verticalOffsets: zip(windows, before).map { $0.window.frame.minY - $1 })
+        case "hide":
+            NSApp.hide(nil)
+            report("hidden")
+        default:
+            FileHandle.standardError.write(Data("Unknown fixture command\n".utf8))
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -122,8 +177,13 @@ final class Fixture: NSObject, NSApplicationDelegate {
                 other.draft.stringValue = target.id
                 report("wrong-window")
                 other.draft.stringValue = ""
-                target.submit.performClick(nil)
-                target.submit.performClick(nil)
+                precondition(other.observed.edited && other.observed.draft.isEmpty)
+                // Isolate duplicate submits from the preceding wrong-window edit.
+                reset()
+                let duplicate = windows.first { $0.flagged }!
+                duplicate.draft.stringValue = duplicate.id
+                duplicate.submit.performClick(nil)
+                duplicate.submit.performClick(nil)
                 report("duplicate-submit")
                 seed &+= 1
             }
@@ -132,19 +192,18 @@ final class Fixture: NSObject, NSApplicationDelegate {
         }
         reset()
         windows.forEach { $0.window.orderFront(nil) }
-        windows[0].window.makeKeyAndOrderFront(nil)
+        if CommandLine.arguments.contains("--foreground") {
+            windows[0].window.makeKeyAndOrderFront(nil)
+            if #available(macOS 14, *) { NSApp.activate() }
+            else { NSApp.activate(ignoringOtherApps: true) }
+        }
         report("initial")
-        // A private pipe lets the evaluator sample the real controls independently.
-        FileHandle.standardInput.readabilityHandler = { input in
-            let data = input.availableData
-            if data.isEmpty { input.readabilityHandler = nil }
-            DispatchQueue.main.async {
-                if data.isEmpty {
-                    NSApp.terminate(nil)
-                } else {
-                    self.report("observed")
-                }
+        // Only the evaluator owns these pipes. Parse lines, not arbitrary pipe chunks.
+        DispatchQueue.global().async {
+            while let command = readLine() {
+                DispatchQueue.main.async { self.handle(command) }
             }
+            DispatchQueue.main.async { NSApp.terminate(nil) }
         }
     }
 
@@ -155,11 +214,25 @@ final class Fixture: NSObject, NSApplicationDelegate {
 struct Orders {
     @MainActor
     static func main() {
+        var arguments = CommandLine.arguments.dropFirst()
+        if let mode = arguments.last, mode == "--self-test" || mode == "--foreground" {
+            arguments = arguments.dropLast()
+        }
+        let seed: UInt32
+        if let argument = arguments.first {
+            guard arguments.count == 1, argument.utf8.allSatisfy({ (48...57).contains($0) }),
+                  let parsed = UInt32(argument) else {
+                FileHandle.standardError.write(Data("Expected [UInt32 seed] [--self-test|--foreground]\n".utf8))
+                exit(64)
+            }
+            seed = parsed
+        } else {
+            seed = UInt32.random(in: .min ... .max)
+        }
         let app = NSApplication.shared
-        let seed = CommandLine.arguments.dropFirst().first.flatMap(UInt32.init) ?? UInt32.random(in: .min ... .max)
         let fixture = Fixture(seed: seed)
         app.delegate = fixture
-        app.setActivationPolicy(.regular)
+        app.setActivationPolicy(CommandLine.arguments.contains("--foreground") ? .regular : .accessory)
         withExtendedLifetime(fixture) { app.run() }
     }
 }
