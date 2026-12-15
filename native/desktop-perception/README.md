@@ -46,6 +46,12 @@ clicking, scrolling or typing emits `user` with `pointer` or `keyboard`, and
 the host pauses the agent. Pressing Escape twice within half a second emits
 `escape_twice`, and the host stops. Closing stdin stops capture and exits.
 
+Before input, the helper rechecks the process and window from the last
+snapshot. Keyboard events must still target the same field. A click or
+scroll needs the same window bounds and a hit inside that window. When
+the target changes, the helper returns `target_changed` and Dex ends the
+turn before taking another snapshot or retrying the instruction.
+
 ## Protocol
 
 JSON lines. Requests on stdin carry an `id` and an `op`. Each reply echoes the
