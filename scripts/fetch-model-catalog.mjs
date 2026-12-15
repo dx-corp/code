@@ -252,7 +252,11 @@ function mapOpenRouterModel(model, tokenLimits, vendorFacts) {
 				(model.reasoning != null && typeof model.reasoning === "object"),
 			streaming: true,
 			context_tokens: context,
-			output_tokens: omitUnverifiedSonarOutput(id, resolveOpenRouterOutput(tokenLimits, id, model)),
+			// A provider or vendor can publish a larger window than this route.
+			output_tokens: omitUnverifiedSonarOutput(
+				id,
+				distinctOutputTokens(context, resolveOpenRouterOutput(tokenLimits, id, model)),
+			),
 			// OpenRouter lists `temperature` in `supported_parameters` for
 			// routes that accept it. Omitted when the route lists no
 			// parameters at all.
@@ -926,6 +930,16 @@ async function main() {
 		}
 	}
 
+	// Vertex can keep serving a Gemini release after the direct Google API
+	// retires it. Keep the Vertex route and its own price without reviving
+	// a retired direct route or duplicating a still-active Google row.
+	for (const [id, model] of Object.entries(modelsDevCatalog["google-vertex"]?.models ?? {})) {
+		if (!id.startsWith("gemini-") || model?.status === "deprecated" || model?.tool_call !== true ||
+			!Number.isInteger(model.limit?.context) || model.limit.context <= 0 ||
+			models.some((row) => row.id === id)) continue;
+		models.push({ ...mapModel("google", id, model), provider: "vertex-ai" });
+	}
+
 	// Native launch metadata from OpenAI while models.dev catches up.
 	if (!models.some((model) => model.provider === "openai" && model.id === "gpt-6-astra")) {
 		const astra = mapModel("openai", "gpt-6-astra", {
@@ -1036,7 +1050,7 @@ async function main() {
 
 	await writeFile(args.out, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
 	const counts = Object.fromEntries(
-		[...Object.keys(PROVIDER_PROTOCOLS), "openrouter"].map((providerId) => [
+		[...Object.keys(PROVIDER_PROTOCOLS), "vertex-ai", "openrouter"].map((providerId) => [
 			providerId,
 			models.filter((model) => model.provider === providerId).length,
 		]),

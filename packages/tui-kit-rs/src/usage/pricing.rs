@@ -294,9 +294,10 @@ impl Default for ModelPricing {
         pricing.add_tier("mixtral-8x7b", PricingTier::simple(0.24, 0.24));
 
         // DeepSeek
-        // The generated binding resolves the bare id to its catalog route.
-        // Keep the fallback aligned with that snapshot for older configurations.
-        pricing.add_tier("deepseek-chat", PricingTier::simple(0.2574, 1.0287));
+        // Keep the prefix fallback for older configurations on the published rate.
+        if let Some(tier) = catalog_tier("deepseek-chat") {
+            pricing.add_tier("deepseek-chat", *tier);
+        }
         pricing.add_tier("deepseek-coder", PricingTier::simple(0.14, 0.28));
         pricing.add_tier("deepseek-reasoner", PricingTier::simple(0.55, 2.19));
 

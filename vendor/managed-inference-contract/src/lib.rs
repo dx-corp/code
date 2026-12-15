@@ -181,6 +181,16 @@ pub const PREPAID_MODEL_PRICING: &[PrepaidModelPricing] = &[
         cached_input_micros_per_million_tokens: 7_000,
         output_micros_per_million_tokens: 660_000,
     },
+    // https://fireworks.ai/models/deepseek-ai/deepseek-v4p1-flash-1214
+    PrepaidModelPricing {
+        provider: "fireworks",
+        model: "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+        display_name: "DeepSeek V4.1 Flash 1214",
+        pricing_version: "fireworks-deepseek-v4p1-flash-1214-2026-12-14",
+        input_micros_per_million_tokens: 150_000,
+        cached_input_micros_per_million_tokens: 3_000,
+        output_micros_per_million_tokens: 600_000,
+    },
     PrepaidModelPricing {
         provider: "fireworks",
         model: "accounts/fireworks/models/qwen3p8-max",
@@ -868,7 +878,18 @@ mod tests {
     fn prepaid_model_prices_are_unique_and_unknown_routes_have_no_default_fallback() {
         let mut models = std::collections::HashSet::new();
         let mut versions = std::collections::HashSet::new();
-        assert_eq!(PREPAID_MODEL_PRICING.len(), 7);
+        let flash = prepaid_model_pricing(
+            "fireworks",
+            "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+        )
+        .expect("reviewed December release");
+        assert_eq!(flash.input_micros_per_million_tokens, 150_000);
+        assert_eq!(flash.cached_input_micros_per_million_tokens, 3_000);
+        assert_eq!(flash.output_micros_per_million_tokens, 600_000);
+        assert_eq!(
+            flash.pricing_version,
+            "fireworks-deepseek-v4p1-flash-1214-2026-12-14"
+        );
         for price in PREPAID_MODEL_PRICING {
             assert!(models.insert(price.model));
             assert!(versions.insert(price.pricing_version));

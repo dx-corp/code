@@ -1876,22 +1876,23 @@ mod model_palette_tests {
     #[test]
     fn current_status_canonicalizes_bare_and_aliased_mirrored_routes() {
         let models = crate::model_catalog::available_models();
+        let id = crate::model_catalog::default_model_for_provider("google").unwrap();
         let google = models
             .iter()
-            .find(|model| model.provider == "google" && model.id == "gemini-2.5-pro")
+            .find(|model| model.provider == "google" && model.id == id)
             .expect("Google Gemini row");
         let vertex = models
             .iter()
-            .find(|model| model.provider == "vertex-ai" && model.id == "gemini-2.5-pro")
+            .find(|model| model.provider == "vertex-ai" && model.id == id)
             .expect("Vertex Gemini row");
 
         for (current, expected_provider) in [
-            ("gemini-2.5-pro", "google"),
-            ("gemini/gemini-2.5-pro", "google"),
-            ("vertex/gemini-2.5-pro", "vertex-ai"),
+            (id.to_owned(), "google"),
+            (format!("gemini/{id}"), "google"),
+            (format!("vertex/{id}"), "vertex-ai"),
         ] {
             let current_route =
-                crate::components::model_selector::canonical_current_route(current, &models);
+                crate::components::model_selector::canonical_current_route(&current, &models);
             let google_resource = model_palette_resource(
                 google,
                 current_route.as_deref(),

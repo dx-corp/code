@@ -136,7 +136,7 @@ const REFRESH_TIMEOUT_SECS: u64 = 15;
 pub(crate) const CATALOG_PROVIDERS: &[&str] = &["anthropic", "google", "openai", "xai"];
 /// Providers whose defaults are shown in the model selector. Vertex AI uses
 /// the Google catalog rows mirrored by [`available_models`], but is kept out
-/// of [`CATALOG_PROVIDERS`] because models.dev has no separate Vertex entry.
+/// of [`CATALOG_PROVIDERS`] because the Vertex feed is optional.
 pub const MODEL_SELECTOR_PROVIDERS: &[&str] = &[
     "anthropic",
     "google",
@@ -410,6 +410,13 @@ pub const MANAGED_MODELS: &[ManagedModel] = &[
         provider: "fireworks",
         credential_name: "deixic-llm-gateway-glm53",
         context_tokens: 1_048_576,
+    },
+    ManagedModel {
+        id: "accounts/fireworks/models/deepseek-v4p1-flash-1214",
+        name: "DeepSeek V4.1 Flash 1214",
+        provider: "fireworks",
+        credential_name: crate::credential_mode::DEFAULT_MANAGED_CREDENTIAL_NAME,
+        context_tokens: 1_040_000,
     },
     ManagedModel {
         id: "accounts/fireworks/models/qwen3p8-max",
@@ -1036,6 +1043,25 @@ fn map_models_dev_catalog(payload: &serde_json::Value) -> anyhow::Result<Vec<Mod
             models.push(map_models_dev_model(provider, id, model, context_tokens));
         }
     }
+    // Match the generator: retain a Vertex-only Gemini without resurrecting
+    // its retired direct Google route. Active Google rows are mirrored later.
+    if let Some(vertex) = payload
+        .pointer("/google-vertex/models")
+        .and_then(serde_json::Value::as_object)
+    {
+        for (id, model) in vertex {
+            if !id.starts_with("gemini-")
+                || model["status"] == "deprecated"
+                || model["tool_call"] != true
+                || models.iter().any(|row| row.id == *id)
+            {
+                continue;
+            }
+            if let Some(context) = parse_limit_tokens(model, "context") {
+                models.push(map_models_dev_model("vertex-ai", id, model, context));
+            }
+        }
+    }
     models.sort_by(|left, right| {
         left.provider
             .cmp(&right.provider)
@@ -1096,7 +1122,7 @@ fn map_models_dev_model(
 fn catalog_protocol(provider: &str, model_id: &str) -> ModelProtocol {
     match provider {
         "anthropic" => ModelProtocol::Anthropic,
-        "google" => ModelProtocol::Google,
+        "google" | "vertex-ai" => ModelProtocol::Google,
         _ => match crate::ai::openai_request_capabilities(Some(provider), model_id).protocol {
             crate::ai::OpenAiWireProtocol::OpenAiChat => ModelProtocol::OpenAiChat,
             crate::ai::OpenAiWireProtocol::OpenAiResponses => ModelProtocol::OpenAiResponses,
@@ -1168,8 +1194,13 @@ fn map_openrouter_model(
     let rejected_aggregator = checked_provider && advertised_distinct.is_none();
     let output_tokens = omit_unverified_sonar_output(
         id,
-        advertised_distinct
-            .or_else(|| limits.and_then(|limits| limits.distinct_output(id, rejected_aggregator))),
+        // A provider or vendor can publish a larger window than this route.
+        distinct_output_tokens(
+            Some(context_tokens),
+            advertised_distinct.or_else(|| {
+                limits.and_then(|limits| limits.distinct_output(id, rejected_aggregator))
+            }),
+        ),
     );
     let name = model
         .get("name")
@@ -1916,7 +1947,11 @@ mod tests {
         let mut models = Vec::new();
         append_managed_models(&mut models);
         append_managed_models(&mut models);
-        assert_eq!(models.len(), 7);
+        assert_eq!(models.len(), MANAGED_MODELS.len());
+        let flash = find_model("evalops/accounts/fireworks/models/deepseek-v4p1-flash-1214")
+            .expect("managed December release");
+        assert_eq!(flash.name, "DeepSeek V4.1 Flash 1214");
+        assert_eq!(flash.capabilities.context_tokens, 1_040_000);
         for price in MANAGED_MODELS {
             let route = format!("evalops/{}", price.id);
             let model = find_model(&route).unwrap();
@@ -2467,6 +2502,8 @@ mod tests {
         let openrouter = serde_json::json!({"data": [
             {"id": "z-ai/glm-5.3", "context_length": 1_310_720,
              "top_provider": {"context_length": 1_048_575, "max_completion_tokens": 943_717}},
+            {"id": "example/smaller-route", "context_length": 50_000,
+             "top_provider": {"context_length": 100_000, "max_completion_tokens": 50_000}},
             {"id": "example/near-context", "context_length": 200_000,
              "top_provider": {"context_length": 100_000, "max_completion_tokens": 99_000}},
             {"id": "example/valid", "context_length": 200_000,
@@ -2493,10 +2530,40 @@ mod tests {
                 .output_tokens
         };
         assert_eq!(output("z-ai/glm-5.3"), Some(131_072));
+        assert_eq!(output("example/smaller-route"), None);
         assert_eq!(output("example/near-context"), None);
         assert_eq!(output("example/valid"), Some(50_000));
         assert_eq!(output("example/missing-provider-context"), None);
         assert_eq!(output("example/model-level-output"), Some(50_000));
+    }
+
+    #[test]
+    fn a_retired_google_model_can_still_be_live_on_vertex() {
+        let payload = serde_json::json!({
+            "anthropic": {"models": {}}, "openai": {"models": {}}, "xai": {"models": {}},
+            "google": {"models": {
+                "gemini-active": {"tool_call": true, "limit": {"context": 2000}},
+                "gemini-retired": {"status": "deprecated", "tool_call": true, "limit": {"context": 1000}}
+            }},
+            "google-vertex": {"models": {
+                "gemini-active": {"tool_call": true, "limit": {"context": 2000}},
+                "gemini-retired": {"tool_call": true, "limit": {"context": 3000}},
+                "gemini-gone": {"tool_call": true, "status": "deprecated", "limit": {"context": 4000}}
+            }}
+        });
+        let mut rows = map_models_dev_catalog(&payload).unwrap();
+        mirror_vertex_models(&mut rows);
+        let routes: Vec<_> = rows.iter().map(model_route).collect();
+        assert_eq!(
+            routes,
+            [
+                "google/gemini-active",
+                "vertex-ai/gemini-retired",
+                "vertex-ai/gemini-active"
+            ]
+        );
+        assert_eq!(rows[1].capabilities.protocol, ModelProtocol::Google);
+        assert_eq!(rows[1].capabilities.context_tokens, 3000);
     }
 
     #[test]

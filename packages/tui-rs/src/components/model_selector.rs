@@ -1478,16 +1478,17 @@ mod tests {
             source: "test".to_owned(),
             detail: None,
         };
-        assert!(selector.set_verification("openai/gpt-4o", verification.clone()));
+        let id = crate::model_catalog::default_model_for_provider("openai").unwrap();
+        assert!(selector.set_verification(&format!("openai/{id}"), verification.clone()));
         assert_eq!(
             selector
                 .models
                 .iter()
-                .find(|model| model.id == "gpt-4o")
+                .find(|model| model.provider == "openai" && model.id == id)
                 .map(|model| &model.verification),
             Some(&verification)
         );
-        assert!(!selector.set_verification("anthropic/gpt-4o", verification));
+        assert!(!selector.set_verification(&format!("anthropic/{id}"), verification));
     }
 
     #[test]

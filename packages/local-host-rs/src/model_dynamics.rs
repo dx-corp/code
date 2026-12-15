@@ -273,7 +273,7 @@ mod selection_tests {
 
     #[test]
     fn shift_tab_cycles_distinct_provider_levels() {
-        let model = "openai/gpt-4o";
+        let model = "evalops/accounts/fireworks/models/glm-5p3";
         assert_eq!(
             normalize_thinking(model, ThinkingLevel::High),
             ThinkingLevel::Off
@@ -283,9 +283,9 @@ mod selection_tests {
             ThinkingLevel::Off
         );
 
-        // o3 supports low/medium/high; normalized Minimal and Max must not
-        // trap the cycle at Low or High.
-        let model = "openrouter/openai/o3";
+        // Normalized Minimal and Max must not trap the cycle at Low or High.
+        let route = three_level_route();
+        let model = route.as_str();
         assert_eq!(
             next_thinking_level(model, ThinkingLevel::Off),
             ThinkingLevel::Low
@@ -335,11 +335,27 @@ mod selection_tests {
         assert!(TaskDifficulty::parse("automatic").is_err());
         assert!(toml::from_str::<ModelDynamicsConfig>("auto_boost = 'true'").is_err());
     }
+    // Pick by the wire contract so a catalog retirement cannot turn this
+    // into an unknown-model test.
+    fn three_level_route() -> String {
+        let model = crate::model_catalog::bundled_models()
+            .iter()
+            .find(|model| {
+                model.provider == "openrouter"
+                    && model.capabilities.reasoning
+                    && crate::ai::openai_request_capabilities(Some("openrouter"), &model.id)
+                        .maximum_reasoning_effort
+                        == "high"
+            })
+            .expect("OpenRouter reasoning model with a low/medium/high ladder");
+        crate::model_catalog::model_route(model)
+    }
+
     #[test]
     fn boosts_do_not_advertise_equivalent_wire_settings() {
         let config = ModelDynamicsConfig::default();
         let current = ModelChoice {
-            model: "openrouter/openai/o3".into(),
+            model: three_level_route(),
             thinking: ThinkingLevel::High,
         };
         assert!(boost_choice(&current, &config).is_none());
@@ -352,7 +368,7 @@ mod selection_tests {
             ThinkingLevel::High
         );
         assert_eq!(
-            normalize_thinking("openrouter/openai/o3", ThinkingLevel::Low),
+            normalize_thinking(&medium.model, ThinkingLevel::Low),
             ThinkingLevel::Low
         );
     }
