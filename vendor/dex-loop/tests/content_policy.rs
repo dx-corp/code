@@ -1076,7 +1076,7 @@ async fn stopping_during_a_buffered_final_check_never_shows_the_draft() {
     assert!(log.text_writes().is_empty());
 }
 
-/// Records that disagree with every draft, and a salvage that keeps what
+/// Records that disagree with unsupported drafts, and a salvage that keeps what
 /// the records do not contradict (`None` when nothing is left).
 struct SalvagingReviewer(Option<&'static str>);
 
@@ -1093,9 +1093,13 @@ impl dex_loop::FinalCheck for SalvagingReviewer {
         _held: &'a [dex_loop::ToolName],
     ) -> futures_util::future::BoxFuture<'a, dex_loop::Reflection> {
         Box::pin(async move {
+            if reply == "The read is queued." {
+                return dex_loop::Reflection::default();
+            }
             dex_loop::Reflection {
                 facts: Some(QUEUED_FACT.to_owned()),
-                reasons: [("promise.unverified_done", 1)].into(),
+                retry_if_unsalvageable: true,
+                reasons: [("answer_review", 1)].into(),
                 disputed: vec![reply.to_owned()],
                 ..Default::default()
             }
@@ -1124,7 +1128,11 @@ impl dex_loop::FinalCheck for SalvagingReviewer {
     }
 }
 
-async fn salvaged(salvage: Option<&'static str>) -> (FakeLog, Result<Exit, dex_loop::Fenced>) {
+async fn salvaged(
+    salvage: Option<&'static str>,
+    last: &'static str,
+    limit: Budget,
+) -> (FakeLog, Result<Exit, dex_loop::Fenced>) {
     let log = FakeLog::default();
     let mut ctx = start(&log, TurnContentPolicy::default());
     let exit = dex_loop::Engine::new(
@@ -1132,11 +1140,12 @@ async fn salvaged(salvage: Option<&'static str>) -> (FakeLog, Result<Exit, dex_l
         FakeModel::new(vec![
             vec![text("I fixed the GitHub sync.")],
             vec![text("I fixed it again.")],
+            vec![text(last)],
         ]),
         FakeTools::new(Vec::new()),
         FakeEffects::default(),
         dex_loop::Lexicon::new([("dex.read_attachment", "Read an attachment")]),
-        budget(),
+        limit,
     )
     .with_final_check(std::sync::Arc::new(SalvagingReviewer(salvage)))
     .run(&mut ctx, &CancellationToken::new())
@@ -1151,7 +1160,7 @@ async fn salvaged(salvage: Option<&'static str>) -> (FakeLog, Result<Exit, dex_l
 async fn the_last_reflection_disagreement_publishes_the_salvaged_reply() {
     let kept =
         "The GitHub re-read is queued.\n\n_I left out 1 statement your records contradicted._";
-    let (log, exit) = salvaged(Some(kept)).await;
+    let (log, exit) = salvaged(Some(kept), "unused", budget()).await;
     assert_eq!(exit, Ok(Exit::Done));
     let events = log.events();
     assert_eq!(
@@ -1179,12 +1188,34 @@ async fn the_last_reflection_disagreement_publishes_the_salvaged_reply() {
 }
 
 #[tokio::test]
-async fn an_empty_salvage_ends_the_turn_unsupported() {
+async fn an_empty_salvage_uses_only_the_remaining_repair_then_withholds() {
     for salvage in [None, Some("  \n ")] {
-        let (log, exit) = salvaged(salvage).await;
+        let (log, exit) = salvaged(salvage, "Still unsupported.", budget()).await;
         assert_eq!(exit, Ok(Exit::Failed));
+        assert_eq!(log.rehydrate().content_policy_repairs(), 2);
         assert_withheld(&log);
     }
+}
+
+#[tokio::test]
+async fn a_last_repair_must_pass_review_and_fit_the_step_budget() {
+    let corrected = "The read is queued.";
+    let (log, exit) = salvaged(None, corrected, budget()).await;
+    assert_eq!(exit, Ok(Exit::Done));
+    assert_eq!(log.rehydrate().content_policy_repairs(), 2);
+    assert_eq!(log.text_writes(), [corrected]);
+    let (log, exit) = salvaged(
+        None,
+        corrected,
+        Budget {
+            max_steps: 1,
+            ..budget()
+        },
+    )
+    .await;
+    assert_eq!(exit, Ok(Exit::Failed));
+    assert_eq!(log.rehydrate().content_policy_repairs(), 1);
+    assert_withheld(&log);
 }
 
 struct PolicyCheckedSalvage {

@@ -29,12 +29,10 @@ impl ToolHost for RootedToolHost {
         };
         super::super::build_local_host(
             self,
-            &config,
-            build.credential_vault,
-            build.skip_identity_verification,
-            build.subagent_parent_scope_id,
-            build.mailbox_identity,
-            build.telemetry_identity_scope,
+            LocalHostBuild {
+                config: &config,
+                ..build
+            },
         )
     }
 
