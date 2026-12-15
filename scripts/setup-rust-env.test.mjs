@@ -64,3 +64,21 @@ test("legacy Maestro Rust profile sources retire without a persistent job depend
     assert.throws(() => execFileSync("bash", [".github/actions/setup-rust/repair-login-profile.sh", cacheRoot, "1.95.0", cargoHome, danglingProfile], { stdio: "pipe" }), /non-symlink profile/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("a host rustup wrapper script is replaced by the rustup binary it runs", () => {
+  const root = mkdtempSync(join(tmpdir(), "maestro-rust-wrapper-"));
+  try {
+    const action = readFileSync(".github/actions/setup-rust/action.yml", "utf8");
+    const step = action.split("      run: | # zizmor:")[1].split("\n    - name:")[0];
+    const script = step.split("\n").slice(1).map((line) => line.startsWith("        ") ? line.slice(8) : line).join("\n");
+    const toolchain = join(root, "opt/toolchain/cargo/bin"); mkdirSync(toolchain, {recursive: true});
+    // Not a script: stands in for the real multi-call rustup binary.
+    writeFileSync(join(toolchain, "rustup"), "\x7fELF fixture binary\n", {mode: 0o755});
+    const bin = join(root, "bin"); mkdirSync(bin);
+    writeFileSync(join(bin, "rustup"), `#!/usr/bin/env bash\nexport RUSTUP_HOME=/opt/toolchain/rustup\nexec -a "\${0##*/}" "${toolchain}/rustup" "$@"\n`, {mode: 0o755});
+    const env = {...process.env, GITHUB_ACTIONS: "false", PATH: `${bin}:${process.env.PATH}`, RUNNER_OS: "Linux", RUNNER_TEMP: join(root,"runner-temp"), GITHUB_REPOSITORY: "conformance/env", TOOLCHAIN_INPUT: "1.95.0", WORKSPACES_INPUT: ".", GITHUB_ENV: join(root,"env"), GITHUB_PATH: join(root,"path"), GITHUB_OUTPUT: join(root,"output")};
+    execFileSync("bash", ["-c", script], {env, cwd: process.cwd()});
+    const copied = join(env.RUNNER_TEMP, "maestro-rust/conformance-env/1.95.0/home/cargo/bin/rustup");
+    assert.equal(readFileSync(copied, "utf8"), "\x7fELF fixture binary\n");
+  } finally { rmSync(root, {recursive:true,force:true}); }
+});

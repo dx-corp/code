@@ -124,7 +124,18 @@ runs:
         if ! command -v rustup >/dev/null 2>&1; then
           echo "No rustup binary found before toolchain setup; rust-toolchain action will install one."
         elif [[ "$(command -v rustup)" != "$cargo_home/bin/rustup" ]]; then
-          cp "$(command -v rustup)" "$cargo_home/bin/rustup"
+          rustup_source="$(command -v rustup)"
+          # A host wrapper script may pin its own RUSTUP_HOME (an owned runner's
+          # read-only toolchain). Copy the rustup binary it runs, not the wrapper.
+          if [[ "$(head -c 2 "$rustup_source")" == '#!' ]]; then
+            while IFS= read -r candidate; do
+              if [[ -f "$candidate" && -x "$candidate" && "$(head -c 2 "$candidate")" != '#!' ]]; then
+                rustup_source="$candidate"
+                break
+              fi
+            done < <(grep -oE '/[^"[:space:]]+/bin/rustup' "$rustup_source" || true)
+          fi
+          cp "$rustup_source" "$cargo_home/bin/rustup"
           chmod +x "$cargo_home/bin/rustup"
         fi
 
