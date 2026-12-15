@@ -1,6 +1,7 @@
 # DesktopPerception
 
-How Ask Dex sees and works the Mac. The Electron host starts
+Dex for Mac uses this helper to read and interact with the active window.
+The Electron host starts
 `dex-perception` when a person starts a session and kills it on Stop. The
 helper reads the frontmost window's accessibility tree, keeps one live screen
 stream of the display, and performs actions the host has already approved.
@@ -57,7 +58,7 @@ JSON lines. Requests on stdin carry an `id` and an `op`. Each reply echoes the
 | `start` `{fps}` | Start the stream; the reply has the display map. |
 | `focus` `{screen}` | Watch only this global screen box; omit `screen` to watch the display. |
 | `keyframe` | Send a full frame next. |
-| `snapshot` | Read the frontmost window, other than the host's own. |
+| `snapshot` | Read the window of the app the person is working in: the frontmost app, or while the host is in front, the app that was in front before it. |
 | `ocr` `{screen, fast}` | Recognize text in a crop of the latest frame. |
 | `act` `{kind, ...}` | `press`, `set_value`, `focus` (element); `click`, `scroll` (point); `type`, `key`, `activate`. |
 | `stats` | Frames seen, keyframes, deltas and bytes sent. |

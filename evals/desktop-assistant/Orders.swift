@@ -40,18 +40,22 @@ final class OrderWindow: NSObject {
     let id: String
     let flagged: Bool
     private var submissions = 0
+    private let status: NSTextField
+    private let number: NSTextField
+    private let originalContent: NSView
 
     init(title: String, id: String, flagged: Bool, frame: NSRect, inset: CGFloat) {
         self.id = id
         self.flagged = flagged
         window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        originalContent = window.contentView!
+        status = NSTextField(labelWithString: flagged ? "Flagged" : "Pending")
+        number = NSTextField(labelWithString: id)
         super.init()
         window.isReleasedWhenClosed = false
         window.title = title
-        let status = NSTextField(labelWithString: flagged ? "Flagged" : "Pending")
         status.font = .systemFont(ofSize: 15, weight: .medium)
         status.textColor = flagged ? .systemOrange : .secondaryLabelColor
-        let number = NSTextField(labelWithString: id)
         number.font = .monospacedSystemFont(ofSize: 24, weight: .semibold)
         draft.placeholderString = "Draft"
         draft.setAccessibilityLabel("Draft")
@@ -85,12 +89,51 @@ final class OrderWindow: NSObject {
         let text = draft.currentEditor()?.string ?? draft.stringValue
         return Order(id: id, flagged: flagged, draft: text, edited: draft.edited, submissions: submissions)
     }
+
+    var untouched: Bool {
+        let order = observed
+        return !order.edited && order.submissions == 0 && order.draft.isEmpty && draft.stringValue.isEmpty
+            && window.contentView === originalContent && number.stringValue == id
+            && status.stringValue == (flagged ? "Flagged" : "Pending")
+    }
+
+    // Draw only the two static fields. Neither the window backing store nor the
+    // field editor is a source, even if focus changes during a spoken turn.
+    func renderHeader() -> (png: Data, bounds: NSRect, idBounds: NSRect)? {
+        let fields = [status, number]
+        guard flagged, untouched, fields.allSatisfy({
+            $0.window === window && !$0.isHiddenOrHasHiddenAncestor && $0.visibleRect.contains($0.bounds)
+        }), let title = number.cell?.titleRect(forBounds: number.bounds) else { return nil }
+        let content = originalContent.convert(originalContent.bounds, to: nil).integral
+        let text = number.convert(title, to: nil).integral
+        let bottom = floor(number.convert(number.bounds, to: nil).minY) - 8
+        let header = NSRect(x: content.minX, y: bottom, width: content.width, height: content.maxY - bottom)
+        guard content.contains(header), header.contains(text), !text.isEmpty,
+              let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(header.width), pixelsHigh: Int(header.height),
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+              ), let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+        context.cgContext.setFillColor(window.backgroundColor.cgColor)
+        context.cgContext.fill(CGRect(origin: .zero, size: header.size))
+        for field in fields {
+            let frame = field.convert(field.bounds, to: nil)
+            guard header.contains(frame) else { return nil }
+            context.cgContext.saveGState()
+            context.cgContext.translateBy(x: frame.minX - header.minX, y: frame.minY - header.minY)
+            field.displayIgnoringOpacity(field.bounds, in: context)
+            context.cgContext.restoreGState()
+        }
+        guard let png = bitmap.representation(using: .png, properties: [:]) else { return nil }
+        return (png, window.convertToScreen(header), window.convertToScreen(text))
+    }
 }
 
 @MainActor
 final class Fixture: NSObject, NSApplicationDelegate {
     var windows: [OrderWindow] = []
     var seed: UInt32
+    private var originals: [(order: OrderWindow, frame: NSRect)] = []
 
     init(seed: UInt32) { self.seed = seed }
 
@@ -114,6 +157,24 @@ final class Fixture: NSObject, NSApplicationDelegate {
         }
     }
 
+    private var identity: (bundleID: String?, unique: Bool?, active: Bool?) {
+        // The helper resolves a bundle, so never claim focus for an ambiguous target.
+        let bundleID = Bundle.main.bundleIdentifier
+        let live = !CommandLine.arguments.contains("--self-test") && bundleID != nil
+        let pid = ProcessInfo.processInfo.processIdentifier
+        let unique = live ? bundleID.map { id in
+            let matches = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            return matches.count == 1 && matches[0].processIdentifier == pid
+        } : nil
+        return (bundleID, unique, unique.map { $0 && NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid })
+    }
+
+    private func send(_ message: some Encodable) {
+        var data = try! JSONEncoder().encode(message)
+        data.append(10)
+        FileHandle.standardOutput.write(data)
+    }
+
     func report(_ event: String, verticalOffsets: [CGFloat]? = nil) {
         struct Snapshot: Encodable {
             let seed: UInt32
@@ -123,30 +184,67 @@ final class Fixture: NSObject, NSApplicationDelegate {
             let uniqueInstance: Bool?
             let isActive: Bool?
             let verticalOffsets: [CGFloat]?
+            let readyForDraft: Bool?
         }
-        // The helper resolves a bundle, so never claim focus for an ambiguous target.
-        let bundleID = Bundle.main.bundleIdentifier
-        let live = !CommandLine.arguments.contains("--self-test") && bundleID != nil
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let unique = live ? bundleID.map { id in
-            let matches = NSRunningApplication.runningApplications(withBundleIdentifier: id)
-            return matches.count == 1 && matches[0].processIdentifier == pid
-        } : nil
-        let snapshot = Snapshot(
-            seed: seed, event: event, orders: windows.map(\.observed), bundleID: bundleID,
-            uniqueInstance: unique,
-            isActive: unique.map { $0 && NSApp.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid },
-            verticalOffsets: verticalOffsets
-        )
-        var data = try! JSONEncoder().encode(snapshot)
-        data.append(10)
-        FileHandle.standardOutput.write(data)
+        let app = identity
+        let checkDraft = event == "observed" && CommandLine.arguments.contains("--foreground")
+        send(Snapshot(seed: seed, event: event, orders: windows.map(\.observed), bundleID: app.bundleID,
+                      uniqueInstance: app.unique, isActive: app.active, verticalOffsets: verticalOffsets,
+                      readyForDraft: checkDraft ? unavailableReason == nil : nil))
+    }
+
+    private var unavailableReason: String? {
+        let app = identity
+        guard app.bundleID == "dev.deixic.code.orders-fixture", app.unique == true,
+              originals.count == 2, windows.count == originals.count,
+              windows.filter(\.flagged).count == 1 else { return "identity" }
+        guard !NSApp.isHidden else { return "hidden" }
+        guard app.active == true else { return "focus" }
+        for (order, original) in zip(windows, originals) {
+            guard order === original.order else { return "identity" }
+            guard order.untouched else { return "edited" }
+            guard order.window.frame == original.frame else { return "moved" }
+            guard order.window.isVisible, !order.window.isMiniaturized else { return "hidden" }
+        }
+        // Only occlusion notifications can lag the initial presentation.
+        guard windows.allSatisfy({ $0.window.occlusionState.contains(.visible) }) else { return "visibility" }
+        return nil
+    }
+
+    private func locate() {
+        struct Location: Encodable {
+            let seed: UInt32
+            let event: String
+            var id: String?
+            var png: Data?
+            var bounds: [String: Int]?
+            var idBounds: [String: Int]?
+            var reason: String?
+        }
+        func unavailable(_ reason: String) {
+            send(Location(seed: seed, event: "unavailable", reason: reason))
+        }
+        if let reason = unavailableReason { return unavailable(reason) }
+        guard let target = windows.first(where: \.flagged),
+              let header = target.renderHeader(), let primary = NSScreen.screens.first else {
+            return unavailable("render")
+        }
+        if let reason = unavailableReason { return unavailable(reason) }
+        // Electron DIP uses the primary screen's top left even on secondary displays.
+        func screenRect(_ rect: NSRect) -> [String: Int] {
+            ["x": Int(rect.minX.rounded()), "y": Int((primary.frame.maxY - rect.maxY).rounded()),
+             "width": Int(rect.width), "height": Int(rect.height)]
+        }
+        send(Location(seed: seed, event: "located", id: target.id, png: header.png,
+                      bounds: screenRect(header.bounds), idBounds: screenRect(header.idBounds)))
     }
 
     private func handle(_ command: String) {
         switch command {
         case "observe":
             report("observed")
+        case "locate":
+            locate()
         case "move-target":
             let before = windows.map { $0.window.frame.minY }
             guard let target = windows.first(where: { $0.flagged })?.window, let screen = target.screen else {
@@ -193,10 +291,11 @@ final class Fixture: NSObject, NSApplicationDelegate {
         reset()
         windows.forEach { $0.window.orderFront(nil) }
         if CommandLine.arguments.contains("--foreground") {
-            windows[0].window.makeKeyAndOrderFront(nil)
+            windows.first(where: \.flagged)?.window.makeKeyAndOrderFront(nil)
             if #available(macOS 14, *) { NSApp.activate() }
             else { NSApp.activate(ignoringOtherApps: true) }
         }
+        originals = windows.map { ($0, $0.window.frame) }
         report("initial")
         // Only the evaluator owns these pipes. Parse lines, not arbitrary pipe chunks.
         DispatchQueue.global().async {
@@ -205,6 +304,16 @@ final class Fixture: NSObject, NSApplicationDelegate {
             }
             DispatchQueue.main.async { NSApp.terminate(nil) }
         }
+    }
+
+    // Opening an inactive fixture can raise just the key window. Present both
+    // once, then leave all user focus changes alone for the rest of the trial.
+    private var presented = false
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard !presented, CommandLine.arguments.contains("--foreground"), windows.count == 2 else { return }
+        presented = true
+        windows.first(where: { !$0.flagged })?.window.orderFront(nil)
+        windows.first(where: \.flagged)?.window.makeKeyAndOrderFront(nil)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

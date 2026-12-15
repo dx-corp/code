@@ -41,6 +41,59 @@ struct VoiceTests {
         #expect(prompts == 3 && requests == 2)
     }
 
+    @Test func cancelledActivationNeverRequestsPermission() async throws {
+        let task = Task { @MainActor in
+            try await confirmMicrophoneAccess(status: .notDetermined, confirm: {
+                Issue.record("Cancelled activation requested confirmation")
+                return true
+            }, request: {
+                Issue.record("Cancelled activation requested access")
+                return true
+            })
+        }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
+    @Test func committedAudioCannotEchoOrCancelTheTurn() {
+        var timeline = LocalVoice.Timeline()
+        let first = CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 1))
+        let second = CMTimeRange(start: first.end, duration: first.duration)
+        #expect(timeline.accept(first, final: false) == true)
+        #expect(timeline.hasPartial)
+        #expect(timeline.accept(first, final: true) == true)
+        #expect(timeline.accept(first, final: false) == false)
+        #expect(timeline.accept(first, final: true) == false)
+        #expect(!timeline.hasPartial)
+        #expect(timeline.accept(second, final: true) == true)
+        #expect(timeline.accept(first, final: false) == false)
+    }
+
+    @Test func onlyResumedSpeechAfterAQuietGapRequestsABoundary() throws {
+        var boundaries: [CMTime] = []
+        let pauses = SpeechPauses { _ in }
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 2))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1600))
+        buffer.frameLength = buffer.frameCapacity
+        let samples = try #require(buffer.floatChannelData)
+        samples[0].update(repeating: 0, count: 1600)
+        func feed(_ value: Float, count: Int) {
+            samples[1].update(repeating: value, count: 1600)
+            for _ in 0..<count {
+                if let time = pauses.observe(buffer) { boundaries.append(time) }
+            }
+        }
+        feed(0, count: 12)
+        feed(0.2, count: 3)
+        feed(0, count: 3)
+        feed(0.2, count: 4)
+        feed(0, count: 8)
+        #expect(boundaries.isEmpty)
+        feed(0.2, count: 4)
+        #expect(boundaries.count == 1)
+        #expect(boundaries.first?.seconds == 2.6)
+    }
+
     @Test func muteWinsBeforeOpeningAnyAudioSource() async throws {
         let voice = LocalVoice()
         voice.isMuted = true

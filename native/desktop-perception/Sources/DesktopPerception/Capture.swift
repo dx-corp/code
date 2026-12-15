@@ -56,9 +56,9 @@ public final class ScreenStream: NSObject, SCStreamOutput, SCStreamDelegate {
     public static var permitted: Bool { CGPreflightScreenCaptureAccess() }
 
     /// Capture the display under the frontmost window, without the host's windows.
-    public func start(excludingPID: Int32) async throws {
+    public func start(excludingPID: Int32, workingPID: Int32? = nil) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let frontPID = workingPID ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
         let frontWindow = content.windows.first { $0.owningApplication?.processID == frontPID && $0.isOnScreen && $0.windowLayer == 0 }
         let display = content.displays.first { d in frontWindow.map { w in d.frame.intersects(w.frame) } ?? false }
             ?? content.displays.first { $0.displayID == CGMainDisplayID() } ?? content.displays[0]

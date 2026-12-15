@@ -18,6 +18,20 @@ let reader = AccessibilityReader()
 var stream: ScreenStream?
 var monitor: TakeoverMonitor?
 var appObserver: NSObjectProtocol?
+// The last app other than the host that was in front. While the person types
+// into the Ask Dex bar, the host is frontmost; Dex works in this app.
+var lastExternal: NSRunningApplication? = NSWorkspace.shared.frontmostApplication.flatMap {
+    $0.processIdentifier == hostPID ? nil : $0
+}
+let externalObserver = NSWorkspace.shared.notificationCenter.addObserver(
+    forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+) { note in
+    if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+       app.processIdentifier != hostPID {
+        lastExternal = app
+    }
+}
+func workingApp() -> NSRunningApplication? { AccessibilityReader.workingApp(excluding: hostPID, previous: lastExternal) }
 
 func stopAll() {
     stream?.stop()
@@ -68,7 +82,7 @@ func handle(_ request: [String: Any]) {
         }
         Task { @MainActor in
             do {
-                try await next.start(excludingPID: hostPID)
+                try await next.start(excludingPID: hostPID, workingPID: workingApp()?.processIdentifier)
                 send(Wire.reply(id, ["running": true, "display": Wire.object(next.display)]))
             } catch {
                 stopAll()
@@ -88,7 +102,7 @@ func handle(_ request: [String: Any]) {
         send(Wire.reply(id, Wire.object(stream?.currentStats() ?? CaptureStats())))
     case "snapshot":
         guard AccessibilityReader.trusted else { return send(Wire.failure(id, "accessibility_denied")) }
-        send(Wire.reply(id, reader.snapshot(excluding: hostPID).map { Wire.object($0) } ?? NSNull()))
+        send(Wire.reply(id, reader.snapshot(of: workingApp()).map { Wire.object($0) } ?? NSNull()))
     case "ocr":
         guard let stream, let (image, origin) = stream.latestImage(screen: Wire.box(request["screen"])?.rect) else {
             return send(Wire.failure(id, "no_frame"))

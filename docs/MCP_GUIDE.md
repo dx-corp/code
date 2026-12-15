@@ -150,62 +150,42 @@ Agents should search or gather facts before asserting. Use
 agents should recall, and always include a stable dimension, confidence reason,
 and evidence.
 
-### Fathom CUA MCP
+### Fathom on the local Dex desktop
 
-Deixic Code can attach the local Fathom computer-use MCP shim as a plugin-managed
-stdio server. This keeps desktop-control tools available through the same
-Deixic Code MCP manager and agent tool bridge used for other MCP servers.
-
-Enable it for a local run:
+Build the client from the repository root. Set these variables in the environment
+that launches the desktop app and restart its native gateway.
 
 ```bash
+mkdir -p "$HOME/.local/bin"
+(cd products/fathom && go build -o "$HOME/.local/bin/fathom-client" ./cmd/fathom-client)
+export MAESTRO_FATHOM_CUA_CLIENT_COMMAND="$HOME/.local/bin/fathom-client"
 export MAESTRO_FATHOM_CUA_ENABLED=1
-export MAESTRO_FATHOM_CUA_REPO=/path/to/fathom
-export MAESTRO_FATHOM_CUA_WORKSPACE_ID=workspace_1
+export MAESTRO_FATHOM_CUA_TOOL_PROFILE=observe
 ```
 
-Optional runtime settings:
+In a trusted workspace, sign in with Deixic Identity and start an interactive
+**Implement** turn. Ask Dex to list running applications. Live actions require
+the Mac helper, its permissions and its normal approval policy. The client uses
+the default App Group mailbox. Setting `MAESTRO_FATHOM_CUA_DISABLE_IPC=1`
+allows discovery without contacting the helper.
 
-| Variable | Purpose |
-| --- | --- |
-| `MAESTRO_FATHOM_CUA_MCP_NAME` | MCP server name; defaults to `fathom-cua`. |
-| `MAESTRO_FATHOM_CUA_CLIENT_COMMAND` | Installed `fathom-client` command. If omitted and a repo is configured or found, Deixic Code uses `go run ./cmd/fathom-client`. |
-| `MAESTRO_FATHOM_CUA_CLIENT_ARGS_JSON` | Extra JSON string array of `fathom-client` arguments. |
-| `MAESTRO_FATHOM_CUA_TOOL_PROFILE` | Agent-facing Fathom tool profile. Defaults to `canonical`; set to `full` or `debug` only for parity/debugging. |
-| `MAESTRO_FATHOM_CUA_IPC_ROOT` | Helper IPC root for live desktop actions. |
-| `MAESTRO_FATHOM_CUA_SESSION_ID` / `MAESTRO_FATHOM_CUA_TURN_ID` | Receipt lineage IDs propagated into Fathom. |
-| `MAESTRO_FATHOM_CUA_DISABLE_IPC` | Set to `1` for negotiation/tool-list checks without Helper IPC. |
+The native gateway registers `fathom-cua` only on its authenticated loopback
+desktop path. Hosted, Discuss, unattended and auto-approved turns receive no
+automatic binding. The verified workspace and accepted native session and turn
+supply receipt IDs. Project configuration cannot replace the native client.
+Enterprise overrides, disabled entries and managed reservations still apply.
 
-Deixic Code launches Fathom with the `canonical` profile by default so desktop
-computer-use stays focused. The canonical profile keeps observation,
-activation, native selection and context menus, focused text entry, visible-text
-selection, structured controls, keyboard, and tool-search primitives. Broad
-diagnostic primitives such as raw drag, paste, move-mouse, low-level scroll, and
-window mutation stay behind the explicit `full`/`debug` profiles. File
-operations are not exposed through Fathom: Deixic Code keeps them in the normal
-file lane (`read`, `list`, `find`, `search`, `diff`, `apply_patch`, `edit`,
-`write`, and `notebook_edit`) so filesystem mutations remain specific and
-auditable.
+Use `observe` for inspection. Omit the profile for `canonical`, which also
+allows actions such as clicking and entering text. Other profiles are rejected.
+Unset `MAESTRO_FATHOM_CUA_ENABLED` and restart the desktop app to disable
+the binding. Manually configured MCP servers are independent.
 
-To prove the full local path, run the live smoke on a Mac with Accessibility
-permission granted:
+To check native discovery and dispatch with the built client and no Mac input,
+run from the repository root with the absolute client path exported above:
 
 ```bash
-MAESTRO_RUN_LIVE_FATHOM_CUA_MCP=1 npm run smoke:fathom-cua-mcp
+(cd products/maestro && cargo test --locked -p maestro-local-host fathom_native_catalog_and_dispatch_without_helper -- --ignored)
 ```
-
-The smoke opens focused Fathom AppKit dogfood targets, connects `fathom-cua`
-through Deixic Code's MCP manager in the canonical profile, proves `list_apps`,
-`tool_search`, and `activate_app`, then calls `get_app_state` and a distinct
-action on separate app bundles: `set_value`, `type_text`, `press_key`,
-`select_text`, `click`, `press_element`, `open_context_menu`,
-`select_context_menu_item`, `focus_element`, `set_toggle_state`,
-`set_slider_value`, and `select_menu_option`. It verifies each application
-state change without printing raw typed values, asserts the broad full-profile
-tools are absent, and briefly waits after state capture before each mutating
-action so Fathom's helper-side `user_active` guard can observe an idle desktop.
-The report includes the Fathom profile, tool count, and capability summary so
-profile drift is visible in CI or local proof logs.
 
 ## Creating a Custom MCP Server
 

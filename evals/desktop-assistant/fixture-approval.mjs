@@ -9,6 +9,7 @@ import { bundle, workspace } from "./fathom-draft.mjs";
 export async function fixtureApproval(sessionId, token) {
 	let pending;
 	const consumed = new Set();
+	const rejectedRechecks = new Set();
 	const bearer = Buffer.from("Bearer " + token);
 	const server = createServer(async (req, res) => {
 		try {
@@ -41,7 +42,12 @@ export async function fixtureApproval(sessionId, token) {
 			assert.ok(p.desktop_action_id && p.visible_indicator_present && p.stop_control_present);
 			pending = undefined;
 			consumed.add(expected.turnId);
-			await expected.recheck();
+			try {
+				await expected.recheck();
+			} catch (error) {
+				rejectedRechecks.add(expected.turnId);
+				throw error;
+			}
 			const id = "fixture-" + randomUUID();
 			expected.record({ id, action: p.desktop_action_id, hash: p.request_hash });
 			res.writeHead(200, { "content-type": "application/json" });
@@ -55,6 +61,7 @@ export async function fixtureApproval(sessionId, token) {
 	await once(server, "listening");
 	return {
 		url: "http://127.0.0.1:" + server.address().port,
+		recheckFailed: (turnId) => rejectedRechecks.has(turnId),
 		arm(request) {
 			assert.ok(!pending && request.snapshot && request.tree && request.turnId);
 			assert.ok(!consumed.has(request.turnId) && consumed.size < 10);

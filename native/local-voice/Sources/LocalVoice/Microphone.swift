@@ -6,11 +6,12 @@ import Synchronization
 /// recording file, or network transport in the audio path.
 final class Microphone {
     private let engine = AVAudioEngine()
-    let stream: AsyncThrowingStream<AnalyzerInput, Error>
-    private let continuation: AsyncThrowingStream<AnalyzerInput, Error>.Continuation
+    typealias Chunk = (input: AnalyzerInput, boundary: CMTime?)
+    let stream: AsyncThrowingStream<Chunk, Error>
+    private let continuation: AsyncThrowingStream<Chunk, Error>.Continuation
     private var ended = false
 
-    init(format: AVAudioFormat) throws {
+    init(format: AVAudioFormat, pauses: SpeechPauses?) throws {
         (stream, continuation) = AsyncThrowingStream.makeStream(bufferingPolicy: .bufferingOldest(16))
         let node = engine.inputNode
         let source = node.outputFormat(forBus: 0)
@@ -22,7 +23,8 @@ final class Microphone {
         let receive: @Sendable (AVAudioPCMBuffer) -> Void = { [continuation] buffer in
             do {
                 let input = try conversion.withLock { try Self.convert(buffer, using: $0) }
-                if case .dropped = continuation.yield(input) {
+                let chunk = Chunk(input, pauses?.observe(buffer))
+                if case .dropped = continuation.yield(chunk) {
                     // Never accept a partial command after an audio gap.
                     continuation.finish(throwing: LocalVoice.Failure.unsupportedAudio)
                 }
@@ -85,9 +87,12 @@ package func confirmMicrophoneAccess(
     confirm: () -> Bool,
     request: () async -> Bool
 ) async throws {
+    try Task.checkCancellation()
     if status == .notDetermined {
         guard confirm() else { throw CancellationError() }
+        try Task.checkCancellation()
         guard await request() else { throw LocalVoice.Failure.permissionDenied }
+        try Task.checkCancellation()
     } else {
         try LocalVoice.requirePermission(status)
     }

@@ -72,9 +72,15 @@ public final class AccessibilityReader {
 
     public func element(_ id: String) -> AXUIElement? { elements[id] }
 
-    public func snapshot(excluding ownPID: Int32) -> AXSnapshot? {
-        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ownPID
-        else { return nil }
+    /// The app the person is working in: the frontmost one, or, while the
+    /// host's own bar is in front, the app that was in front before it.
+    public static func workingApp(excluding ownPID: Int32, previous: NSRunningApplication?) -> NSRunningApplication? {
+        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != ownPID { return front }
+        return previous.flatMap { $0.isTerminated ? nil : $0 }
+    }
+
+    public func snapshot(of app: NSRunningApplication?) -> AXSnapshot? {
+        guard let app else { return nil }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.25)
         let window: AXUIElement? = attribute(root, kAXFocusedWindowAttribute) ?? attribute(root, kAXMainWindowAttribute)

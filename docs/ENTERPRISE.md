@@ -72,7 +72,7 @@ retiring name; the CLI still accepts it until that name is retired.
 - The stored session carries access token, refresh token, `organization_id`,
   and the selected `provider_ref`.
 - Model calls use the `evalops` provider in `packages/ai-rs` and go to
-  `https://llm-gateway.evalops.dev/v1`.
+  `https://llm-gateway.deixic.com/v1`.
 - `maestro connections` lists and selects org provider refs. `add` uploads a
   key to `POST /v1/provider-refs` and does not keep the secret locally.
 - The runtime gateway verifies identity JWTs against JWKS or
@@ -86,7 +86,7 @@ MAESTRO_EVALOPS_ACCESS_TOKEN=
 MAESTRO_EVALOPS_ORG_ID=
 MAESTRO_EVALOPS_WORKSPACE_ID=
 MAESTRO_KEYS_URL=https://keys.evalops.dev
-MAESTRO_EVALOPS_BASE_URL=https://llm-gateway.evalops.dev/v1
+MAESTRO_EVALOPS_BASE_URL=https://llm-gateway.deixic.com/v1
 ```
 
 Legacy aliases such as `EVALOPS_TOKEN` and `MAESTRO_ENTERPRISE_ORG_ID` are not
