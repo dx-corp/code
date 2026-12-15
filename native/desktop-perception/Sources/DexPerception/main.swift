@@ -34,6 +34,7 @@ let externalObserver = NSWorkspace.shared.notificationCenter.addObserver(
 func workingApp() -> NSRunningApplication? { AccessibilityReader.workingApp(excluding: hostPID, previous: lastExternal) }
 
 func stopAll() {
+    reader.clearTarget()
     stream?.stop()
     stream = nil
     monitor?.stop()
@@ -127,13 +128,21 @@ func act(_ id: Any, _ request: [String: Any]) -> Data {
     guard AccessibilityReader.trusted else { return Wire.failure(id, "accessibility_denied") }
     let kind = request["kind"] as? String ?? ""
     let element = request["element"] as? String
-    let point = (number(request["x"]), number(request["y"]))
+    let app = workingApp()
+    var at: CGPoint?
+    if kind == "click" || kind == "scroll" {
+        guard let x = number(request["x"]), let y = number(request["y"]) else { return Wire.failure(id, "missing_point") }
+        at = CGPoint(x: x, y: y)
+    }
+    guard stream != nil, reader.permits(kind, in: app, at: at) else { return Wire.failure(id, "target_changed") }
     switch kind {
     case "press":
         guard let element else { return Wire.failure(id, "missing_element") }
         if reader.press(element) { return Wire.reply(id, ["via": "ax"]) }
         guard let frame = reader.frame(element) else { return Wire.failure(id, "stale_element") }
-        Input.click(at: CGPoint(x: frame.rect.midX, y: frame.rect.midY))
+        let center = CGPoint(x: frame.rect.midX, y: frame.rect.midY)
+        guard reader.permits("click", in: workingApp(), at: center) else { return Wire.failure(id, "target_changed") }
+        Input.click(at: center)
         return Wire.reply(id, ["via": "pointer", "x": frame.rect.midX, "y": frame.rect.midY])
     case "set_value":
         guard let element, let text = request["text"] as? String else { return Wire.failure(id, "missing_element") }
@@ -142,13 +151,13 @@ func act(_ id: Any, _ request: [String: Any]) -> Data {
         guard let element else { return Wire.failure(id, "missing_element") }
         return reader.focus(element) ? Wire.reply(id, ["via": "ax"]) : Wire.failure(id, "not_focusable")
     case "click":
-        guard let x = point.0, let y = point.1 else { return Wire.failure(id, "missing_point") }
+        guard let at else { return Wire.failure(id, "missing_point") }
         let button: CGMouseButton = (request["button"] as? String) == "right" ? .right : .left
-        Input.click(at: CGPoint(x: x, y: y), button: button, count: Int(number(request["count"]) ?? 1))
+        Input.click(at: at, button: button, count: Int(number(request["count"]) ?? 1))
         return Wire.reply(id, ["via": "pointer"])
     case "scroll":
-        guard let x = point.0, let y = point.1 else { return Wire.failure(id, "missing_point") }
-        Input.scroll(at: CGPoint(x: x, y: y), dy: Int32(number(request["dy"]) ?? 3))
+        guard let at else { return Wire.failure(id, "missing_point") }
+        Input.scroll(at: at, dy: Int32(number(request["dy"]) ?? 3))
         return Wire.reply(id, ["via": "pointer"])
     case "type":
         guard let text = request["text"] as? String, text.count <= 4000 else { return Wire.failure(id, "missing_text") }
@@ -158,10 +167,13 @@ func act(_ id: Any, _ request: [String: Any]) -> Data {
         guard let combo = request["combo"] as? String, Input.key(combo) else { return Wire.failure(id, "unknown_key") }
         return Wire.reply(id, ["via": "keyboard"])
     case "activate":
-        guard let bundle = request["bundle_id"] as? String,
-              let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
-        else { return Wire.failure(id, "not_running") }
-        return app.activate() ? Wire.reply(id, ["via": "workspace"]) : Wire.failure(id, "not_activated")
+        guard let bundle = request["bundle_id"] as? String else { return Wire.failure(id, "not_running") }
+        // Re-activate the observed instance, even when several use one bundle ID.
+        let destination = app?.bundleIdentifier == bundle
+            ? app : NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first
+        guard let destination else { return Wire.failure(id, "not_running") }
+        guard workingApp() == app else { return Wire.failure(id, "target_changed") }
+        return destination.activate() ? Wire.reply(id, ["via": "workspace"]) : Wire.failure(id, "not_activated")
     default:
         return Wire.failure(id, "unknown_action")
     }

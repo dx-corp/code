@@ -906,6 +906,7 @@ impl dex_loop::FinalCheck for MeteredReviewer {
     fn reflect_metered<'a>(
         &'a self,
         _thread: &'a dex_loop::ThreadId,
+        _asked: &'a str,
         reply: &'a str,
         _outputs: &'a [dex_loop::TurnOutput],
         _held: &'a [dex_loop::ToolName],
@@ -1088,6 +1089,7 @@ impl dex_loop::FinalCheck for SalvagingReviewer {
     fn reflect_metered<'a>(
         &'a self,
         _thread: &'a dex_loop::ThreadId,
+        _asked: &'a str,
         reply: &'a str,
         _outputs: &'a [dex_loop::TurnOutput],
         _held: &'a [dex_loop::ToolName],

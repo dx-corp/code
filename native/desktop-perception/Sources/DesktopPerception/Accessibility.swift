@@ -56,12 +56,47 @@ private let actionable: Set<String> = [
     "AXTab", "AXSlider", "AXDisclosureTriangle", "AXIncrementor", "AXMenuButton", "AXSwitch",
 ]
 
+// The helper keeps opaque AX identities on this Mac. Two windows can have
+// identical names, bounds and element paths, even inside the same process.
+struct ActionTarget<Handle: Equatable> {
+    let pid: Int32
+    let window: Handle?
+    let title: String?
+    let frame: Box?
+    let focused: Handle?
+
+    func permits(_ kind: String, current: Self, point: CGPoint?) -> Bool {
+        guard pid == current.pid, window == current.window, title == current.title else { return false }
+        if kind == "activate" { return true }
+        guard window != nil else { return false }
+        if kind == "type" && focused == nil { return false }
+        if kind == "type" || kind == "key" {
+            guard focused == current.focused else { return false }
+        }
+        if kind == "click" || kind == "scroll" {
+            guard let point, let frame, frame == current.frame, frame.rect.contains(point) else { return false }
+        }
+        return true
+    }
+}
+
+private func readTarget(_ app: NSRunningApplication) -> ActionTarget<AXUIElement> {
+    let root = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(root, 0.25)
+    let window: AXUIElement? = attribute(root, kAXFocusedWindowAttribute) ?? attribute(root, kAXMainWindowAttribute)
+    return ActionTarget(
+        pid: app.processIdentifier, window: window,
+        title: window.flatMap { attribute($0, kAXTitleAttribute) as String? },
+        frame: window.flatMap(frameOf), focused: attribute(root, kAXFocusedUIElementAttribute))
+}
+
 /// Reads the frontmost app's focused window. The element handles stay here,
 /// keyed by id, so an action names an element instead of a pixel.
 public final class AccessibilityReader {
     public let maxNodes: Int
     public let maxDepth: Int
     private var elements: [String: AXUIElement] = [:]
+    private var target: ActionTarget<AXUIElement>?
     public private(set) var generation = 0
 
     public init(maxNodes: Int = 350, maxDepth: Int = 14) {
@@ -79,14 +114,35 @@ public final class AccessibilityReader {
         return previous.flatMap { $0.isTerminated ? nil : $0 }
     }
 
+    public func clearTarget() {
+        target = nil
+        elements.removeAll()
+    }
+
+    /// Recheck immediately before input. Pointer input can also hit another
+    /// app or panel covering the original window without changing its focus.
+    public func permits(_ kind: String, in app: NSRunningApplication?, at point: CGPoint? = nil) -> Bool {
+        guard let target, let app, !app.isTerminated, app.processIdentifier == target.pid,
+              target.permits(kind, current: readTarget(app), point: point) else { return false }
+        if let point {
+            var hit: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success,
+                  let hit, let window = target.window,
+                  hit == window || (attribute(hit, kAXWindowAttribute) as AXUIElement?) == window
+            else { return false }
+        }
+        // Only activation may move focus from the assistant bar to the app.
+        return kind == "activate" || app.isActive
+    }
+
     public func snapshot(of app: NSRunningApplication?) -> AXSnapshot? {
+        clearTarget()
         guard let app else { return nil }
-        let root = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(root, 0.25)
-        let window: AXUIElement? = attribute(root, kAXFocusedWindowAttribute) ?? attribute(root, kAXMainWindowAttribute)
-        let focused: AXUIElement? = attribute(root, kAXFocusedUIElementAttribute)
+        let observed = readTarget(app)
+        target = observed
+        let window = observed.window
+        let focused = observed.focused
         generation += 1
-        elements = [:]
         var nodes: [AXNode] = []
         var focusedID: String?
         var labelled = 0
@@ -125,13 +181,13 @@ public final class AccessibilityReader {
             }
         }
         if let window { visit(window, "w", 0) }
-        if let menu: AXUIElement = attribute(root, kAXFocusedUIElementAttribute), nodes.isEmpty {
-            visit(menu, "f", 0)
+        if let focused, nodes.isEmpty {
+            visit(focused, "f", 0)
         }
         return AXSnapshot(
             pid: app.processIdentifier, bundleID: app.bundleIdentifier, app: app.localizedName,
-            window: window.flatMap { text(attribute($0, kAXTitleAttribute) as String?) },
-            windowFrame: window.flatMap(frameOf), focusedID: focusedID, nodes: nodes,
+            window: text(observed.title),
+            windowFrame: observed.frame, focusedID: focusedID, nodes: nodes,
             sparse: labelled < 6)
     }
 

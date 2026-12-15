@@ -20,9 +20,7 @@ pub const CUT_OFF_NOTICE: &str =
 /// publish what it could not back, so this never blames the AI service.
 pub const ANSWER_UNSUPPORTED_LINE: &str = "I didn't send an answer because I couldn't back it with exact text from your records or files. Name the records or file to use, or narrow the request, and I'll try again.";
 
-/// Repairs a turn may spend on drafts Dex's own checks rejected before the
-/// last draft is salvaged or the turn ends with `AnswerUnsupported`.
-pub(super) const MAX_CONTENT_POLICY_REPAIRS: u32 = 2;
+pub(super) use crate::context::MAX_CONTENT_POLICY_REPAIRS;
 
 /// The stable reason code a check puts before its repair guidance
 /// (`document_draft.source_unmatched: ...`), for logs. Guidance without one
@@ -171,6 +169,7 @@ pub trait FinalCheck: Send + Sync {
     fn reflect_metered<'a>(
         &'a self,
         thread: &'a crate::ThreadId,
+        _asked: &'a str,
         reply: &'a str,
         outputs: &'a [crate::TurnOutput],
         held: &'a [crate::ToolName],
@@ -448,9 +447,11 @@ where
         if check.authors_reply() {
             return Reflection::default();
         }
+        let asked = ctx.asked_this_turn();
         let reflection = check
             .reflect_metered(
                 ctx.thread(),
+                &asked,
                 reply,
                 ctx.turn_outputs(),
                 ctx.authorized_tools(),
