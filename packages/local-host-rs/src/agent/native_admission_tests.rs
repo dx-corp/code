@@ -61,12 +61,15 @@ fn identity_env_names(include_base_url: bool, include_authority: bool) -> Vec<&'
 fn tui_host(config: NativeAgentConfig) -> NativeExecutionHostHandle {
     super::build_local_host(
         Arc::new(super::tool_host::BuiltInToolHost),
-        &config,
-        CredentialVault::new(),
-        false,
-        None,
-        None,
-        Arc::new(RwLock::new(None)),
+        super::tool_host::LocalHostBuild {
+            desktop_turn: None,
+            config: &config,
+            credential_vault: CredentialVault::new(),
+            skip_identity_verification: false,
+            subagent_parent_scope_id: None,
+            mailbox_identity: None,
+            telemetry_identity_scope: Arc::new(RwLock::new(None)),
+        },
     )
     .expect("TUI execution host")
 }

@@ -387,14 +387,24 @@ if [[ "${CARGO_HOME:-}" == /* && "${CARGO_HOME}" != *:* && "${CARGO_HOME%/}" != 
   sccache_basedirs="${sccache_basedirs}:${CARGO_HOME%/}"
 fi
 
+# The repository's sqlx query-data wrapper keeps the RUSTC_WRAPPER slot, the
+# only one a `cargo clippy` compile reaches, and runs sccache after it
+# (scripts/dev/sqlx/rustc.sh).
+rustc_wrapper="${SCCACHE_BIN}"
+sqlx_wrapper="${GITHUB_WORKSPACE%/}/scripts/dev/sqlx/rustc.sh"
+if [[ -f "${sqlx_wrapper}" && -x "${sqlx_wrapper}" ]]; then
+  rustc_wrapper="${sqlx_wrapper}"
+  echo "MONO_SQLX_NEXT_RUSTC_WRAPPER=${SCCACHE_BIN}" >>"${GITHUB_ENV}"
+  export MONO_SQLX_NEXT_RUSTC_WRAPPER="${SCCACHE_BIN}"
+fi
 {
   echo "SCCACHE_IDLE_TIMEOUT=0"
-  echo "RUSTC_WRAPPER=${SCCACHE_BIN}"
+  echo "RUSTC_WRAPPER=${rustc_wrapper}"
   echo "SCCACHE_BASEDIRS=${sccache_basedirs}"
   echo "SCCACHE_SERVER_UDS=${SCCACHE_SERVER_UDS}"
 } >>"${GITHUB_ENV}"
 export SCCACHE_IDLE_TIMEOUT=0
-export RUSTC_WRAPPER="${SCCACHE_BIN}"
+export RUSTC_WRAPPER="${rustc_wrapper}"
 export SCCACHE_BASEDIRS="${sccache_basedirs}"
 export SCCACHE_SERVER_UDS
 

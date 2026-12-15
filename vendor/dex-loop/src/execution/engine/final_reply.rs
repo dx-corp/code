@@ -151,7 +151,7 @@ pub trait FinalCheck: Send + Sync {
     }
 
     /// Where the finished reply's claims disagree with this turn's records,
-    /// stated as facts for Dex to revise its own reply once (reflection).
+    /// stated as facts for Dex to revise its own reply (reflection).
     /// `None` when every claim it checks matches. It never edits the reply:
     /// the engine abandons the draft and Dex writes again with these facts.
     fn reflect<'a>(
@@ -206,6 +206,11 @@ pub struct Reflection {
     /// The reply's statements, verbatim, that the records contradicted, for
     /// [`FinalCheck::salvage_reflected`] to correct or remove.
     pub disputed: Vec<String>,
+    /// A standalone part of this draft the reviewer explicitly verified.
+    pub verified_excerpt: Option<String>,
+    /// A substantive disagreement can use the remaining repair allowance
+    /// if the check cannot preserve any verified text.
+    pub retry_if_unsalvageable: bool,
 }
 
 impl Reflection {
@@ -227,8 +232,8 @@ impl Reflection {
     }
 }
 
-/// Limit rewrites, never the review of a deferred candidate.
-pub(super) const MAX_REFLECTIONS: u32 = 1;
+/// Prefer verified text to another rewrite after the primary has tried once.
+const REWRITES_BEFORE_SALVAGE: u32 = 1;
 
 /// What a [`FinalCheck`] makes of a reply: the text the turn's `Final`
 /// records, and the claims of that text the turn's tool results verified.
@@ -331,8 +336,9 @@ where
         if self.budget.exhausted(0, usage, started.elapsed()).is_some() {
             return Ok(deferred.then(unsupported));
         }
-        let last = ctx.content_policy_repairs() >= MAX_REFLECTIONS || step > self.budget.max_steps;
-        if last && !deferred {
+        let try_salvage =
+            ctx.content_policy_repairs() >= REWRITES_BEFORE_SALVAGE || step > self.budget.max_steps;
+        if try_salvage && !deferred {
             return Ok(None);
         }
         let remaining_wall = self.budget.wall.saturating_sub(started.elapsed());
@@ -369,12 +375,12 @@ where
         if ctx.has_queued_steers() {
             return Ok(None);
         }
-        let no_rewrite_left = last
-            || self
+        let can_repair = ctx.content_policy_repairs() < MAX_CONTENT_POLICY_REPAIRS
+            && self
                 .budget
                 .exhausted(step, usage, started.elapsed())
-                .is_some();
-        if !no_rewrite_left {
+                .is_none();
+        if !try_salvage && can_repair {
             return Ok(Some(Event::ContentPolicyRepairRequested { step, feedback }));
         }
         if !deferred {
@@ -406,7 +412,7 @@ where
             reason = %reflection.reason_codes(),
             disputed = reflection.disputed.len(),
             salvaged = salvaged.is_some() && policy_violation.is_none(),
-            "no rewrite left after the records disagreed"
+            "checked for verified text after the records disagreed"
         );
         if let Some(violation) = policy_violation {
             log_policy_rejection(ctx, step, &violation);
@@ -414,18 +420,19 @@ where
                 "{} at {} ({}): {}",
                 violation.rule_id, violation.field_path, violation.code, violation.message
             );
-            return Ok(Some(
-                if ctx.content_policy_repairs() < MAX_CONTENT_POLICY_REPAIRS {
-                    Event::ContentPolicyRepairRequested { step, feedback }
-                } else {
-                    unsupported()
-                },
-            ));
+            return Ok(Some(if can_repair {
+                Event::ContentPolicyRepairRequested { step, feedback }
+            } else {
+                unsupported()
+            }));
         }
         Ok(match salvaged {
             Some(salvaged) => {
                 *reply = salvaged;
                 None
+            }
+            None if can_repair && reflection.retry_if_unsalvageable => {
+                Some(Event::ContentPolicyRepairRequested { step, feedback })
             }
             None => Some(unsupported()),
         })
