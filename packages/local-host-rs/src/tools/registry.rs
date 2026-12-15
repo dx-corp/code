@@ -625,6 +625,7 @@ pub struct ToolExecutor {
     /// The organization's MCP server policy, applied to every MCP client this
     /// executor builds. `None` means no administrator opinion.
     managed_mcp_policy: Option<crate::mcp::ManagedMcpPolicy>,
+    fathom: Option<McpServerConfig>,
 
     /// Whether successful write/edit calls may run process-global safe-mode
     /// validators. Governed runtimes disable this and own validation separately.
@@ -1004,6 +1005,7 @@ impl ToolExecutor {
             sandbox_policy: None,
             unattended: false,
             managed_mcp_policy: None,
+            fathom: None,
             ambient_mutation_validators_enabled: true,
             tool_versions: ToolVersionOverrides::default(),
             web_fetch: WebFetchTool::new(),
@@ -1061,6 +1063,7 @@ impl ToolExecutor {
             sandbox_policy: None,
             unattended: false,
             managed_mcp_policy: None,
+            fathom: None,
             ambient_mutation_validators_enabled: true,
             tool_versions: ToolVersionOverrides::default(),
             web_fetch: WebFetchTool::new(),
@@ -1122,6 +1125,7 @@ impl ToolExecutor {
             sandbox_policy: None,
             unattended: false,
             managed_mcp_policy: None,
+            fathom: None,
             ambient_mutation_validators_enabled: true,
             tool_versions: ToolVersionOverrides::default(),
             web_fetch: WebFetchTool::new(),
@@ -1603,7 +1607,7 @@ impl ToolExecutor {
 
     async fn ensure_mcp_client(&self) -> Result<Arc<McpClient>, String> {
         let _sync_guard = self.mcp_sync_lock.lock().await;
-        let config = load_mcp_config_with_managed_connections(Some(Path::new(&self.cwd)));
+        let config = self.effective_mcp_config();
         self.ensure_mcp_client_for_config(&config).await
     }
 
@@ -1845,7 +1849,7 @@ impl ToolExecutor {
         // snapshot, otherwise an account/connection switch between two
         // independent loads can pair owner A with client B.
         let _sync_guard = self.mcp_sync_lock.lock().await;
-        let config = load_mcp_config_with_managed_connections(Some(Path::new(&self.cwd)));
+        let config = self.effective_mcp_config();
         let snapshot = hosted_orb_connection_snapshot(&config)?;
         let client = self.ensure_mcp_client_for_config(&config).await?;
         let expected_server = snapshot.server.clone();
@@ -1890,7 +1894,7 @@ impl ToolExecutor {
 
     /// Get MCP server status snapshots for UI display
     pub async fn mcp_status(&self) -> Result<Vec<McpServerStatus>, String> {
-        let config = load_mcp_config_with_managed_connections(Some(Path::new(&self.cwd)));
+        let config = self.effective_mcp_config();
         let connect_error = self.ensure_mcp_client().await.err();
         let client = self.mcp_client.lock().await.as_ref().cloned();
 
@@ -2983,6 +2987,7 @@ pub(crate) fn emit_typed_tool_end(
 mod background;
 mod coding_task;
 mod execute;
+mod fathom;
 mod mcp_output;
 mod subagent_host;
 mod tool_registry;

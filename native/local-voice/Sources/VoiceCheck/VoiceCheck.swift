@@ -159,6 +159,30 @@ struct VoiceCheck {
             guard finals.isEmpty, !voice.isListening else { throw CheckFailure.interrupted }
             print("Stopping a partial discarded all pending commands")
         }
+
+        // Restart on the same instance. A repeated follow-up is a new turn.
+        // The host can act on a partial Stop before it becomes a final.
+        let followUps = file.deletingLastPathComponent().appending(path: "follow-ups.aiff")
+        try synthesize(
+            "Show me paste. [[slnc 750]] Next one. [[slnc 750]] Next one. [[slnc 750]] Stop listening. [[slnc 800]]",
+            speed: 155, file: followUps
+        )
+        var turns: [[Substring]] = []
+        var stopped = false
+        do {
+            try await voice.stream(.file(followUps), partial: { text in
+                if Prompt.recognize(text) == .stop {
+                    stopped = true
+                    voice.stop()
+                }
+            }, final: { turns.append(Prompt.words($0)) })
+            throw CheckFailure.interrupted
+        } catch is CancellationError {
+            guard stopped, !voice.isListening,
+                  turns == ["show me paste", "next one", "next one"].map(Prompt.words)
+            else { throw CheckFailure.mismatch }
+            print("Restart preserved both follow-ups and stopped on a partial before a final")
+        }
     }
 
     static func interrupt(_ voice: LocalVoice, _ file: URL) async throws {

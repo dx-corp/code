@@ -108,6 +108,12 @@ public final class LocalVoice {
                     try check(session)
                 }
 
+                let pauses = clause == nil ? nil : SpeechPauses { @MainActor [weak session] boundary in
+                    guard let session, session.timeline.hasPartial else { return }
+                    // Let a natural final or Stop win a race with this hint.
+                    // Only recognizer finals are ever delivered to the host.
+                    try? await session.analyzer?.finalize(through: boundary)
+                }
                 let collector = Task {
                     var final = ""
                     for try await result in module.results {
@@ -115,7 +121,7 @@ public final class LocalVoice {
                         let text = String(result.text.characters)
                         if let clause {
                             let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !phrase.isEmpty {
+                            if !phrase.isEmpty, session.timeline.accept(result.range, final: result.isFinal) {
                                 if result.isFinal { clause(phrase) } else { preview(phrase) }
                             }
                             continue
@@ -130,11 +136,11 @@ public final class LocalVoice {
                 switch input {
                 case .file(let url):
                     let file = try AVAudioFile(forReading: url)
-                    if clause != nil {
+                    if let pauses {
                         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules)
                         else { throw Failure.unsupportedAudio }
                         try check(session)
-                        try await replay(file, format: format, analyzer: analyzer)
+                        try await replay(file, format: format, analyzer: analyzer, pauses: pauses)
                     } else {
                         try await analyzer.start(inputAudioFile: file, finishAfterFile: true)
                     }
@@ -143,11 +149,17 @@ public final class LocalVoice {
                     else { throw Failure.unsupportedAudio }
                     try check(session)
                     try Self.requirePermission(AVCaptureDevice.authorizationStatus(for: .audio))
-                    let mic = try Microphone(format: format)
+                    let mic = try Microphone(format: format, pauses: pauses)
                     session.microphone = mic
                     onStart()
                     try check(session)
-                    try await analyzer.start(inputSequence: mic.stream)
+                    // Finalize the preceding clause before passing the first
+                    // resumed buffer. The audio tap continues to enqueue input.
+                    let audio = mic.stream.map { chunk in
+                        if let boundary = chunk.boundary { await pauses?.finalize(boundary) }
+                        return chunk.input
+                    }
+                    try await analyzer.start(inputSequence: audio)
                     try await analyzer.finalizeAndFinishThroughEndOfInput()
                 }
                 let result = try await collector.value
@@ -168,41 +180,60 @@ public final class LocalVoice {
 
     // Drive the analyzer with the same converted PCM buffers as live capture.
     // Absolute sample deadlines keep decoder and scheduler overhead from accumulating.
-    private func replay(_ file: AVAudioFile, format: AVAudioFormat, analyzer: SpeechAnalyzer) async throws {
+    private func replay(
+        _ file: AVAudioFile, format: AVAudioFormat, analyzer: SpeechAnalyzer, pauses: SpeechPauses
+    ) async throws {
         let source = file.processingFormat
         guard source.sampleRate > 0, let converter = AVAudioConverter(from: source, to: format)
         else { throw Failure.unsupportedAudio }
-        let (stream, output) = AsyncThrowingStream<AnalyzerInput, Error>.makeStream(
-            bufferingPolicy: .bufferingOldest(16)
-        )
-        let feed = Task {
-            let start = ContinuousClock.now
-            do {
-                while file.framePosition < file.length {
-                    guard let buffer = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 2048)
-                    else { throw Failure.unsupportedAudio }
-                    try file.read(into: buffer)
-                    let offset = Double(file.framePosition) / source.sampleRate
-                    try await Task.sleep(until: start.advanced(by: .seconds(offset)), clock: .continuous)
-                    let input = try Microphone.convert(buffer, using: converter)
-                    guard case .enqueued = output.yield(input) else { throw Failure.unsupportedAudio }
-                }
-                output.finish()
-            } catch {
-                output.finish(throwing: error)
-            }
-        }
-        defer { feed.cancel() }
+        let stream = Self.fileStream(file, converter: converter, pauses: pauses)
         try await analyzer.start(inputSequence: stream)
         try await analyzer.finalizeAndFinishThroughEndOfInput()
+    }
+
+    // The recognizer pulls each buffer. Decoder stalls can delay a replay,
+    // but cannot overflow a producer queue or lose unconsumed audio.
+    static func fileStream(
+        _ file: AVAudioFile, converter: AVAudioConverter, pauses: SpeechPauses? = nil
+    ) -> AsyncThrowingStream<AnalyzerInput, Error> {
+        let start = ContinuousClock.now
+        return AsyncThrowingStream(unfolding: { @MainActor in
+            try Task.checkCancellation()
+            guard file.framePosition < file.length else { return nil }
+            let source = file.processingFormat
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 2048)
+            else { throw Failure.unsupportedAudio }
+            try file.read(into: buffer)
+            let offset = Double(file.framePosition) / source.sampleRate
+            try await Task.sleep(until: start.advanced(by: .seconds(offset)), clock: .continuous)
+            if let pauses, let boundary = pauses.observe(buffer) {
+                await pauses.finalize(boundary)
+            }
+            return try Microphone.convert(buffer, using: converter)
+        })
     }
 
     private func check(_ session: Session) throws {
         guard current === session, !Task.isCancelled else { throw CancellationError() }
     }
 
+    // Ignore revisions to already committed audio. Equal words at later
+    // timestamps are distinct requests, including repeated "next one".
+    struct Timeline {
+        private var committed = CMTime.zero
+        private(set) var hasPartial = false
+
+        mutating func accept(_ range: CMTimeRange, final: Bool) -> Bool {
+            guard range.end > committed else { return false }
+            if final { committed = range.end }
+            hasPartial = !final
+            return true
+        }
+    }
+
     @MainActor
     private final class Session {
+        var timeline = Timeline()
         var analyzer: SpeechAnalyzer?
         var microphone: Microphone?
 

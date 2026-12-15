@@ -6572,7 +6572,7 @@ data: {"type":"response.completed","response":{"output":[{"type":"message","cont
     #[test]
     fn managed_gateway_adds_org_header_and_provider_reference() {
         let client =
-            OpenAiClient::with_base_url("delegated-token", "https://llm-gateway.evalops.dev/v1")
+            OpenAiClient::with_base_url("delegated-token", "https://llm-gateway.deixic.com/v1")
                 .unwrap()
                 .with_managed_gateway_context(
                     "org_123",
@@ -6610,7 +6610,7 @@ data: {"type":"response.completed","response":{"output":[{"type":"message","cont
     #[test]
     fn managed_gateway_turn_lineage_is_stable_and_body_scoped() {
         let mut client =
-            OpenAiClient::with_base_url("delegated-token", "https://llm-gateway.evalops.dev/v1")
+            OpenAiClient::with_base_url("delegated-token", "https://llm-gateway.deixic.com/v1")
                 .unwrap()
                 .with_managed_gateway_scope(
                     "org_123",
@@ -6776,7 +6776,7 @@ data: {"type":"response.completed","response":{"output":[{"type":"message","cont
     #[test]
     fn managed_gateway_scope_adds_workspace_header_without_changing_provider_reference() {
         let client =
-            OpenAiClient::with_base_url("delegated-token", "https://llm-gateway.evalops.dev/v1")
+            OpenAiClient::with_base_url("delegated-token", "https://llm-gateway.deixic.com/v1")
                 .unwrap()
                 .with_managed_gateway_scope(
                     "org_123",
@@ -6823,7 +6823,7 @@ data: {"type":"response.completed","response":{"output":[{"type":"message","cont
     #[test]
     fn managed_openrouter_gateway_preserves_opaque_model_namespace() {
         let client =
-            OpenAiClient::with_base_url("delegated-token", "https://llm-gateway.evalops.dev/v1")
+            OpenAiClient::with_base_url("delegated-token", "https://llm-gateway.deixic.com/v1")
                 .unwrap()
                 .with_route_provider("openrouter")
                 .with_managed_gateway_scope(
@@ -6855,7 +6855,7 @@ data: {"type":"response.completed","response":{"output":[{"type":"message","cont
     #[test]
     fn managed_gateway_classifies_namespaced_responses_models_before_protocol_selection() {
         let client =
-            OpenAiClient::with_base_url("delegated-token", "https://llm-gateway.evalops.dev/v1")
+            OpenAiClient::with_base_url("delegated-token", "https://llm-gateway.deixic.com/v1")
                 .unwrap()
                 .with_managed_gateway_scope(
                     "org_123",
@@ -6887,7 +6887,7 @@ data: {"type":"response.completed","response":{"output":[{"type":"message","cont
             assert!(body["input"].is_array());
             assert_eq!(
                 client.request_url(model),
-                "https://llm-gateway.evalops.dev/v1/responses"
+                "https://llm-gateway.deixic.com/v1/responses"
             );
             assert_eq!(body["model"], "openai/gpt-5.6");
         }

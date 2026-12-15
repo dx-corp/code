@@ -263,6 +263,7 @@ impl NativeAgent {
         let provider_name = resolved.provider_name.clone();
         let telemetry_config = config.clone();
         let host = tool_host.build_local_host(tool_host::LocalHostBuild {
+            desktop_turn: None,
             config: &config,
             credential_vault: credential_vault.clone(),
             skip_identity_verification: client_override
@@ -656,7 +657,18 @@ pub fn dex_loop_execution_host(
     config: &NativeAgentConfig,
     credential_vault: CredentialVault,
 ) -> Result<NativeExecutionHostHandle> {
+    dex_loop_execution_host_for_turn(tool_host, config, credential_vault, None)
+}
+
+/// Bind local desktop capabilities to this host only. Child actors build their own host.
+pub fn dex_loop_execution_host_for_turn(
+    tool_host: Arc<dyn tool_host::ToolHost>,
+    config: &NativeAgentConfig,
+    credential_vault: CredentialVault,
+    desktop_turn: Option<(String, String)>,
+) -> Result<NativeExecutionHostHandle> {
     tool_host.build_local_host(tool_host::LocalHostBuild {
+        desktop_turn,
         config,
         credential_vault,
         skip_identity_verification: false,
@@ -668,13 +680,17 @@ pub fn dex_loop_execution_host(
 
 fn build_local_host(
     tool_host: Arc<dyn tool_host::ToolHost>,
-    config: &NativeAgentConfig,
-    credential_vault: CredentialVault,
-    skip_identity_verification: bool,
-    subagent_parent_scope_id: Option<String>,
-    mailbox_identity: Option<String>,
-    telemetry_identity_scope: Arc<RwLock<Option<crate::telemetry::TelemetryIdentityScope>>>,
+    build: tool_host::LocalHostBuild<'_>,
 ) -> Result<NativeExecutionHostHandle> {
+    let tool_host::LocalHostBuild {
+        config,
+        credential_vault,
+        skip_identity_verification,
+        subagent_parent_scope_id,
+        mailbox_identity,
+        telemetry_identity_scope,
+        desktop_turn,
+    } = build;
     let mut executor = ToolExecutor::with_credential_vault(&config.cwd, credential_vault)
         .with_tool_host(tool_host)
         .with_code_authority()
@@ -694,6 +710,11 @@ fn build_local_host(
     hooks.set_model(&config.model);
     if !skip_identity_verification {
         if let Ok(session) = crate::credential_mode::verified_current_identity_session() {
+            if let (Some((session_id, turn_id)), Some(workspace)) =
+                (desktop_turn, session.workspace_id.as_deref())
+            {
+                executor.bind_fathom(workspace, &session_id, &turn_id);
+            }
             hooks.set_identity_context(
                 Some(session.organization_id.clone()),
                 session.workspace_id.clone(),

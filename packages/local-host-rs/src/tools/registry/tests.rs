@@ -4398,3 +4398,44 @@ async fn code_authority_direct_execution_rejects_expired_decisions_before_effect
     assert!(!denied.output.contains("original"));
     assert_eq!(executor.cache_stats().hits, 0);
 }
+
+#[tokio::test]
+#[ignore = "set MAESTRO_FATHOM_CUA_CLIENT_COMMAND to the absolute path of a built fathom-client"]
+async fn fathom_native_catalog_and_dispatch_without_helper() {
+    let dir = tempfile::tempdir().unwrap();
+    let _trust = trust_workspace_for_test(dir.path()).await;
+    let mut executor = ToolExecutor::new(dir.path().display().to_string());
+    executor.fathom = Some(
+        super::fathom::server("workspace", "session", "turn", |key| match key {
+            "MAESTRO_FATHOM_CUA_CLIENT_COMMAND" => std::env::var(key).ok(),
+            "MAESTRO_FATHOM_CUA_ENABLED" | "MAESTRO_FATHOM_CUA_DISABLE_IPC" => Some("1".into()),
+            _ => None,
+        })
+        .expect("absolute path to fathom-client"),
+    );
+    let tools = executor.mcp_tool_definitions().await.unwrap();
+    let has = |name: &str| {
+        tools
+            .iter()
+            .any(|def| def.tool.name == name && def.requires_approval)
+    };
+    assert!(has("mcp__fathom-cua__get_app_state"));
+    assert!(has("mcp__fathom-cua__set_value"));
+    assert!(
+        !tools
+            .iter()
+            .any(|def| def.tool.name == "mcp__fathom-cua__drag")
+    );
+    let result = executor
+        .ensure_mcp_client()
+        .await
+        .unwrap()
+        .call_tool("mcp__fathom-cua__list_apps", serde_json::json!({}))
+        .await
+        .unwrap();
+    assert!(result.is_error);
+    assert_eq!(
+        result.structured_content.unwrap()["queued_for_helper"],
+        false
+    );
+}

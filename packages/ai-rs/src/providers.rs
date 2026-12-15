@@ -249,7 +249,7 @@ const PROVIDERS: &[ProviderDescriptor] = &[
         aliases: &["maestro-managed"],
         auth_env: &["MAESTRO_EVALOPS_ACCESS_TOKEN"],
         base_url_env: &["MAESTRO_EVALOPS_BASE_URL"],
-        default_base_url: Some("https://llm-gateway.evalops.dev/v1"),
+        default_base_url: Some("https://llm-gateway.deixic.com/v1"),
         protocol: ProviderProtocol::Managed,
     },
     ProviderDescriptor {
@@ -561,7 +561,7 @@ mod tests {
         assert_eq!(resolved.provider.protocol, ProviderProtocol::Managed);
         assert_eq!(
             resolved.base_url.as_deref(),
-            Some("https://llm-gateway.evalops.dev/v1")
+            Some("https://llm-gateway.deixic.com/v1")
         );
     }
 

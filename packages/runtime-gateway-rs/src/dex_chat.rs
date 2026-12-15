@@ -33,7 +33,9 @@ use maestro_dex_host::dex_loop::{
 use maestro_dex_host::{
     AiRsModel, HostTools, HostTurn, HostTurnRun, Observed, Park, Step, admit_prompt, turn_dir,
 };
-use maestro_local_host::agent::{NativeAgentConfig, dex_loop_execution_host};
+#[cfg(test)]
+use maestro_local_host::agent::dex_loop_execution_host;
+use maestro_local_host::agent::{NativeAgentConfig, dex_loop_execution_host_for_turn};
 use maestro_local_host::ai::ManagedGatewayReceipt;
 use maestro_runtime::agent::native_host::{ApprovalMode, NativeExecutionHostHandle};
 use maestro_runtime::agent::{CredentialVault, ToolResponseConsumption};
@@ -86,12 +88,13 @@ fn request_model_name(model: &str) -> String {
 /// Composes the host, runs the prompt hooks, and resolves the model the way
 /// the native actor did for the same request.
 pub(crate) async fn compose(request: KernelRequest) -> Result<Kernel, String> {
-    compose_for_mode(request, crate::chat::InteractionMode::Implement).await
+    compose_for_mode(request, crate::chat::InteractionMode::Implement, None).await
 }
 
 async fn compose_for_mode(
     request: KernelRequest,
     interaction_mode: crate::chat::InteractionMode,
+    desktop_turn: Option<(String, String)>,
 ) -> Result<Kernel, String> {
     let config = NativeAgentConfig {
         model: request.model.clone(),
@@ -101,10 +104,11 @@ async fn compose_for_mode(
         background_task_access: request.background_task_access,
         ..NativeAgentConfig::default()
     };
-    let host = dex_loop_execution_host(
+    let host = dex_loop_execution_host_for_turn(
         std::sync::Arc::new(maestro_local_host::agent::tool_host::BuiltInToolHost),
         &config,
         CredentialVault::new(),
+        desktop_turn,
     )
     .map_err(|error| error.to_string())?;
     // Hooks can run commands independently of model tools. Discuss admits
@@ -525,6 +529,27 @@ async fn next_command(
     }
 }
 
+fn interactive_desktop_turn(
+    owner: Option<PendingToolResponseOwner>,
+    mode: crate::chat::InteractionMode,
+    remote_or_untrusted: bool,
+    unattended: bool,
+) -> Option<(String, String)> {
+    match owner {
+        Some(PendingToolResponseOwner::NativeTurn {
+            session_id,
+            turn_id,
+            ..
+        }) if !remote_or_untrusted
+            && !unattended
+            && mode == crate::chat::InteractionMode::Implement =>
+        {
+            Some((session_id, turn_id))
+        }
+        _ => None,
+    }
+}
+
 fn pending_owner(
     native: Option<PendingToolResponseOwner>,
     auth: &AuthContext,
@@ -738,6 +763,17 @@ async fn drive<W: ChatEventWriter>(
         turn.unattended,
     )
     .await;
+    let native_owner = sink.stream.native_turn();
+    let desktop_turn = interactive_desktop_turn(
+        native_owner
+            .as_ref()
+            .map(|owner| owner.pending_request_owner()),
+        turn.interaction_mode,
+        state.config.native_code_hosted
+            || !state.config.listen_host_is_loopback()
+            || turn.auth.source != crate::auth::AuthSource::StaticGatewayKey,
+        turn.unattended || session_mode == "auto",
+    );
     let kernel = compose_for_mode(
         KernelRequest {
             model: turn.model.clone(),
@@ -764,6 +800,7 @@ async fn drive<W: ChatEventWriter>(
         } else {
             turn.interaction_mode
         },
+        desktop_turn,
     )
     .await?;
     // `auto` approves what the native actor would have asked about, as
@@ -773,7 +810,6 @@ async fn drive<W: ChatEventWriter>(
     } else {
         ApprovalMode::Selective
     };
-    let native_owner = sink.stream.native_turn();
     let governed = if state.config.native_code_hosted
         && turn.interaction_mode == crate::chat::InteractionMode::Implement
     {
@@ -1334,6 +1370,26 @@ mod tests {
         assert!(outer[0].get("autoChart").is_none());
         // The saved chart is the nested one, with the query that selected it.
         assert_eq!(transcript.desktop_chart.unwrap()["args"], query);
+    }
+
+    #[test]
+    fn fathom_requires_an_interactive_local_native_turn() {
+        use crate::chat::InteractionMode::{Discuss, Implement};
+        let owner = || {
+            Some(PendingToolResponseOwner::NativeTurn {
+                session_id: "session".into(),
+                session_created_at: "created".into(),
+                turn_id: "turn".into(),
+            })
+        };
+        assert_eq!(
+            interactive_desktop_turn(owner(), Implement, false, false),
+            Some(("session".into(), "turn".into()))
+        );
+        assert!(interactive_desktop_turn(None, Implement, false, false).is_none());
+        assert!(interactive_desktop_turn(owner(), Discuss, false, false).is_none());
+        assert!(interactive_desktop_turn(owner(), Implement, true, false).is_none());
+        assert!(interactive_desktop_turn(owner(), Implement, false, true).is_none());
     }
 
     #[tokio::test]

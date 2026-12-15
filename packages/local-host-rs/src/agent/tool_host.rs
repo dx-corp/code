@@ -18,6 +18,8 @@ use crate::agent::credential_store::CredentialVault;
 
 /// Inputs for composing one native execution host.
 pub struct LocalHostBuild<'a> {
+    /// Accepted native session and turn, only for interactive desktop execution.
+    pub desktop_turn: Option<(String, String)>,
     pub config: &'a NativeAgentConfig,
     pub credential_vault: CredentialVault,
     /// True for an injected test client that bypasses Identity verification.
@@ -50,15 +52,7 @@ impl ToolHost for BuiltInToolHost {
         self: Arc<Self>,
         build: LocalHostBuild<'_>,
     ) -> Result<NativeExecutionHostHandle> {
-        build_local_host(
-            self,
-            build.config,
-            build.credential_vault,
-            build.skip_identity_verification,
-            build.subagent_parent_scope_id,
-            build.mailbox_identity,
-            build.telemetry_identity_scope,
-        )
+        build_local_host(self, build)
     }
 
     fn registry_tool_definitions(&self) -> Vec<ToolDefinition> {

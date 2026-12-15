@@ -7,11 +7,13 @@ import { bundle, negatives, workspace } from "./fathom-draft.mjs";
 import { checkFreshTrace } from "./fresh-state.mjs";
 
 export function checkReceipts(trials, receipts, mode = "draft") {
-	assert.ok(["draft", "fresh"].includes(mode));
+	assert.ok(["draft", "fresh", "spoken"].includes(mode));
 	const fresh = mode === "fresh";
 	const session = trials[0].sessionId;
-	assert.match(session, /^orders-[a-f0-9-]{36}$/);
-	if (!fresh) assert.deepEqual(trials.map((t) => t.scenario), [...Array(10).fill("draft"), ...negatives]);
+	const spoken = mode === "spoken";
+	assert.match(session, spoken ? /^rust-session-[0-9]+-[0-9]+$/ : /^orders-[a-f0-9-]{36}$/);
+	if (spoken) assert.deepEqual(trials.map((t) => t.scenario), ["draft"]);
+	if (mode === "draft") assert.deepEqual(trials.map((t) => t.scenario), [...Array(10).fill("draft"), ...negatives]);
 	assert.equal(new Set(trials.map((t) => t.turnId)).size, trials.length);
 	const pending = new Map(receipts.map((r) => [r.id, r]));
 	assert.equal(pending.size, receipts.length, "duplicate ledger ID");
@@ -44,7 +46,7 @@ export function checkReceipts(trials, receipts, mode = "draft") {
 		}
 		assert.equal(p.target_bundle_id, bundle);
 		assert.equal(p.ax.context_snapshot_id, snapshot);
-		if (fresh) assert.equal(p.ax.visual_digest_present, false);
+		if (fresh || spoken) assert.equal(p.ax.visual_digest_present, false);
 		assert.equal(p.session.desktop_action_id, action);
 		assert.equal(p.session.desktop_turn_id, turn);
 		assert.equal(p.session.desktop_session_id, session);
@@ -70,7 +72,7 @@ export function checkReceipts(trials, receipts, mode = "draft") {
 	}
 	assert.equal(pending.size, 0, "unexpected receipt");
 	if (fresh) return checkFreshTrace(trials);
-	return { verified_writes: 10, receipt_matches: 10, negative_cases: negatives.length, unexpected_mutations: 0 };
+	return { verified_writes: approvals.size, receipt_matches: approvals.size, negative_cases: trials.length - approvals.size, unexpected_mutations: 0 };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

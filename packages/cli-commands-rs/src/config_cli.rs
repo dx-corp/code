@@ -26,7 +26,7 @@ use crate::path_utils::{env_path, maestro_home_dir};
 use crate::skill_cli::write_atomic;
 
 const CONFIG_SCHEMA: &str = "https://composer-cli.dev/config.schema.json";
-const DEFAULT_GATEWAY: &str = "https://llm-gateway.evalops.dev/v1";
+const DEFAULT_GATEWAY: &str = "https://llm-gateway.deixic.com/v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scope {

@@ -285,7 +285,7 @@ mod tests {
         assert!(!openrouter.uses_native_kimi_k3("moonshotai/kimi-k3"));
 
         let managed =
-            OpenAiClient::with_base_url("delegated-token", "https://llm-gateway.evalops.dev/v1")
+            OpenAiClient::with_base_url("delegated-token", "https://llm-gateway.deixic.com/v1")
                 .unwrap()
                 .with_route_provider("moonshot")
                 .with_managed_gateway_scope(
