@@ -2,6 +2,7 @@ import "./device-marker-auth-cases.mjs";
 import "./release-branch-admission.test.mjs";
 import "./source-provenance-link.test.mjs";
 import "./check-release-identity.test.mjs";
+import "./release-identity-token.test.mjs";
 import "./release-propagation.test.mjs";
 import "./tag-release-staged-draft.test.mjs";
 import "./tag-release-frozen-source.test.mjs";
@@ -93,26 +94,15 @@ jobs:
           ref: \${{ github.sha }}
           persist-credentials: false
           sparse-checkout: .github/workflows
-      - name: Authenticate to the release-test Secret Manager lane
-        id: release-test-auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
-        with:
-          workload_identity_provider: \${{ vars.MAESTRO_RELEASE_TEST_GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: \${{ vars.MAESTRO_RELEASE_TEST_GCP_SERVICE_ACCOUNT }}
-          create_credentials_file: true
-          export_environment_variables: true
-          token_format: access_token
-      - name: Rotate and verify release-test Identity session
+      - name: Issue release-test workload token
         env:
-          MAESTRO_RELEASE_TEST_SESSION_SECRET: \${{ vars.MAESTRO_RELEASE_TEST_SESSION_SECRET }}
           MAESTRO_RELEASE_TEST_ORG_ID: \${{ vars.MAESTRO_RELEASE_TEST_ORG_ID }}
           MAESTRO_RELEASE_TEST_WORKSPACE_ID: \${{ vars.MAESTRO_RELEASE_TEST_WORKSPACE_ID }}
-          MAESTRO_RELEASE_TEST_SUBJECT: \${{ vars.MAESTRO_RELEASE_TEST_SUBJECT }}
-          MAESTRO_RELEASE_TEST_GCP_ACCESS_TOKEN: \${{ steps.release-test-auth.outputs.access_token }}
-        run: node .github/workflows/refresh-release-identity.mjs
-      - name: Verify release-test Identity session
+        run: node .github/workflows/release-identity-token.mjs
+      - name: Verify release-test workload token
         env:
           MAESTRO_EVALOPS_ORG_ID: \${{ vars.MAESTRO_RELEASE_TEST_ORG_ID }}
+          MAESTRO_RELEASE_TEST_WORKSPACE_ID: \${{ vars.MAESTRO_RELEASE_TEST_WORKSPACE_ID }}
         run: node .github/workflows/check-release-identity.mjs
 
   binaries:
@@ -326,23 +316,11 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - name: Authenticate to the release-test Secret Manager lane
-        id: release-test-auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
-        with:
-          workload_identity_provider: \${{ vars.MAESTRO_RELEASE_TEST_GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: \${{ vars.MAESTRO_RELEASE_TEST_GCP_SERVICE_ACCOUNT }}
-          create_credentials_file: true
-          export_environment_variables: true
-          token_format: access_token
-      - name: Rotate release-test Identity session
+      - name: Issue release-test workload token
         env:
-          MAESTRO_RELEASE_TEST_SESSION_SECRET: \${{ vars.MAESTRO_RELEASE_TEST_SESSION_SECRET }}
           MAESTRO_RELEASE_TEST_ORG_ID: \${{ vars.MAESTRO_RELEASE_TEST_ORG_ID }}
           MAESTRO_RELEASE_TEST_WORKSPACE_ID: \${{ vars.MAESTRO_RELEASE_TEST_WORKSPACE_ID }}
-          MAESTRO_RELEASE_TEST_SUBJECT: \${{ vars.MAESTRO_RELEASE_TEST_SUBJECT }}
-          MAESTRO_RELEASE_TEST_GCP_ACCESS_TOKEN: \${{ steps.release-test-auth.outputs.access_token }}
-        run: node .release-workflow/.github/workflows/refresh-release-identity.mjs
+        run: node .release-workflow/.github/workflows/release-identity-token.mjs
       - name: Verify published package from npm
         env:
           MAESTRO_EVALOPS_ORG_ID: \${{ vars.MAESTRO_RELEASE_TEST_ORG_ID }}
@@ -371,6 +349,27 @@ jobs:
 
 test("accepts mapping-form environment and the complete release contract", () => {
 	assert.deepEqual(validateReleaseWorkflow(completeWorkflow), []);
+});
+
+test("release-test tokens come only from the workload exchange", () => {
+	const preflightSkipped = completeWorkflow.replace(
+		"        run: node .github/workflows/release-identity-token.mjs\n",
+		"        run: echo skipped\n",
+	);
+	assert.ok(
+		validateReleaseWorkflow(preflightSkipped).some((failure) =>
+			failure.includes("release-test Identity preflight"),
+		),
+	);
+	const canaryStoredToken = completeWorkflow.replace(
+		"        run: node .release-workflow/.github/workflows/release-identity-token.mjs\n",
+		"        run: echo \"MAESTRO_EVALOPS_ACCESS_TOKEN=$STORED\" >> \"$GITHUB_ENV\"\n",
+	);
+	assert.ok(
+		validateReleaseWorkflow(canaryStoredToken).some((failure) =>
+			failure.includes("authenticated registry replay canary"),
+		),
+	);
 });
 
 test("rejects dormant npm publish helpers", () => {

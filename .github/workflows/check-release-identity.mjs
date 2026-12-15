@@ -5,8 +5,9 @@ import { pathToFileURL } from "node:url";
 export async function checkReleaseIdentity(env, request = fetch) {
   const token = env.MAESTRO_EVALOPS_ACCESS_TOKEN?.trim();
   const organization = env.MAESTRO_EVALOPS_ORG_ID?.trim();
-  if (!token || !organization) {
-    throw new Error("The rotating release-test Identity session was not provided; configure the managed session and tenant variables in the npm-release environment.");
+  const workspace = env.MAESTRO_RELEASE_TEST_WORKSPACE_ID?.trim();
+  if (!token || !organization || !workspace) {
+    throw new Error("The release-test workload token was not issued; the npm-release environment must provide the release-test tenant variables.");
   }
   let response;
   try {
@@ -19,19 +20,22 @@ export async function checkReleaseIdentity(env, request = fetch) {
   } catch {
     throw new Error("Release-test Identity verification could not connect; publication has not started.");
   }
-  if (!response.ok) throw new Error("Release-test Identity session was rejected; renew its credential before publishing.");
+  if (!response.ok) throw new Error("Release-test Identity rejected the workload token; publication has not started.");
   let identity;
   try { identity = await response.json(); } catch {
     throw new Error("Release-test Identity returned an invalid response.");
   }
   if (!identity || typeof identity !== "object" || Array.isArray(identity)) throw new Error("Release-test Identity returned an invalid response.");
   const scopes = [...(Array.isArray(identity.scopes) ? identity.scopes : []), ...(typeof identity.scope === "string" ? identity.scope.split(/\s+/) : [])];
-  if (identity.active !== true || identity.token_type !== "access" ||
-      typeof identity.subject !== "string" || !identity.subject.trim() ||
+  // The token is the release-test workload principal's service token: never
+  // a person's session, and never wider than llm_gateway:invoke.
+  if (identity.active !== true || identity.token_type !== "service" ||
+      typeof identity.service !== "string" || !identity.service.startsWith("wpr_") ||
       identity.organization_id !== organization ||
-      typeof identity.workspace_id !== "string" || !identity.workspace_id.trim() ||
-      !scopes.includes("llm_gateway:invoke")) {
-    throw new Error("Release-test Identity must be active, bound to the configured organization and a test workspace, and scoped to llm_gateway:invoke.");
+      identity.workspace_id !== workspace ||
+      !scopes.includes("llm_gateway:invoke") ||
+      scopes.some((scope) => scope !== "llm_gateway:invoke")) {
+    throw new Error("Release-test Identity must be active, issued to the release-test workload principal in the configured organization and workspace, and scoped only to llm_gateway:invoke.");
   }
 }
 

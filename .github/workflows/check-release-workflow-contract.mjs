@@ -270,37 +270,23 @@ export function validateReleaseWorkflow(source) {
 	const release = jobs["github-release"];
 	const canary = jobs["post-publish-canary"];
 	const identity = jobs["identity-readiness"];
-	const identityAuthStep = findStep(
+	const identityIssueStep = findStep(
 		identity,
-		"Authenticate to the release-test Secret Manager lane",
+		"Issue release-test workload token",
 	);
-	const identityRefreshStep = findStep(
-		identity,
-		"Rotate and verify release-test Identity session",
-	);
-	const identityStep = findStep(identity, "Verify release-test Identity session");
+	const identityStep = findStep(identity, "Verify release-test workload token");
 	const identityEnv = {
 		MAESTRO_EVALOPS_ORG_ID: "${{ vars.MAESTRO_RELEASE_TEST_ORG_ID }}",
 	};
-	const releaseTestAuthUses =
-		"google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093";
-	const releaseTestAuthEnv = {
-		workload_identity_provider:
-			"${{ vars.MAESTRO_RELEASE_TEST_GCP_WORKLOAD_IDENTITY_PROVIDER }}",
-		service_account: "${{ vars.MAESTRO_RELEASE_TEST_GCP_SERVICE_ACCOUNT }}",
-		create_credentials_file: "true",
-		export_environment_variables: "true",
-		token_format: "access_token",
-	};
-	const releaseTestRefreshEnv = {
-		MAESTRO_RELEASE_TEST_SESSION_SECRET:
-			"${{ vars.MAESTRO_RELEASE_TEST_SESSION_SECRET }}",
+	const releaseTestIssueEnv = {
 		MAESTRO_RELEASE_TEST_ORG_ID: "${{ vars.MAESTRO_RELEASE_TEST_ORG_ID }}",
 		MAESTRO_RELEASE_TEST_WORKSPACE_ID:
 			"${{ vars.MAESTRO_RELEASE_TEST_WORKSPACE_ID }}",
-		MAESTRO_RELEASE_TEST_SUBJECT: "${{ vars.MAESTRO_RELEASE_TEST_SUBJECT }}",
-		MAESTRO_RELEASE_TEST_GCP_ACCESS_TOKEN:
-			"${{ steps.release-test-auth.outputs.access_token }}",
+	};
+	const identityCheckEnv = {
+		...identityEnv,
+		MAESTRO_RELEASE_TEST_WORKSPACE_ID:
+			"${{ vars.MAESTRO_RELEASE_TEST_WORKSPACE_ID }}",
 	};
 	if (
 		!identity ||
@@ -313,32 +299,24 @@ export function validateReleaseWorkflow(source) {
 			"id-token": "write",
 		}) ||
 		!checkoutIsBound(identity, { ref: "${{ github.sha }}" }) ||
-		!identityAuthStep ||
-		identityAuthStep.uses !== releaseTestAuthUses ||
-		!hasExactRecord(identityAuthStep.with, releaseTestAuthEnv) ||
-		requiredStepCanBeSkippedOrIgnored(identityAuthStep) ||
-		!identityRefreshStep ||
-		requiredStepCanBeSkippedOrIgnored(identityRefreshStep) ||
-		identityRefreshStep.run !==
-			"node .github/workflows/refresh-release-identity.mjs" ||
-		!hasExactRecord(identityRefreshStep.env, releaseTestRefreshEnv) ||
+		!identityIssueStep ||
+		requiredStepCanBeSkippedOrIgnored(identityIssueStep) ||
+		identityIssueStep.run !==
+			"node .github/workflows/release-identity-token.mjs" ||
+		!hasExactRecord(identityIssueStep.env, releaseTestIssueEnv) ||
 		!identityStep ||
 		requiredStepCanBeSkippedOrIgnored(identityStep) ||
 		identityStep.run !== "node .github/workflows/check-release-identity.mjs" ||
-		!hasExactRecord(identityStep.env, identityEnv) ||
+		!hasExactRecord(identityStep.env, identityCheckEnv) ||
 		!hasNeed(publish, "identity-readiness")
 	) {
 		failures.push(
 			"publication must require the protected release-test Identity preflight",
 		);
 	}
-	const canaryAuthStep = findStep(
+	const canaryIssueStep = findStep(
 		canary,
-		"Authenticate to the release-test Secret Manager lane",
-	);
-	const canaryRefreshStep = findStep(
-		canary,
-		"Rotate release-test Identity session",
+		"Issue release-test workload token",
 	);
 	const authenticatedReplayStep = findStep(
 		canary,
@@ -351,15 +329,13 @@ export function validateReleaseWorkflow(source) {
 			"id-token": "write",
 		}) ||
 		!checkoutIsBound(canary, { workflowHelper: true }) ||
-		!canaryAuthStep ||
-		canaryAuthStep.uses !== releaseTestAuthUses ||
-		!hasExactRecord(canaryAuthStep.with, releaseTestAuthEnv) ||
-		requiredStepCanBeSkippedOrIgnored(canaryAuthStep) ||
-		!canaryRefreshStep ||
-		requiredStepCanBeSkippedOrIgnored(canaryRefreshStep) ||
-		canaryRefreshStep.run !==
-			"node .release-workflow/.github/workflows/refresh-release-identity.mjs" ||
-		!hasExactRecord(canaryRefreshStep.env, releaseTestRefreshEnv) ||
+		!canaryIssueStep ||
+		requiredStepCanBeSkippedOrIgnored(canaryIssueStep) ||
+		canaryIssueStep.run !==
+			"node .release-workflow/.github/workflows/release-identity-token.mjs" ||
+		!hasExactRecord(canaryIssueStep.env, releaseTestIssueEnv) ||
+		canary.steps.indexOf(canaryIssueStep) >
+			canary.steps.indexOf(authenticatedReplayStep) ||
 		Object.entries(identityEnv).some(
 			([key, value]) => authenticatedReplayStep?.env[key] !== value,
 		) ||
