@@ -1,5 +1,5 @@
 {
-  "generated_at": 1797303473,
+  "generated_at": 1797306857,
   "source": "https://models.dev/api.json+https://openrouter.ai/api/v1/models",
   "vendor_corrections": [
     {
@@ -2984,9 +2984,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.1,
-        "output": 0.4,
-        "cache_read": 0.002
+        "input": 0.08,
+        "output": 0.1,
+        "cache_read": 0.006
       },
       "verification": {
         "state": "catalog",
@@ -4849,8 +4849,8 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.67783,
-        "output": 1.5154,
+        "input": 0.65755,
+        "output": 1.5769,
         "cache_read": 0.21
       },
       "verification": {
@@ -4970,9 +4970,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.1,
-        "output": 0.4,
-        "cache_read": 0.002
+        "input": 0.08,
+        "output": 0.1,
+        "cache_read": 0.006
       },
       "verification": {
         "state": "catalog",
@@ -10052,9 +10052,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.085,
-        "output": 0.125,
-        "cache_read": 0.0765
+        "input": 0.08,
+        "output": 0.117,
+        "cache_read": 0.072
       },
       "status": "deprecated",
       "verification": {

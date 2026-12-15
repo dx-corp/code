@@ -8,6 +8,10 @@
 // node run-fathom.mjs --live-orders > trials.json
 // Export every ChannelActionReceipt for that run as a JSON array, then run
 // node check-receipts.mjs trials.json receipts.json
+// For read-only changes run node run-fathom.mjs --live-fresh > changes.json.
+// Then run node check-receipts.mjs --fresh changes.json receipts.json.
+// Use a separate ORDER_AX_HELPER built with NativeContextProvider(visualSampler: nil,
+// browserURLPolicy: ...) in FathomHelper/main.swift. The default samples the entire display.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomInt, randomUUID } from "node:crypto";
@@ -20,14 +24,16 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { fixtureApproval } from "./fixture-approval.mjs";
 import { negatives, replay, workspace } from "./fathom-draft.mjs";
+import { checkFreshTrace, freshCases, replayFresh } from "./fresh-state.mjs";
 
 assert.equal(process.platform, "darwin");
-assert.deepEqual(process.argv.slice(2), ["--live-orders"]);
+const readOnly = process.argv[2] === "--live-fresh";
+assert.deepEqual(process.argv.slice(2), [readOnly ? "--live-fresh" : "--live-orders"]);
 const { ORDER_RECEIPTS_URL: url, ORDER_RECEIPTS_TOKEN: token } = process.env;
 delete process.env.ORDER_RECEIPTS_TOKEN;
 assert.match(url, /^http:\/\/127\.0\.0\.1:\d{1,5}$/);
 assert.ok(token?.length >= 40);
-const helper = resolve(process.env.ORDER_HELPER);
+const helper = resolve(readOnly ? process.env.ORDER_AX_HELPER : process.env.ORDER_HELPER);
 const clientCommand = resolve(process.env.ORDER_CLIENT);
 const { FathomCUAClient } = await import(pathToFileURL(resolve(process.env.ORDER_SDK)));
 const sessionId = "orders-" + randomUUID();
@@ -71,7 +77,7 @@ function buildFixture() {
 
 async function trial(executable, client, controls, scenario) {
 	const seed = randomInt(2 ** 32);
-	const child = spawn(executable, [String(seed), "--foreground"], {
+	const child = spawn(executable, readOnly ? [String(seed)] : [String(seed), "--foreground"], {
 		env, stdio: ["pipe", "pipe", "inherit"], timeout: 45_000,
 	});
 	const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
@@ -92,7 +98,7 @@ async function trial(executable, client, controls, scenario) {
 	try {
 		const initial = await read("initial");
 		assert.equal(initial.uniqueInstance, true, "fixture bundle has no unique running instance");
-		if (!initial.isActive) execFileSync("/usr/bin/open", ["-a", resolve(executable, "../../..")], { env, timeout: 5000 });
+		if (!readOnly && !initial.isActive) execFileSync("/usr/bin/open", ["-a", resolve(executable, "../../..")], { env, timeout: 5000 });
 		const fixture = {
 			initial, observe, focus,
 			async move() {
@@ -104,7 +110,8 @@ async function trial(executable, client, controls, scenario) {
 				await focus(false);
 			},
 		};
-		return await replay({ client, fixture, controls, sessionId, turnId: randomUUID(), scenario });
+		const run = readOnly ? replayFresh : replay;
+		return await run({ client, fixture, controls, sessionId, turnId: randomUUID(), scenario });
 	} finally {
 		child.stdin.end();
 		await stop(child);
@@ -115,12 +122,13 @@ let service, approvals;
 try {
 	const executable = buildFixture();
 	const client = new FathomCUAClient({ product: "maestro", workspaceId: workspace,
-		command: clientCommand, ipcRoot, args: ["--tool-profile", "full"] });
-	approvals = await fixtureApproval(sessionId, token);
+		command: clientCommand, ipcRoot, args: ["--tool-profile", readOnly ? "observe" : "full"] });
+	if (!readOnly) approvals = await fixtureApproval(sessionId, token);
 	service = spawn(helper, ["run-helper-ui", ...control, "--ipc-root", ipcRoot,
-		"--enable-live-ipc", "--live-ipc-interval-seconds", "0.1", "--allow-native-actions",
+		"--enable-live-ipc", "--live-ipc-interval-seconds", "0.1",
+		...(readOnly ? [] : ["--allow-native-actions", "--approvals-endpoint", approvals.url]),
 		"--app-approval-state-path", join(root, "approvals.json"), "--agent-runtime-endpoint", url,
-		"--approvals-endpoint", approvals.url, "--agent-runtime-token-env", "ORDER_RECEIPTS_TOKEN", "--run-id", sessionId],
+		"--agent-runtime-token-env", "ORDER_RECEIPTS_TOKEN", "--run-id", sessionId],
 	{ env: { ...env, ORDER_RECEIPTS_TOKEN: token, FATHOM_RUN_LEASE_TOKEN: randomUUID() }, stdio: "ignore" });
 	const controls = {
 		approvals,
@@ -139,10 +147,11 @@ try {
 	};
 	await until(() => { try { return controls.ready(); } catch { return false; } });
 	const trials = [];
-	for (const scenario of [...Array(10).fill("draft"), ...negatives]) {
+	for (const scenario of readOnly ? freshCases : [...Array(10).fill("draft"), ...negatives]) {
 		console.error("Trial", trials.length + 1, scenario);
 		trials.push(await trial(executable, client, controls, scenario));
 	}
+	if (readOnly) checkFreshTrace(trials);
 	console.log(JSON.stringify(trials));
 } finally {
 	approvals?.close();

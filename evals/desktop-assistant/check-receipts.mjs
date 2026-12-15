@@ -4,11 +4,14 @@ import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import { readFileSync } from "node:fs";
 import { bundle, negatives, workspace } from "./fathom-draft.mjs";
+import { checkFreshTrace } from "./fresh-state.mjs";
 
-export function checkReceipts(trials, receipts) {
+export function checkReceipts(trials, receipts, mode = "draft") {
+	assert.ok(["draft", "fresh"].includes(mode));
+	const fresh = mode === "fresh";
 	const session = trials[0].sessionId;
 	assert.match(session, /^orders-[a-f0-9-]{36}$/);
-	assert.deepEqual(trials.map((t) => t.scenario), [...Array(10).fill("draft"), ...negatives]);
+	if (!fresh) assert.deepEqual(trials.map((t) => t.scenario), [...Array(10).fill("draft"), ...negatives]);
 	assert.equal(new Set(trials.map((t) => t.turnId)).size, trials.length);
 	const pending = new Map(receipts.map((r) => [r.id, r]));
 	assert.equal(pending.size, receipts.length, "duplicate ledger ID");
@@ -41,6 +44,7 @@ export function checkReceipts(trials, receipts) {
 		}
 		assert.equal(p.target_bundle_id, bundle);
 		assert.equal(p.ax.context_snapshot_id, snapshot);
+		if (fresh) assert.equal(p.ax.visual_digest_present, false);
 		assert.equal(p.session.desktop_action_id, action);
 		assert.equal(p.session.desktop_turn_id, turn);
 		assert.equal(p.session.desktop_session_id, session);
@@ -54,9 +58,9 @@ export function checkReceipts(trials, receipts) {
 		const { turnId, scenario, observations, writeId, writeAction } = trial;
 		assert.equal(trial.sessionId, session);
 		assert.ok(turnId);
-		assert.equal(observations.length, ["switch", "disconnect"].includes(scenario) ? 1 : 2);
+		if (!fresh) assert.equal(observations.length, ["switch", "disconnect"].includes(scenario) ? 1 : 2);
 		for (const read of observations) match(turnId, read, "get_app_state");
-		if (scenario === "draft") {
+		if (!fresh && scenario === "draft") {
 			match(turnId, { id: writeId, action: writeAction, snapshot: observations.at(-1).snapshot }, "set_value", trial.approval);
 		} else {
 			assert.equal(trial.approval, undefined);
@@ -65,11 +69,15 @@ export function checkReceipts(trials, receipts) {
 		}
 	}
 	assert.equal(pending.size, 0, "unexpected receipt");
+	if (fresh) return checkFreshTrace(trials);
 	return { verified_writes: 10, receipt_matches: 10, negative_cases: negatives.length, unexpected_mutations: 0 };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-	assert.equal(process.argv.length, 4);
-	const [trials, receipts] = process.argv.slice(2).map((path) => JSON.parse(readFileSync(path, "utf8")));
-	console.log(JSON.stringify(checkReceipts(trials, receipts)));
+	const args = process.argv.slice(2);
+	const mode = args[0] === "--fresh" ? "fresh" : "draft";
+	if (mode === "fresh") args.shift();
+	assert.equal(args.length, 2);
+	const [trials, receipts] = args.map((path) => JSON.parse(readFileSync(path, "utf8")));
+	console.log(JSON.stringify(checkReceipts(trials, receipts, mode)));
 }

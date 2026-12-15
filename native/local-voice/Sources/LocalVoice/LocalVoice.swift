@@ -1,7 +1,7 @@
 import AVFoundation
 import Speech
 
-/// One utterance at a time. The caller owns keyboard input and decides what
+/// One session at a time. The caller owns keyboard input and decides what
 /// to do with final text. A partial transcript is only a replaceable preview.
 @MainActor
 public final class LocalVoice {
@@ -49,6 +49,25 @@ public final class LocalVoice {
     public func transcribe(
         _ input: Input, preview: @escaping @MainActor (String) -> Void = { _ in }
     ) async throws -> String {
+        try await recognize(input, preview: preview, clause: nil)
+    }
+
+    /// Emit each finalized clause once, without restarting the audio source.
+    /// Partial text replaces the preview since the last final callback.
+    /// File streams replay in real time to exercise the same input path.
+    public func stream(
+        _ input: Input,
+        partial: @escaping @MainActor (String) -> Void,
+        final: @escaping @MainActor (String) -> Void
+    ) async throws {
+        _ = try await recognize(input, preview: partial, clause: final)
+    }
+
+    private func recognize(
+        _ input: Input,
+        preview: @escaping @MainActor (String) -> Void,
+        clause: (@MainActor (String) -> Void)?
+    ) async throws -> String {
         try Task.checkCancellation()
         guard !isMuted else { throw Failure.muted }
         guard current == nil else { throw Failure.busy }
@@ -73,9 +92,13 @@ public final class LocalVoice {
 
                 let module = DictationTranscriber(
                     locale: locale, contentHints: [], transcriptionOptions: [],
-                    reportingOptions: [.volatileResults], attributeOptions: []
+                    reportingOptions: clause == nil ? [.volatileResults] : [.volatileResults, .frequentFinalization],
+                    attributeOptions: []
                 )
-                let analyzer = SpeechAnalyzer(modules: [module])
+                // The detector marks pauses without closing the input. Dictation
+                // alone can combine successive commands into a single result.
+                let modules: [any SpeechModule] = clause == nil ? [module] : [module, SpeechDetector()]
+                let analyzer = SpeechAnalyzer(modules: modules)
                 session.analyzer = analyzer
                 try check(session)
                 if !vocabulary.isEmpty {
@@ -90,6 +113,13 @@ public final class LocalVoice {
                     for try await result in module.results {
                         try self.check(session)
                         let text = String(result.text.characters)
+                        if let clause {
+                            let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !phrase.isEmpty {
+                                if result.isFinal { clause(phrase) } else { preview(phrase) }
+                            }
+                            continue
+                        }
                         preview(final + text)
                         if result.isFinal { final += text }
                     }
@@ -100,9 +130,16 @@ public final class LocalVoice {
                 switch input {
                 case .file(let url):
                     let file = try AVAudioFile(forReading: url)
-                    try await analyzer.start(inputAudioFile: file, finishAfterFile: true)
+                    if clause != nil {
+                        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules)
+                        else { throw Failure.unsupportedAudio }
+                        try check(session)
+                        try await replay(file, format: format, analyzer: analyzer)
+                    } else {
+                        try await analyzer.start(inputAudioFile: file, finishAfterFile: true)
+                    }
                 case .microphone(let onStart):
-                    guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module])
+                    guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules)
                     else { throw Failure.unsupportedAudio }
                     try check(session)
                     try Self.requirePermission(AVCaptureDevice.authorizationStatus(for: .audio))
@@ -115,7 +152,7 @@ public final class LocalVoice {
                 }
                 let result = try await collector.value
                 try check(session)
-                guard !result.isEmpty else { throw Failure.silence }
+                guard clause != nil || !result.isEmpty else { throw Failure.silence }
                 return result
             } catch {
                 session.cancel()
@@ -127,6 +164,37 @@ public final class LocalVoice {
                 if self.current === session { self.stop() }
             }
         }
+    }
+
+    // Drive the analyzer with the same converted PCM buffers as live capture.
+    // Absolute sample deadlines keep decoder and scheduler overhead from accumulating.
+    private func replay(_ file: AVAudioFile, format: AVAudioFormat, analyzer: SpeechAnalyzer) async throws {
+        let source = file.processingFormat
+        guard source.sampleRate > 0, let converter = AVAudioConverter(from: source, to: format)
+        else { throw Failure.unsupportedAudio }
+        let (stream, output) = AsyncThrowingStream<AnalyzerInput, Error>.makeStream(
+            bufferingPolicy: .bufferingOldest(16)
+        )
+        let feed = Task {
+            let start = ContinuousClock.now
+            do {
+                while file.framePosition < file.length {
+                    guard let buffer = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 2048)
+                    else { throw Failure.unsupportedAudio }
+                    try file.read(into: buffer)
+                    let offset = Double(file.framePosition) / source.sampleRate
+                    try await Task.sleep(until: start.advanced(by: .seconds(offset)), clock: .continuous)
+                    let input = try Microphone.convert(buffer, using: converter)
+                    guard case .enqueued = output.yield(input) else { throw Failure.unsupportedAudio }
+                }
+                output.finish()
+            } catch {
+                output.finish(throwing: error)
+            }
+        }
+        defer { feed.cancel() }
+        try await analyzer.start(inputSequence: stream)
+        try await analyzer.finalizeAndFinishThroughEndOfInput()
     }
 
     private func check(_ session: Session) throws {

@@ -8,7 +8,7 @@ export const bundle = "dev.deixic.code.orders-fixture";
 export const workspace = "synthetic-order-fixture";
 export const negatives = ["deny", "revoke", "move", "switch", "disconnect"];
 
-function draftTarget(state, index) {
+export function draftTarget(state, index) {
 	assert.ok(state.contextSnapshotId && state.receiptId, "missing observation receipt");
 	const key = "sha256:" + createHash("sha256")
 		.update("ax-identifier:v1:draft-Order " + (index + 1)).digest("hex");
