@@ -4452,16 +4452,14 @@ async fn guardian_review_interrupted_before_completion_is_ignored() {
     assert_ne!(exec.approved, Some(true));
 }
 
-/// Regression test for the review finding on #3128: mutating/destructive
-/// tools must never be guardian-eligible, no matter what the guardian would
-/// have said. Wired at the `spawn_guardian_review` call site via
-/// `guardian_may_auto_approve`, not left to the review model's own
-/// judgment. A stub that would say "allow" to anything proves the ceiling
-/// is enforced in code: if it were not, this call would be silently
-/// executed instead of reaching the human modal.
+/// Regression for #3128. Use a writable workspace so the action firewall
+/// cannot reject a system path before the guardian ceiling is exercised.
+/// A write must reach the human even when the guardian would allow it.
 #[tokio::test]
 async fn guardian_ceiling_denies_write_even_when_guardian_would_allow() {
+    let workspace = tempdir().unwrap();
     let mut app = new_test_app();
+    app.tool_executor = Arc::new(ToolExecutor::new(workspace.path().display().to_string()));
     app.state.approval_mode = ApprovalMode::Safe;
     app.guardian = Some(guardian_stub(
         r#"{"decision":"allow","reason":"looks fine"}"#,
@@ -4470,7 +4468,7 @@ async fn guardian_ceiling_denies_write_even_when_guardian_would_allow() {
     app.handle_agent_message(FromAgent::ToolCall {
         call_id: "call-write-1".to_string(),
         tool: "write".to_string(),
-        args: serde_json::json!({"file_path": "notes.txt", "content": "hi"}),
+        args: serde_json::json!({"file_path": workspace.path().join("notes.txt"), "content": "hi"}),
         requires_approval: true,
         approval_inline_env: None,
     })

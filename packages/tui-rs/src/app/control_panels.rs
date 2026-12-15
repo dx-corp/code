@@ -877,7 +877,10 @@ mod tests {
     use super::*;
     #[test]
     fn effort_choices_match_the_model_request_contract() {
-        assert_eq!(supported_efforts("gpt-4o"), vec![ThinkingLevel::Off]);
+        assert_eq!(
+            supported_efforts("evalops/accounts/fireworks/models/glm-5p3"),
+            vec![ThinkingLevel::Off]
+        );
         assert_eq!(
             supported_efforts("anthropic/claude-fable-5-1"),
             vec![
@@ -888,9 +891,10 @@ mod tests {
                 ThinkingLevel::Max
             ]
         );
-        for level in supported_efforts("o1") {
+        let reasoning = crate::model_catalog::default_model_for_provider("openai").unwrap();
+        for level in supported_efforts(reasoning) {
             assert_eq!(
-                crate::model_dynamics::normalize_thinking("o1", level),
+                crate::model_dynamics::normalize_thinking(reasoning, level),
                 level
             );
         }

@@ -1420,17 +1420,20 @@ mod tests {
 
     #[test]
     fn fail_approval_mode_denies_restricted_tools() {
-        let executor = ToolExecutor::new(".");
+        let workspace = tempfile::tempdir().unwrap();
+        let file = workspace.path().join("note.txt");
+        std::fs::write(&file, "a note").unwrap();
+        let executor = ToolExecutor::new(workspace.path().display().to_string());
         assert!(approval_denied(
             &executor,
             "write",
-            &serde_json::json!({"file_path":"note.txt","content":"hi"}),
+            &serde_json::json!({"file_path":file,"content":"hi"}),
             true,
         ));
         assert!(!approval_denied(
             &executor,
             "read",
-            &serde_json::json!({"file_path":"note.txt"}),
+            &serde_json::json!({"file_path":file}),
             true,
         ));
     }

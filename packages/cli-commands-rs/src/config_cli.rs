@@ -2011,7 +2011,7 @@ fn provider_presets() -> Vec<ProviderPreset> {
             id: "google-gemini",
             name: "Google Gemini API",
             api: "google-generative-ai",
-            default_model: "gemini-2.5-flash",
+            default_model: maestro_runtime_contracts::DefaultModel::GoogleBalanced.id(),
             base_url: Some("https://generativelanguage.googleapis.com/v1beta"),
             requires_api_key: true,
             api_key_env: Some("GEMINI_API_KEY"),

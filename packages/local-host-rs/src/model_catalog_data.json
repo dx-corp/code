@@ -1,5 +1,5 @@
 {
-  "generated_at": 1794986723,
+  "generated_at": 1797300545,
   "source": "https://models.dev/api.json+https://openrouter.ai/api/v1/models",
   "vendor_corrections": [
     {
@@ -269,78 +269,6 @@
       }
     },
     {
-      "id": "claude-opus-4-5",
-      "name": "Claude Opus 4.5 (latest)",
-      "provider": "anthropic",
-      "description": "Flagship Claude model for deep reasoning, coding, and long-horizon agents",
-      "capabilities": {
-        "protocol": "anthropic",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 200000,
-        "output_tokens": 64000,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "pdf"
-      ],
-      "reasoning_efforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "cost": {
-        "input": 5,
-        "output": 25,
-        "cache_read": 0.5,
-        "cache_write": 6.25
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "claude-opus-4-5-20251101",
-      "name": "Claude Opus 4.5",
-      "provider": "anthropic",
-      "description": "Flagship Claude model for deep reasoning, coding, and long-horizon agents",
-      "capabilities": {
-        "protocol": "anthropic",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 200000,
-        "output_tokens": 64000,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "pdf"
-      ],
-      "reasoning_efforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "cost": {
-        "input": 5,
-        "output": 25,
-        "cache_read": 0.5,
-        "cache_write": 6.25
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
       "id": "claude-opus-4-6",
       "name": "Claude Opus 4.6",
       "provider": "anthropic",
@@ -448,22 +376,6 @@
         "cache_read": 0.5,
         "cache_write": 6.25
       },
-      "request_modes": {
-        "fast": {
-          "input": 10,
-          "output": 50,
-          "cache_read": 1,
-          "cache_write": 12.5,
-          "trigger": {
-            "headers": {
-              "anthropic-beta": "fast-mode-2026-02-01"
-            },
-            "body": {
-              "speed": "fast"
-            }
-          }
-        }
-      },
       "verification": {
         "state": "catalog",
         "source": "models.dev"
@@ -563,9 +475,6 @@
           "cache_read": 0.4,
           "cache_write": 10,
           "trigger": {
-            "headers": {
-              "anthropic-beta": "fast-mode-2026-02-01"
-            },
             "body": {
               "speed": "fast"
             }
@@ -767,69 +676,6 @@
       }
     },
     {
-      "id": "gemini-2.5-computer-use-preview-10-2025",
-      "name": "Gemini 2.5 Computer Use Preview 10-2025",
-      "provider": "google",
-      "description": "Specialized Gemini 2.5 model for browser-control agents that automate UI tasks",
-      "capabilities": {
-        "protocol": "google",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 128000,
-        "output_tokens": 64000,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "reasoning_efforts": [],
-      "cost": {
-        "input": 1.25,
-        "output": 10
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gemini-2.5-flash",
-      "name": "Gemini 2.5 Flash",
-      "provider": "google",
-      "description": "Fast Gemini workhorse for multimodal apps where latency and price matter",
-      "capabilities": {
-        "protocol": "google",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 65536,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "audio",
-        "video",
-        "pdf"
-      ],
-      "reasoning_efforts": [],
-      "cost": {
-        "input": 0.3,
-        "output": 2.5,
-        "cache_read": 0.03,
-        "input_audio": 1
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
       "id": "gemini-2.5-flash-lite",
       "name": "Gemini 2.5 Flash-Lite",
       "provider": "google",
@@ -857,44 +703,6 @@
         "output": 0.4,
         "cache_read": 0.01,
         "input_audio": 0.3
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gemini-2.5-pro",
-      "name": "Gemini 2.5 Pro",
-      "provider": "google",
-      "description": "Google's proven reasoning model for coding, math, and multimodal analysis",
-      "capabilities": {
-        "protocol": "google",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 65536,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "audio",
-        "video",
-        "pdf"
-      ],
-      "reasoning_efforts": [],
-      "cost": {
-        "input": 1.25,
-        "output": 10,
-        "cache_read": 0.125,
-        "above_200k": {
-          "input": 2.5,
-          "output": 15,
-          "cache_read": 0.25
-        }
       },
       "verification": {
         "state": "catalog",
@@ -941,45 +749,6 @@
       }
     },
     {
-      "id": "gemini-3.1-flash-lite",
-      "name": "Gemini 3.1 Flash Lite",
-      "provider": "google",
-      "description": "Low-latency Gemini model for high-volume multimodal and agent workloads",
-      "capabilities": {
-        "protocol": "google",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 65536,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "video",
-        "audio",
-        "pdf"
-      ],
-      "reasoning_efforts": [
-        "minimal",
-        "low",
-        "medium",
-        "high"
-      ],
-      "cost": {
-        "input": 0.25,
-        "output": 1.5,
-        "cache_read": 0.025,
-        "input_audio": 0.5
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
       "id": "gemini-3.1-flash-lite-image",
       "name": "Nano Banana 2 Lite",
       "provider": "google",
@@ -996,7 +765,9 @@
       },
       "input_modalities": [
         "text",
-        "image"
+        "image",
+        "video",
+        "pdf"
       ],
       "reasoning_efforts": [
         "minimal",
@@ -1133,45 +904,6 @@
       }
     },
     {
-      "id": "gemini-3.5-flash",
-      "name": "Gemini 3.5 Flash",
-      "provider": "google",
-      "description": "Fast Gemini model balancing multimodal reasoning, tool use, and cost",
-      "capabilities": {
-        "protocol": "google",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 65536,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "video",
-        "audio",
-        "pdf"
-      ],
-      "reasoning_efforts": [
-        "minimal",
-        "low",
-        "medium",
-        "high"
-      ],
-      "cost": {
-        "input": 1.5,
-        "output": 9,
-        "cache_read": 0.15,
-        "input_audio": 1.5
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
       "id": "gemini-3.5-flash-lite",
       "name": "Gemini 3.5 Flash Lite",
       "provider": "google",
@@ -1202,7 +934,8 @@
       "cost": {
         "input": 0.3,
         "output": 2.5,
-        "cache_read": 0.03
+        "cache_read": 0.03,
+        "input_audio": 0.3
       },
       "verification": {
         "state": "catalog",
@@ -1233,44 +966,6 @@
       ],
       "reasoning_efforts": [
         "minimal",
-        "low",
-        "medium",
-        "high"
-      ],
-      "cost": {
-        "input": 0.75,
-        "output": 3.75,
-        "cache_read": 0.075,
-        "input_audio": 0.75
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gemini-3.7-flash",
-      "name": "Gemini 3.7 Flash",
-      "provider": "google",
-      "description": "High-efficiency Gemini model for agentic workflows, coding, and multimodal reasoning",
-      "capabilities": {
-        "protocol": "google",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 65536,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "video",
-        "audio",
-        "pdf"
-      ],
-      "reasoning_efforts": [
         "low",
         "medium",
         "high"
@@ -1325,44 +1020,6 @@
       }
     },
     {
-      "id": "gemini-4-argon",
-      "name": "Gemini 4 Argon",
-      "provider": "google",
-      "description": "Google's flagship reasoning model for complex software engineering, deep math and science, and long-horizon autonomous…",
-      "capabilities": {
-        "protocol": "google",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 32768,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "video",
-        "audio",
-        "pdf"
-      ],
-      "reasoning_efforts": [
-        "low",
-        "medium",
-        "high"
-      ],
-      "cost": {
-        "input": 2,
-        "output": 10,
-        "cache_read": 0.1,
-        "input_audio": 2
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
       "id": "gemini-4-carbon",
       "name": "Gemini 4 Carbon",
       "provider": "google",
@@ -1390,10 +1047,10 @@
         "high"
       ],
       "cost": {
-        "input": 2,
-        "output": 10,
-        "cache_read": 0.1,
-        "input_audio": 2
+        "input": 4,
+        "output": 20,
+        "cache_read": 0.2,
+        "input_audio": 4
       },
       "verification": {
         "state": "catalog",
@@ -1440,10 +1097,49 @@
       }
     },
     {
+      "id": "gemini-4-neon",
+      "name": "Gemini 4 Neon",
+      "provider": "google",
+      "description": "Google's Gemini 4 model for fast, frontier-level coding, knowledge work and science workflows, with four thinking…",
+      "capabilities": {
+        "protocol": "google",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "input_modalities": [
+        "text",
+        "image",
+        "video",
+        "audio",
+        "pdf"
+      ],
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "cost": {
+        "input": 3,
+        "output": 15,
+        "cache_read": 0.15,
+        "input_audio": 3
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "models.dev"
+      }
+    },
+    {
       "id": "gemini-flash-latest",
       "name": "Gemini Flash Latest",
       "provider": "google",
-      "description": "High-efficiency Gemini model for agentic workflows, coding, and multimodal reasoning",
+      "description": "Google's most intelligent Flash model, engineered for long-horizon software engineering, autonomous agents, and…",
       "capabilities": {
         "protocol": "google",
         "tools": true,
@@ -1508,7 +1204,8 @@
       "cost": {
         "input": 0.3,
         "output": 2.5,
-        "cache_read": 0.03
+        "cache_read": 0.03,
+        "input_audio": 0.3
       },
       "verification": {
         "state": "catalog",
@@ -1618,487 +1315,6 @@
       }
     },
     {
-      "id": "gpt-4.1",
-      "name": "GPT-4.1",
-      "provider": "openai",
-      "description": "Long-lived GPT workhorse for coding, instruction following, and production apps",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 1047576,
-        "output_tokens": 32768,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "pdf"
-      ],
-      "reasoning_efforts": [],
-      "cost": {
-        "input": 2,
-        "output": 8,
-        "cache_read": 0.5
-      },
-      "request_modes": {
-        "fast": {
-          "input": 3.5,
-          "output": 14,
-          "cache_read": 0.875,
-          "trigger": {
-            "body": {
-              "service_tier": "priority"
-            }
-          }
-        }
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gpt-4.1-mini",
-      "name": "GPT-4.1 mini",
-      "provider": "openai",
-      "description": "Affordable GPT-4.1 lane for fast coding help and structured extraction",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 1047576,
-        "output_tokens": 32768,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "pdf"
-      ],
-      "reasoning_efforts": [],
-      "cost": {
-        "input": 0.4,
-        "output": 1.6,
-        "cache_read": 0.1
-      },
-      "request_modes": {
-        "fast": {
-          "input": 0.7,
-          "output": 2.8,
-          "cache_read": 0.175,
-          "trigger": {
-            "body": {
-              "service_tier": "priority"
-            }
-          }
-        }
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gpt-4o",
-      "name": "GPT-4o",
-      "provider": "openai",
-      "description": "Omni-era GPT for multimodal chat, practical coding, and general assistants",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 128000,
-        "output_tokens": 16384,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "pdf"
-      ],
-      "reasoning_efforts": [],
-      "cost": {
-        "input": 2.5,
-        "output": 10,
-        "cache_read": 1.25
-      },
-      "request_modes": {
-        "fast": {
-          "input": 4.25,
-          "output": 17,
-          "cache_read": 2.125,
-          "trigger": {
-            "body": {
-              "service_tier": "priority"
-            }
-          }
-        }
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gpt-4o-2024-08-06",
-      "name": "GPT-4o (2024-08-06)",
-      "provider": "openai",
-      "description": "GPT model for general reasoning, writing, coding, and tool-assisted tasks",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 128000,
-        "output_tokens": 16384,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "reasoning_efforts": [],
-      "cost": {
-        "input": 2.5,
-        "output": 10,
-        "cache_read": 1.25
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gpt-4o-2024-11-20",
-      "name": "GPT-4o (2024-11-20)",
-      "provider": "openai",
-      "description": "GPT model for general reasoning, writing, coding, and tool-assisted tasks",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 128000,
-        "output_tokens": 16384,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "reasoning_efforts": [],
-      "cost": {
-        "input": 2.5,
-        "output": 10,
-        "cache_read": 1.25
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gpt-4o-mini",
-      "name": "GPT-4o mini",
-      "provider": "openai",
-      "description": "Small omni GPT for cheap multimodal assistance and production-scale traffic",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 128000,
-        "output_tokens": 16384,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "pdf"
-      ],
-      "reasoning_efforts": [],
-      "cost": {
-        "input": 0.15,
-        "output": 0.6,
-        "cache_read": 0.075
-      },
-      "request_modes": {
-        "fast": {
-          "input": 0.25,
-          "output": 1,
-          "cache_read": 0.125,
-          "trigger": {
-            "body": {
-              "service_tier": "priority"
-            }
-          }
-        }
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gpt-5",
-      "name": "GPT-5",
-      "provider": "openai",
-      "description": "Original GPT-5 workhorse for reasoning, coding, writing, and tool workflows",
-      "capabilities": {
-        "protocol": "openai-responses",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 400000,
-        "output_tokens": 128000,
-        "temperature": false
-      },
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "reasoning_efforts": [
-        "minimal",
-        "low",
-        "medium",
-        "high"
-      ],
-      "cost": {
-        "input": 1.25,
-        "output": 10,
-        "cache_read": 0.125
-      },
-      "request_modes": {
-        "fast": {
-          "input": 2.5,
-          "output": 20,
-          "cache_read": 0.25,
-          "trigger": {
-            "body": {
-              "service_tier": "priority"
-            }
-          }
-        },
-        "flex": {
-          "input": 0.625,
-          "output": 5,
-          "cache_read": 0.0625,
-          "trigger": {
-            "body": {
-              "service_tier": "flex"
-            }
-          }
-        }
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gpt-5-mini",
-      "name": "GPT-5 Mini",
-      "provider": "openai",
-      "description": "Small GPT-5 for responsive agents, coding help, and everyday automation",
-      "capabilities": {
-        "protocol": "openai-responses",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 400000,
-        "output_tokens": 128000,
-        "temperature": false
-      },
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "reasoning_efforts": [
-        "minimal",
-        "low",
-        "medium",
-        "high"
-      ],
-      "cost": {
-        "input": 0.25,
-        "output": 2,
-        "cache_read": 0.025
-      },
-      "request_modes": {
-        "fast": {
-          "input": 0.45,
-          "output": 3.6,
-          "cache_read": 0.045,
-          "trigger": {
-            "body": {
-              "service_tier": "priority"
-            }
-          }
-        },
-        "flex": {
-          "input": 0.125,
-          "output": 1,
-          "cache_read": 0.0125,
-          "trigger": {
-            "body": {
-              "service_tier": "flex"
-            }
-          }
-        }
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gpt-5-nano",
-      "name": "GPT-5 Nano",
-      "provider": "openai",
-      "description": "Tiny GPT-5 lane for routing, extraction, classification, and bulk jobs",
-      "capabilities": {
-        "protocol": "openai-responses",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 400000,
-        "output_tokens": 128000,
-        "temperature": false
-      },
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "reasoning_efforts": [
-        "minimal",
-        "low",
-        "medium",
-        "high"
-      ],
-      "cost": {
-        "input": 0.05,
-        "output": 0.4,
-        "cache_read": 0.005
-      },
-      "request_modes": {
-        "flex": {
-          "input": 0.025,
-          "output": 0.2,
-          "cache_read": 0.0025,
-          "trigger": {
-            "body": {
-              "service_tier": "flex"
-            }
-          }
-        }
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gpt-5-pro",
-      "name": "GPT-5 Pro",
-      "provider": "openai",
-      "description": "Higher-accuracy GPT-5 tier for tough analysis, coding reviews, and planning",
-      "capabilities": {
-        "protocol": "openai-responses",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 400000,
-        "output_tokens": 272000,
-        "temperature": false
-      },
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "reasoning_efforts": [
-        "high"
-      ],
-      "cost": {
-        "input": 15,
-        "output": 120
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gpt-5.1",
-      "name": "GPT-5.1",
-      "provider": "openai",
-      "description": "Sharper GPT-5 generation for coding, product work, and tool-assisted tasks",
-      "capabilities": {
-        "protocol": "openai-responses",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 400000,
-        "output_tokens": 128000,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "reasoning_efforts": [
-        "none",
-        "low",
-        "medium",
-        "high"
-      ],
-      "cost": {
-        "input": 1.25,
-        "output": 10,
-        "cache_read": 0.125
-      },
-      "request_modes": {
-        "fast": {
-          "input": 2.5,
-          "output": 20,
-          "cache_read": 0.25,
-          "trigger": {
-            "body": {
-              "service_tier": "priority"
-            }
-          }
-        },
-        "flex": {
-          "input": 0.625,
-          "output": 5,
-          "cache_read": 0.0625,
-          "trigger": {
-            "body": {
-              "service_tier": "flex"
-            }
-          }
-        }
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
       "id": "gpt-5.2",
       "name": "GPT-5.2",
       "provider": "openai",
@@ -2183,92 +1399,6 @@
       "cost": {
         "input": 21,
         "output": 168
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gpt-5.3-codex",
-      "name": "GPT-5.3 Codex",
-      "provider": "openai",
-      "description": "Coding-optimized GPT model for repository edits, reviews, and agentic software work",
-      "capabilities": {
-        "protocol": "openai-responses",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 400000,
-        "output_tokens": 128000,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "pdf"
-      ],
-      "reasoning_efforts": [
-        "none",
-        "low",
-        "medium",
-        "high",
-        "xhigh"
-      ],
-      "cost": {
-        "input": 1.75,
-        "output": 14,
-        "cache_read": 0.175
-      },
-      "request_modes": {
-        "fast": {
-          "input": 3.5,
-          "output": 28,
-          "cache_read": 0.35,
-          "trigger": {
-            "body": {
-              "service_tier": "priority"
-            }
-          }
-        }
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gpt-5.3-codex-spark",
-      "name": "GPT-5.3 Codex Spark",
-      "provider": "openai",
-      "description": "Coding-optimized GPT model for repository edits, reviews, and agentic software work",
-      "capabilities": {
-        "protocol": "openai-responses",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 128000,
-        "output_tokens": 32000,
-        "temperature": false
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "pdf"
-      ],
-      "reasoning_efforts": [
-        "none",
-        "low",
-        "medium",
-        "high",
-        "xhigh"
-      ],
-      "cost": {
-        "input": 1.75,
-        "output": 14,
-        "cache_read": 0.175
       },
       "verification": {
         "state": "catalog",
@@ -2385,54 +1515,6 @@
           "input": 0.375,
           "output": 2.25,
           "cache_read": 0.0375,
-          "trigger": {
-            "body": {
-              "service_tier": "flex"
-            }
-          }
-        }
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gpt-5.4-nano",
-      "name": "GPT-5.4 nano",
-      "provider": "openai",
-      "description": "Cheapest GPT-5.4 lane for simple routing, extraction, and bulk automation",
-      "capabilities": {
-        "protocol": "openai-responses",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 400000,
-        "output_tokens": 128000,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "reasoning_efforts": [
-        "none",
-        "low",
-        "medium",
-        "high",
-        "xhigh"
-      ],
-      "cost": {
-        "input": 0.2,
-        "output": 1.25,
-        "cache_read": 0.02
-      },
-      "request_modes": {
-        "flex": {
-          "input": 0.1,
-          "output": 0.625,
-          "cache_read": 0.01,
           "trigger": {
             "body": {
               "service_tier": "flex"
@@ -2613,23 +1695,23 @@
         "max"
       ],
       "cost": {
-        "input": 4,
-        "output": 20,
-        "cache_read": 0.4,
-        "cache_write": 5,
+        "input": 5,
+        "output": 30,
+        "cache_read": 0.5,
+        "cache_write": 6.25,
         "above_200k": {
-          "input": 8,
-          "output": 30,
-          "cache_read": 0.8,
-          "cache_write": 10
+          "input": 10,
+          "output": 45,
+          "cache_read": 1,
+          "cache_write": 12.5
         }
       },
       "request_modes": {
         "fast": {
-          "input": 8,
-          "output": 40,
-          "cache_read": 0.8,
-          "cache_write": 10,
+          "input": 10,
+          "output": 60,
+          "cache_read": 1,
+          "cache_write": 12.5,
           "trigger": {
             "body": {
               "service_tier": "priority"
@@ -2740,23 +1822,23 @@
         "max"
       ],
       "cost": {
-        "input": 4,
-        "output": 20,
-        "cache_read": 0.4,
-        "cache_write": 5,
+        "input": 5,
+        "output": 30,
+        "cache_read": 0.5,
+        "cache_write": 6.25,
         "above_200k": {
-          "input": 8,
-          "output": 30,
-          "cache_read": 0.8,
-          "cache_write": 10
+          "input": 10,
+          "output": 45,
+          "cache_read": 1,
+          "cache_write": 12.5
         }
       },
       "request_modes": {
         "fast": {
-          "input": 8,
-          "output": 40,
-          "cache_read": 0.8,
-          "cache_write": 10,
+          "input": 10,
+          "output": 60,
+          "cache_read": 1,
+          "cache_write": 12.5,
           "trigger": {
             "body": {
               "service_tier": "priority"
@@ -2764,10 +1846,10 @@
           }
         },
         "flex": {
-          "input": 2,
-          "output": 10,
-          "cache_read": 0.2,
-          "cache_write": 2.5,
+          "input": 2.5,
+          "output": 15,
+          "cache_read": 0.25,
+          "cache_write": 3.125,
           "trigger": {
             "body": {
               "service_tier": "flex"
@@ -2929,6 +2011,60 @@
       }
     },
     {
+      "id": "gpt-6-astra-healthcare",
+      "name": "GPT-6 Astra Healthcare",
+      "provider": "openai",
+      "description": "GPT-6 Astra paired with a harness tailored to clinical questions; its web search uses a dedicated index of medical…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1050000,
+        "output_tokens": 128000,
+        "temperature": false
+      },
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "cost": {
+        "input": 10,
+        "output": 50,
+        "cache_read": 1,
+        "above_200k": {
+          "input": 20,
+          "output": 75,
+          "cache_read": 2
+        }
+      },
+      "request_modes": {
+        "fast": {
+          "input": 20,
+          "output": 100,
+          "cache_read": 2,
+          "trigger": {
+            "body": {
+              "service_tier": "priority"
+            }
+          }
+        }
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "models.dev"
+      }
+    },
+    {
       "id": "gpt-6-luna",
       "name": "GPT-6 Luna",
       "provider": "openai",
@@ -2988,6 +2124,64 @@
           "trigger": {
             "body": {
               "service_tier": "flex"
+            }
+          }
+        }
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "models.dev"
+      }
+    },
+    {
+      "id": "gpt-6-luna-healthcare",
+      "name": "GPT-6 Luna Healthcare",
+      "provider": "openai",
+      "description": "GPT-6 Luna paired with a harness tailored to clinical questions; its web search uses a dedicated index of medical…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1050000,
+        "output_tokens": 128000,
+        "temperature": true
+      },
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "reasoning_efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "cost": {
+        "input": 0.1,
+        "output": 0.5,
+        "cache_read": 0.01,
+        "cache_write": 0.125,
+        "above_200k": {
+          "input": 0.2,
+          "output": 0.75,
+          "cache_read": 0.02,
+          "cache_write": 0.25
+        }
+      },
+      "request_modes": {
+        "fast": {
+          "input": 0.2,
+          "output": 1,
+          "cache_read": 0.02,
+          "cache_write": 0.25,
+          "trigger": {
+            "body": {
+              "service_tier": "priority"
             }
           }
         }
@@ -3146,6 +2340,60 @@
       }
     },
     {
+      "id": "gpt-6.1-sol-healthcare",
+      "name": "GPT-6.1 Sol Healthcare",
+      "provider": "openai",
+      "description": "GPT-6.1 Sol paired with a harness tailored to clinical questions; its web search uses a dedicated index of medical…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1050000,
+        "output_tokens": 128000,
+        "temperature": false
+      },
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "cost": {
+        "input": 2,
+        "output": 10,
+        "cache_read": 0.1,
+        "above_200k": {
+          "input": 4,
+          "output": 15,
+          "cache_read": 0.2
+        }
+      },
+      "request_modes": {
+        "fast": {
+          "input": 4,
+          "output": 20,
+          "cache_read": 0.2,
+          "trigger": {
+            "body": {
+              "service_tier": "priority"
+            }
+          }
+        }
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "models.dev"
+      }
+    },
+    {
       "id": "gpt-6.1-terra",
       "name": "GPT-6.1 Terra",
       "provider": "openai",
@@ -3215,10 +2463,125 @@
       }
     },
     {
+      "id": "gpt-6.1-terra-healthcare",
+      "name": "GPT-6.1 Terra Healthcare",
+      "provider": "openai",
+      "description": "GPT-6.1 Terra paired with a harness tailored to clinical questions; its web search uses a dedicated index of medical…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1050000,
+        "output_tokens": 128000,
+        "temperature": true
+      },
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "reasoning_efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "cost": {
+        "input": 1,
+        "output": 5,
+        "cache_read": 0.05,
+        "cache_write": 1.25,
+        "above_200k": {
+          "input": 2,
+          "output": 7.5,
+          "cache_read": 0.1,
+          "cache_write": 2.5
+        }
+      },
+      "request_modes": {
+        "fast": {
+          "input": 2,
+          "output": 10,
+          "cache_read": 0.1,
+          "cache_write": 2.5,
+          "trigger": {
+            "body": {
+              "service_tier": "priority"
+            }
+          }
+        }
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "models.dev"
+      }
+    },
+    {
       "id": "gpt-6.2-astra",
       "name": "GPT-6.2 Astra",
       "provider": "openai",
       "description": "A frontier reasoning model for coding, computer use, and professional work such as slides, spreadsheets, and documents.",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1050000,
+        "output_tokens": 128000,
+        "temperature": false
+      },
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf"
+      ],
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "cost": {
+        "input": 8,
+        "output": 40,
+        "cache_read": 0.4,
+        "cache_write": 10,
+        "above_200k": {
+          "input": 16,
+          "output": 60,
+          "cache_read": 0.8,
+          "cache_write": 20
+        }
+      },
+      "request_modes": {
+        "fast": {
+          "input": 16,
+          "output": 80,
+          "cache_read": 0.8,
+          "cache_write": 20,
+          "trigger": {
+            "body": {
+              "service_tier": "priority"
+            }
+          }
+        }
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "models.dev"
+      }
+    },
+    {
+      "id": "gpt-6.2-astra-healthcare",
+      "name": "GPT-6.2 Astra Healthcare",
+      "provider": "openai",
+      "description": "GPT-6.2 Astra paired with a harness tailored to clinical questions; its web search uses a dedicated index of medical…",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
@@ -3329,139 +2692,18 @@
       }
     },
     {
-      "id": "gpt-daybreak-blue-latest",
-      "name": "Daybreak Blue",
+      "id": "gpt-6.2-sol-healthcare",
+      "name": "GPT-6.2 Sol Healthcare",
       "provider": "openai",
-      "description": "Alias for flagship general-purpose models with safeguards for defensive cybersecurity work",
-      "capabilities": {
-        "protocol": "openai-responses",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1050000,
-        "output_tokens": 128000,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "pdf"
-      ],
-      "reasoning_efforts": [
-        "none",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "cost": {
-        "input": 4,
-        "output": 20,
-        "cache_read": 0.4,
-        "cache_write": 5,
-        "above_200k": {
-          "input": 8,
-          "output": 30,
-          "cache_read": 0.8,
-          "cache_write": 10
-        }
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gpt-daybreak-red-latest",
-      "name": "Daybreak Red",
-      "provider": "openai",
-      "description": "Alias for advanced cybersecurity models for authorized vulnerability research and security testing",
-      "capabilities": {
-        "protocol": "openai-responses",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 400000,
-        "output_tokens": 128000,
-        "temperature": false
-      },
-      "input_modalities": [
-        "text",
-        "image"
-      ],
-      "reasoning_efforts": [
-        "none",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max"
-      ],
-      "cost": {
-        "input": 12.5,
-        "output": 75,
-        "cache_read": 1.25,
-        "cache_write": 15.625
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "gpt-realtime-2.1",
-      "name": "GPT-Realtime-2.1",
-      "provider": "openai",
-      "description": "Realtime speech-to-speech model with configurable reasoning, tool use, and robust voice-agent behavior",
+      "description": "GPT-6.2 Sol paired with a harness tailored to clinical questions; its web search uses a dedicated index of medical…",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
         "vision": true,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 128000,
-        "output_tokens": 32000,
-        "temperature": false
-      },
-      "input_modalities": [
-        "text",
-        "audio",
-        "image"
-      ],
-      "reasoning_efforts": [
-        "minimal",
-        "low",
-        "medium",
-        "high",
-        "xhigh"
-      ],
-      "cost": {
-        "input": 4,
-        "output": 24,
-        "cache_read": 0.4,
-        "input_audio": 32
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
-    {
-      "id": "o3",
-      "name": "o3",
-      "provider": "openai",
-      "description": "Deliberate o-series reasoner for hard math, coding, and multi-step analysis",
-      "capabilities": {
-        "protocol": "openai-responses",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 200000,
-        "output_tokens": 100000,
+        "context_tokens": 1050000,
+        "output_tokens": 128000,
         "temperature": false
       },
       "input_modalities": [
@@ -3472,31 +2714,31 @@
       "reasoning_efforts": [
         "low",
         "medium",
-        "high"
+        "high",
+        "xhigh",
+        "max"
       ],
       "cost": {
         "input": 2,
-        "output": 8,
-        "cache_read": 0.5
+        "output": 10,
+        "cache_read": 0.1,
+        "cache_write": 2.5,
+        "above_200k": {
+          "input": 4,
+          "output": 15,
+          "cache_read": 0.2,
+          "cache_write": 5
+        }
       },
       "request_modes": {
         "fast": {
-          "input": 3.5,
-          "output": 14,
-          "cache_read": 0.875,
+          "input": 4,
+          "output": 20,
+          "cache_read": 0.2,
+          "cache_write": 5,
           "trigger": {
             "body": {
               "service_tier": "priority"
-            }
-          }
-        },
-        "flex": {
-          "input": 1,
-          "output": 4,
-          "cache_read": 0.25,
-          "trigger": {
-            "body": {
-              "service_tier": "flex"
             }
           }
         }
@@ -3507,32 +2749,116 @@
       }
     },
     {
-      "id": "o3-pro",
-      "name": "o3-pro",
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
       "provider": "openai",
-      "description": "High-effort o3 tier for difficult technical reasoning and careful answers",
+      "description": "OpenAI's flagship reasoning model for complex coding, visual design, research and professional work, with native audio…",
       "capabilities": {
-        "protocol": "openai-responses",
+        "protocol": "openai-chat",
         "tools": true,
         "vision": true,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 200000,
-        "output_tokens": 100000,
+        "context_tokens": 1050000,
+        "output_tokens": 128000,
         "temperature": false
       },
       "input_modalities": [
         "text",
-        "image"
+        "image",
+        "pdf",
+        "audio"
       ],
       "reasoning_efforts": [
         "low",
         "medium",
-        "high"
+        "high",
+        "xhigh",
+        "max"
       ],
       "cost": {
-        "input": 20,
-        "output": 80
+        "input": 8,
+        "output": 40,
+        "cache_read": 0.4,
+        "cache_write": 10,
+        "input_audio": 8,
+        "above_200k": {
+          "input": 16,
+          "output": 60,
+          "cache_read": 0.8,
+          "cache_write": 20
+        }
+      },
+      "request_modes": {
+        "fast": {
+          "input": 16,
+          "output": 80,
+          "cache_read": 0.8,
+          "cache_write": 20,
+          "trigger": {
+            "body": {
+              "service_tier": "priority"
+            }
+          }
+        }
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "models.dev"
+      }
+    },
+    {
+      "id": "gpt-6.3-astra-healthcare",
+      "name": "GPT-6.3 Astra Healthcare",
+      "provider": "openai",
+      "description": "GPT-6.3 Astra paired with a harness tailored to clinical questions; its web search uses a dedicated index of medical…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1050000,
+        "output_tokens": 128000,
+        "temperature": false
+      },
+      "input_modalities": [
+        "text",
+        "image",
+        "pdf",
+        "audio"
+      ],
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "cost": {
+        "input": 8,
+        "output": 40,
+        "cache_read": 0.4,
+        "cache_write": 10,
+        "above_200k": {
+          "input": 16,
+          "output": 60,
+          "cache_read": 0.8,
+          "cache_write": 20
+        }
+      },
+      "request_modes": {
+        "fast": {
+          "input": 16,
+          "output": 80,
+          "cache_read": 0.8,
+          "cache_write": 20,
+          "trigger": {
+            "body": {
+              "service_tier": "priority"
+            }
+          }
+        }
       },
       "verification": {
         "state": "catalog",
@@ -3658,9 +2984,33 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.036,
-        "output": 0.5,
-        "cache_read": 0.01
+        "input": 0.1,
+        "output": 0.4,
+        "cache_read": 0.002
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "~deepseek/deepseek-flash-latest:tee",
+      "name": "DeepSeek: DeepSeek Flash Latest (TEE)",
+      "provider": "openrouter",
+      "description": "This model always redirects to the latest model in the DeepSeek Flash family.",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "temperature": false
+      },
+      "cost": {
+        "input": 0.3,
+        "output": 1.2,
+        "cache_read": 0.006
       },
       "verification": {
         "state": "catalog",
@@ -3683,9 +3033,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.0999,
-        "output": 8,
-        "cache_read": 0.0999
+        "input": 0.55,
+        "output": 2,
+        "cache_read": 0.3
       },
       "verification": {
         "state": "catalog",
@@ -3704,12 +3054,38 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
+        "output_tokens": 384000,
         "temperature": true
       },
       "cost": {
-        "input": 0.0434,
-        "output": 0.3,
-        "cache_read": 0.035
+        "input": 0.06,
+        "output": 0.18,
+        "cache_read": 0.015
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "~google/gemini-carbon-latest",
+      "name": "Google: Gemini Carbon Latest",
+      "provider": "openrouter",
+      "description": "This model always redirects to the latest model in the Gemini Carbon family.",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "temperature": true
+      },
+      "cost": {
+        "input": 4,
+        "output": 20,
+        "cache_read": 0.2,
+        "cache_write": 0.375
       },
       "verification": {
         "state": "catalog",
@@ -3742,6 +3118,56 @@
       }
     },
     {
+      "id": "~google/gemini-hydrogen-latest",
+      "name": "Google: Gemini Hydrogen Latest",
+      "provider": "openrouter",
+      "description": "This model always redirects to the latest model in the Gemini Hydrogen family.",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "temperature": true
+      },
+      "cost": {
+        "input": 1.5,
+        "output": 7.5,
+        "cache_read": 0.075,
+        "cache_write": 0.083333
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "~google/gemini-neon-latest",
+      "name": "Google: Gemini Neon Latest",
+      "provider": "openrouter",
+      "description": "This model always redirects to the latest model in the Gemini Neon family.",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "temperature": true
+      },
+      "cost": {
+        "input": 3,
+        "output": 15,
+        "cache_read": 0.15,
+        "cache_write": 0.083333
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "~google/gemini-pro-latest",
       "name": "Google: Gemini Pro Latest",
       "provider": "openrouter",
@@ -3756,10 +3182,10 @@
         "temperature": true
       },
       "cost": {
-        "input": 2,
-        "output": 10,
-        "cache_read": 0.1,
-        "cache_write": 0.1875
+        "input": 4,
+        "output": 20,
+        "cache_read": 0.2,
+        "cache_write": 0.375
       },
       "verification": {
         "state": "catalog",
@@ -3781,8 +3207,32 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.1824,
-        "output": 11.0055,
+        "input": 1.5,
+        "output": 7.5,
+        "cache_read": 0.15
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "~moonshotai/kimi-pro-latest",
+      "name": "MoonshotAI: Kimi Pro Latest",
+      "provider": "openrouter",
+      "description": "This model always redirects to the latest model in the Kimi Pro family.",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.21,
+        "output": 8.1,
         "cache_read": 0.18
       },
       "verification": {
@@ -3920,24 +3370,22 @@
       }
     },
     {
-      "id": "~unbiased/pareto-latest",
-      "name": "Pareto Latest",
+      "id": "~recursive/flint-latest:free",
+      "name": "Recursive: Flint Latest (free)",
       "provider": "openrouter",
-      "description": "This model always redirects to the latest model in the Pareto family.",
+      "description": "This model always redirects to the latest model in the Flint family.",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
-        "vision": true,
-        "reasoning": false,
+        "vision": false,
+        "reasoning": true,
         "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 131072,
+        "context_tokens": 262144,
         "temperature": true
       },
       "cost": {
-        "input": 0.8,
-        "output": 3.2,
-        "cache_read": 0.03
+        "input": 0,
+        "output": 0
       },
       "verification": {
         "state": "catalog",
@@ -3961,8 +3409,7 @@
       "cost": {
         "input": 2,
         "output": 6,
-        "cache_read": 0.5,
-        "cache_write": 0
+        "cache_read": 0.5
       },
       "verification": {
         "state": "catalog",
@@ -3981,13 +3428,36 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
-        "output_tokens": 131072,
         "temperature": true
       },
       "cost": {
-        "input": 0.0399,
-        "output": 0.0784,
-        "cache_read": 0.03
+        "input": 0.042,
+        "output": 0.184,
+        "cache_read": 0.041
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "~z-ai/glm-flash-latest:tee",
+      "name": "Z.ai: GLM Flash Latest (TEE)",
+      "provider": "openrouter",
+      "description": "This model always redirects to the latest model in the GLM Flash family.",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.08,
+        "output": 0.5,
+        "cache_read": 0.012
       },
       "verification": {
         "state": "catalog",
@@ -4002,6 +3472,30 @@
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "temperature": true
+      },
+      "cost": {
+        "input": 1.4,
+        "output": 4.4,
+        "cache_read": 0.26
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "~z-ai/glm-latest:free",
+      "name": "Z.ai: GLM Latest (free)",
+      "provider": "openrouter",
+      "description": "This model always redirects to the latest GLM model from Z.ai.",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
         "vision": false,
         "reasoning": true,
         "streaming": true,
@@ -4009,9 +3503,8 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.0699,
-        "output": 1.4,
-        "cache_read": 0.0689
+        "input": 0,
+        "output": 0
       },
       "verification": {
         "state": "catalog",
@@ -4167,6 +3660,56 @@
       }
     },
     {
+      "id": "amazon/ergo-1.0",
+      "name": "Amazon Ergo",
+      "provider": "openrouter",
+      "description": "Amazon Ergo is an open-weight agentic reasoning model built for enterprise agent and software development work. It is…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": false,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "output_tokens": 131072,
+        "temperature": true
+      },
+      "cost": {
+        "input": 1,
+        "output": 3,
+        "cache_read": 0.03
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "amazon/ergo-1.0:tee",
+      "name": "Amazon Ergo (TEE)",
+      "provider": "openrouter",
+      "description": "Amazon Ergo is an open-weight agentic reasoning model built for enterprise agent and software development work. It is…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": false,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "output_tokens": 131072,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.6375,
+        "output": 1.9875,
+        "cache_read": 0.021356
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "amazon/nova-2-lite-v1",
       "name": "Amazon: Nova 2 Lite",
       "provider": "openrouter",
@@ -4182,8 +3725,8 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.3,
-        "output": 2.5
+        "input": 0.33,
+        "output": 2.75
       },
       "verification": {
         "state": "catalog",
@@ -4239,32 +3782,6 @@
       }
     },
     {
-      "id": "amazon/nova-premier-v1",
-      "name": "Amazon: Nova Premier 1.0",
-      "provider": "openrouter",
-      "description": "Amazon Nova Premier is the most capable of Amazon’s multimodal models for complex reasoning tasks and for use as the…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 1000000,
-        "output_tokens": 32000,
-        "temperature": true
-      },
-      "cost": {
-        "input": 2.5,
-        "output": 12.5,
-        "cache_read": 0.625
-      },
-      "status": "deprecated",
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "amazon/nova-pro-v1",
       "name": "Amazon: Nova Pro 1.0",
       "provider": "openrouter",
@@ -4282,31 +3799,6 @@
       "cost": {
         "input": 0.8,
         "output": 3.2
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "anthracite-org/magnum-v4-72b",
-      "name": "Magnum v4 72B",
-      "provider": "openrouter",
-      "description": "This is a series of models designed to replicate the prose quality of the Claude 3 models, specifically…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": false,
-        "vision": false,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 32768,
-        "output_tokens": 4096,
-        "temperature": true
-      },
-      "cost": {
-        "input": 2.5,
-        "output": 5,
-        "cache_read": 2.5
       },
       "verification": {
         "state": "catalog",
@@ -4437,6 +3929,84 @@
         "output": 0.5,
         "cache_read": 0.01,
         "cache_write": 0.125
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "anthropic/claude-mythos-5",
+      "name": "Anthropic: Claude Mythos 5",
+      "provider": "openrouter",
+      "description": "Claude Mythos 5 is the same model as Claude Fable 5, offered by Anthropic to organizations verified through its…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1000000,
+        "output_tokens": 128000,
+        "temperature": false
+      },
+      "cost": {
+        "input": 10,
+        "output": 50,
+        "cache_read": 1,
+        "cache_write": 12.5
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "anthropic/claude-mythos-5.1",
+      "name": "Anthropic: Claude Mythos 5.1",
+      "provider": "openrouter",
+      "description": "Claude Mythos 5.1 is the same model as Claude Fable 5.1, offered by Anthropic to organizations verified through its…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1000000,
+        "output_tokens": 128000,
+        "temperature": false
+      },
+      "cost": {
+        "input": 10,
+        "output": 50,
+        "cache_read": 0.25,
+        "cache_write": 12.5
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "anthropic/claude-mythos-5.2",
+      "name": "Anthropic: Claude Mythos 5.2",
+      "provider": "openrouter",
+      "description": "Claude Mythos 5.2 is the same model as Claude Fable 5.2, offered by Anthropic to organizations verified through its…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1000000,
+        "output_tokens": 128000,
+        "temperature": false
+      },
+      "cost": {
+        "input": 8,
+        "output": 40,
+        "cache_read": 0.2,
+        "cache_write": 10
       },
       "verification": {
         "state": "catalog",
@@ -4730,8 +4300,8 @@
       }
     },
     {
-      "id": "baidu/ernie-5.5-flash-preview:free",
-      "name": "Baidu: ERNIE-5.5-Flash-Preview (free)",
+      "id": "baidu/ernie-5.5-flash-preview",
+      "name": "Baidu: ERNIE-5.5-Flash-Preview",
       "provider": "openrouter",
       "description": "ERNIE 5.5 Flash Preview is the latest foundation model in the ERNIE family, with comprehensive improvements in coding,…",
       "capabilities": {
@@ -4744,8 +4314,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0,
-        "output": 0
+        "input": 0.28,
+        "output": 1.13,
+        "cache_read": 0.028
       },
       "verification": {
         "state": "catalog",
@@ -5019,30 +4590,6 @@
       }
     },
     {
-      "id": "cohere/north-mini-code:free",
-      "name": "Cohere: North Mini Code (free)",
-      "provider": "openrouter",
-      "description": "North Mini Code is Cohere's first agentic coding model and the debut of its North family. A sparse mixture-of-experts…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 256000,
-        "output_tokens": 64000,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0,
-        "output": 0
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "deepseek/deepseek-chat",
       "name": "DeepSeek: DeepSeek V3",
       "provider": "openrouter",
@@ -5054,12 +4601,12 @@
         "reasoning": false,
         "streaming": true,
         "context_tokens": 163840,
-        "output_tokens": 16000,
+        "output_tokens": 16384,
         "temperature": true
       },
       "cost": {
-        "input": 0.2574,
-        "output": 1.0287
+        "input": 0.32,
+        "output": 0.89
       },
       "verification": {
         "state": "catalog",
@@ -5081,9 +4628,8 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.29,
-        "output": 1.14,
-        "cache_read": 0.11
+        "input": 0.25,
+        "output": 1
       },
       "verification": {
         "state": "catalog",
@@ -5174,12 +4720,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 163840,
+        "output_tokens": 65536,
         "temperature": true
       },
       "cost": {
-        "input": 0.26,
-        "output": 0.38,
-        "cache_read": 0.13
+        "input": 0.28,
+        "output": 0.42,
+        "cache_read": 0.028
       },
       "verification": {
         "state": "catalog",
@@ -5272,13 +4819,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
-        "output_tokens": 393216,
+        "output_tokens": 262144,
         "temperature": true
       },
       "cost": {
-        "input": 0.44,
-        "output": 1.32,
-        "cache_read": 0.014
+        "input": 0.2156,
+        "output": 0.6468,
+        "cache_read": 0.00686
       },
       "status": "deprecated",
       "verification": {
@@ -5302,9 +4849,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.9,
-        "output": 1.5,
-        "cache_read": 0.25
+        "input": 0.70825,
+        "output": 1.5013,
+        "cache_read": 0.3
       },
       "verification": {
         "state": "catalog",
@@ -5323,12 +4870,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
+        "output_tokens": 393216,
         "temperature": true
       },
       "cost": {
-        "input": 0.111,
-        "output": 4.44,
-        "cache_read": 0.097
+        "input": 0.55,
+        "output": 2,
+        "cache_read": 0.3
       },
       "verification": {
         "state": "catalog",
@@ -5350,8 +4898,8 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.051,
-        "output": 0.567,
+        "input": 0.05,
+        "output": 0.48,
         "cache_read": 0.018
       },
       "verification": {
@@ -5384,24 +4932,48 @@
       }
     },
     {
-      "id": "dots-studio/dots-3-note-preview:free",
-      "name": "Dots Studio: Dots3-Note Preview (free)",
+      "id": "deepseek/deepseek-v4.1-flash-1017:tee",
+      "name": "DeepSeek: DeepSeek V4.1 Flash 1017 (TEE)",
       "provider": "openrouter",
-      "description": "Dots3-Note Preview is an open-weight mixture-of-experts model from Dots Studio, with 16B active parameters out of 280B…",
+      "description": "DeepSeek V4.1 Flash 1017 is the October 17, 2026 snapshot of DeepSeek V4.1 Flash, served by DeepSeek under the…",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
         "vision": true,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 512000,
+        "context_tokens": 1048576,
+        "temperature": false
+      },
+      "cost": {
+        "input": 0.3,
+        "output": 1.2,
+        "cache_read": 0.006
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "deepseek/deepseek-v4.1-flash-1214",
+      "name": "DeepSeek: DeepSeek V4.1 Flash 1214",
+      "provider": "openrouter",
+      "description": "DeepSeek V4.1 Flash 1214 is DeepSeek’s December 14 update for coding agents and computer use. It can call tools in…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
         "temperature": true
       },
       "cost": {
-        "input": 0,
-        "output": 0
+        "input": 0.1,
+        "output": 0.4,
+        "cache_read": 0.002
       },
-      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -5457,32 +5029,6 @@
       }
     },
     {
-      "id": "google/gemini-2.5-flash",
-      "name": "Google: Gemini 2.5 Flash",
-      "provider": "openrouter",
-      "description": "Gemini 2.5 Flash is Google's state-of-the-art workhorse model, specifically designed for advanced reasoning, coding,…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 65535,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.3,
-        "output": 2.5,
-        "cache_read": 0.03,
-        "cache_write": 0.083333
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "google/gemini-2.5-flash-image",
       "name": "Google: Nano Banana (Gemini 2.5 Flash Image)",
       "provider": "openrouter",
@@ -5529,32 +5075,6 @@
         "output": 0.4,
         "cache_read": 0.01,
         "cache_write": 0.083333
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "google/gemini-2.5-pro",
-      "name": "Google: Gemini 2.5 Pro",
-      "provider": "openrouter",
-      "description": "Gemini 2.5 Pro is Google’s state-of-the-art AI model designed for advanced reasoning, coding, mathematics, and…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 65536,
-        "temperature": true
-      },
-      "cost": {
-        "input": 1.25,
-        "output": 10,
-        "cache_read": 0.125,
-        "cache_write": 0.375
       },
       "verification": {
         "state": "catalog",
@@ -5684,6 +5204,7 @@
         "input": 0.5,
         "output": 3
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -5733,6 +5254,7 @@
         "cache_read": 0.025,
         "cache_write": 0.083333
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -5783,7 +5305,6 @@
         "cache_read": 0.025,
         "cache_write": 0.083333
       },
-      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -5862,6 +5383,7 @@
         "cache_read": 0.15,
         "cache_write": 0.083333
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -5940,6 +5462,7 @@
         "cache_read": 0.075,
         "cache_write": 0.041667
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -5987,11 +5510,12 @@
         "temperature": true
       },
       "cost": {
-        "input": 2,
-        "output": 10,
-        "cache_read": 0.1,
-        "cache_write": 0.1875
+        "input": 4,
+        "output": 20,
+        "cache_read": 0.2,
+        "cache_write": 0.375
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -6013,10 +5537,10 @@
         "temperature": true
       },
       "cost": {
-        "input": 2,
-        "output": 10,
-        "cache_read": 0.1,
-        "cache_write": 0.1875
+        "input": 4,
+        "output": 20,
+        "cache_read": 0.2,
+        "cache_write": 0.375
       },
       "verification": {
         "state": "catalog",
@@ -6050,6 +5574,32 @@
       }
     },
     {
+      "id": "google/gemini-4-neon",
+      "name": "Google: Gemini 4 Neon",
+      "provider": "openrouter",
+      "description": "Gemini 4 Neon is a fast, mid-priced model in the Gemini 4 family from Google, built for coding and agentic work. It is…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "cost": {
+        "input": 3,
+        "output": 15,
+        "cache_read": 0.15,
+        "cache_write": 0.083333
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "google/gemini-nano-banana-2.1",
       "name": "Google: Nano Banana 2.1",
       "provider": "openrouter",
@@ -6061,6 +5611,30 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 65536,
+        "temperature": true
+      },
+      "cost": {
+        "input": 1.5,
+        "output": 7.5
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "google/gemini-nano-banana-3",
+      "name": "Google: Nano Banana 3",
+      "provider": "openrouter",
+      "description": "Nano Banana 3 (Gemini Nano Banana 3) is Google's image generation and editing model, succeeding Nano Banana 2.1. It…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 131072,
+        "output_tokens": 65536,
         "temperature": true
       },
       "cost": {
@@ -6180,12 +5754,12 @@
         "reasoning": false,
         "streaming": true,
         "context_tokens": 131072,
+        "output_tokens": 16384,
         "temperature": true
       },
       "cost": {
         "input": 0.08,
-        "output": 0.45,
-        "cache_read": 0.04
+        "output": 0.16
       },
       "verification": {
         "state": "catalog",
@@ -6232,9 +5806,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.09,
-        "output": 0.3,
-        "cache_read": 0.05
+        "input": 0.0765,
+        "output": 0.2295,
+        "cache_read": 0.03825
       },
       "verification": {
         "state": "catalog",
@@ -6259,6 +5833,31 @@
       "cost": {
         "input": 0,
         "output": 0
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "google/gemma-4-26b-a4b-it:tee",
+      "name": "Google: Gemma 4 26B A4B  (TEE)",
+      "provider": "openrouter",
+      "description": "Gemma 4 26B A4B IT is an instruction-tuned Mixture-of-Experts (MoE) model from Google DeepMind. Despite 25.2B total…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 262144,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.032,
+        "output": 0.117,
+        "cache_read": 0.00864
       },
       "verification": {
         "state": "catalog",
@@ -6307,6 +5906,31 @@
       "cost": {
         "input": 0,
         "output": 0
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "google/gemma-4-31b-it:tee",
+      "name": "Google: Gemma 4 31B (TEE)",
+      "provider": "openrouter",
+      "description": "Gemma 4 31B Instruct is Google DeepMind's 30.7B dense multimodal model supporting text and image input with text…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 131072,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.096,
+        "output": 0.296,
+        "cache_read": 0.05664
       },
       "verification": {
         "state": "catalog",
@@ -6372,7 +5996,7 @@
         "vision": false,
         "reasoning": false,
         "streaming": true,
-        "context_tokens": 8192,
+        "context_tokens": 4096,
         "temperature": true
       },
       "cost": {
@@ -6453,31 +6077,7 @@
         "output": 0.18,
         "cache_read": 0.012
       },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "inclusionai/ling-3.0-tiny",
-      "name": "inclusionAI: Ling 3.0 Tiny",
-      "provider": "openrouter",
-      "description": "Ling 3.0 Tiny is a mixture-of-experts model from InclusionAI, with 1.3B active parameters out of 7.9B total. It is…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 262144,
-        "output_tokens": 250000,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.015,
-        "output": 0.045,
-        "cache_read": 0.003
-      },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -6494,14 +6094,14 @@
         "vision": false,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 1000000,
+        "context_tokens": 1048576,
         "output_tokens": 262144,
         "temperature": true
       },
       "cost": {
-        "input": 0.045,
-        "output": 0.135,
-        "cache_read": 0.009
+        "input": 0.3,
+        "output": 0.9,
+        "cache_read": 0.06
       },
       "verification": {
         "state": "catalog",
@@ -6509,8 +6109,33 @@
       }
     },
     {
-      "id": "inclusionai/ling-3.2-flash:free",
-      "name": "inclusionAI: Ling 3.2 Flash (free)",
+      "id": "inclusionai/ling-3.2-air",
+      "name": "inclusionAI: Ling 3.2 Air",
+      "provider": "openrouter",
+      "description": "Ling-3.2-air is an open-weight, native multimodal model from inclusionAI designed to combine computational efficiency…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 262144,
+        "output_tokens": 32768,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.5,
+        "output": 1,
+        "cache_read": 0.05
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "inclusionai/ling-3.2-flash",
+      "name": "inclusionAI: Ling 3.2 Flash",
       "provider": "openrouter",
       "description": "Ling 3.2 Flash is a hybrid reasoning model from inclusionAI that accepts text and image input, with a 1M-token context…",
       "capabilities": {
@@ -6519,14 +6144,40 @@
         "vision": true,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 262144,
+        "context_tokens": 262144,
         "temperature": true
       },
       "cost": {
-        "input": 0,
-        "output": 0
+        "input": 0.3,
+        "output": 0.9,
+        "cache_read": 0.06
       },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "inclusionai/lingsante-3.1-air-vl",
+      "name": "inclusionAI: LingSante 3.1 Air VL",
+      "provider": "openrouter",
+      "description": "LingSante 3.1 Air VL is inclusionAI's medical vision-language model, a 124B total / 5.5B active MoE. It takes text and…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 131072,
+        "output_tokens": 32768,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.12,
+        "output": 0.36,
+        "cache_read": 0.024
+      },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -6681,56 +6332,6 @@
       }
     },
     {
-      "id": "mancer/weaver",
-      "name": "Mancer: Weaver (alpha)",
-      "provider": "openrouter",
-      "description": "An attempt to recreate Claude-style verbosity, but don't expect the same level of coherence or memory. Meant for use…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": false,
-        "vision": false,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 8000,
-        "output_tokens": 6000,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.3,
-        "output": 0.5,
-        "cache_read": 0.3
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "meituan/longcat-2.0",
-      "name": "Meituan: LongCat 2.0",
-      "provider": "openrouter",
-      "description": "LongCat 2.0 is a sparse mixture-of-experts language model from Meituan, with 48B active parameters out of 1.6T total.…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048756,
-        "output_tokens": 262144,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.3,
-        "output": 1.2,
-        "cache_read": 0.006
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "meta-llama/llama-3.1-70b-instruct",
       "name": "Meta: Llama 3.1 70B Instruct",
       "provider": "openrouter",
@@ -6766,35 +6367,12 @@
         "reasoning": false,
         "streaming": true,
         "context_tokens": 131072,
-        "output_tokens": 16384,
         "temperature": true
       },
       "cost": {
-        "input": 0.02,
-        "output": 0.04
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "meta-llama/llama-3.2-1b-instruct",
-      "name": "Meta: Llama 3.2 1B Instruct",
-      "provider": "openrouter",
-      "description": "Llama 3.2 1B is a 1-billion-parameter language model focused on efficiently performing natural language tasks, such as…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": false,
-        "vision": false,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 60000,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.027,
-        "output": 0.201
+        "input": 0.05,
+        "output": 0.08,
+        "cache_read": 0.025
       },
       "verification": {
         "state": "catalog",
@@ -6816,8 +6394,8 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.0509,
-        "output": 0.335
+        "input": 0.05,
+        "output": 0.33
       },
       "verification": {
         "state": "catalog",
@@ -6836,12 +6414,13 @@
         "reasoning": false,
         "streaming": true,
         "context_tokens": 131072,
+        "output_tokens": 32768,
         "temperature": true
       },
       "cost": {
-        "input": 0.71,
-        "output": 0.71,
-        "cache_read": 0.71
+        "input": 0.59,
+        "output": 0.79,
+        "cache_read": 0.295
       },
       "verification": {
         "state": "catalog",
@@ -6947,6 +6526,30 @@
       }
     },
     {
+      "id": "meta/muse-ember-1.1:free",
+      "name": "Meta: Muse Ember 1.1 (free)",
+      "provider": "openrouter",
+      "description": "Muse Ember 1.1 is a lightweight execution model from Meta and the successor to [Muse Ember](/meta/muse-ember). It is…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "output_tokens": 524288,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0,
+        "output": 0
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "meta/muse-glimmer-30b",
       "name": "Meta: Muse Glimmer 30B",
       "provider": "openrouter",
@@ -6961,9 +6564,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.35,
-        "output": 1.5,
-        "cache_read": 0.04
+        "input": 0.13,
+        "output": 0.9,
+        "cache_read": 0.02
       },
       "verification": {
         "state": "catalog",
@@ -7040,6 +6643,7 @@
         "output": 0.2,
         "cache_read": 0.002
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -7090,6 +6694,7 @@
         "output": 0.2,
         "cache_read": 0.002
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -7161,6 +6766,7 @@
         "input": 0.07,
         "output": 0.14
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -7177,11 +6783,11 @@
         "vision": false,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 198000,
+        "context_tokens": 65536,
         "temperature": true
       },
       "cost": {
-        "input": 0.295,
+        "input": 0.3,
         "output": 1.2,
         "cache_read": 0.06
       },
@@ -7202,12 +6808,12 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 196608,
+        "output_tokens": 131072,
         "temperature": true
       },
       "cost": {
-        "input": 0.21,
-        "output": 0.84,
-        "cache_read": 0.042
+        "input": 0.6,
+        "output": 1.8
       },
       "verification": {
         "state": "catalog",
@@ -7265,6 +6871,31 @@
       }
     },
     {
+      "id": "minimax/minimax-m4",
+      "name": "MiniMax: MiniMax M4",
+      "provider": "openrouter",
+      "description": "MiniMax M4 is a flagship open-weight multimodal reasoning model from MiniMax, with 66B active / 2.74T total…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1000000,
+        "output_tokens": 524288,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.8,
+        "output": 3.1,
+        "cache_read": 0.05
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "mistralai/codestral-2508",
       "name": "Mistral: Codestral 2508",
       "provider": "openrouter",
@@ -7284,31 +6915,7 @@
         "output": 0.9,
         "cache_read": 0.03
       },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "mistralai/devstral-2512",
-      "name": "Mistral: Devstral 2 2512",
-      "provider": "openrouter",
-      "description": "Devstral 2 is a state-of-the-art open-source model by Mistral AI specializing in agentic coding. It is a…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 262144,
-        "output_tokens": 209715,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.4,
-        "output": 2,
-        "cache_read": 0.04
-      },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -7390,56 +6997,6 @@
       }
     },
     {
-      "id": "mistralai/mistral-large",
-      "name": "Mistral Large",
-      "provider": "openrouter",
-      "description": "This is Mistral AI's flagship model, Mistral Large 2 (version `mistral-large-2407`). It's a proprietary…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 128000,
-        "output_tokens": 102400,
-        "temperature": true
-      },
-      "cost": {
-        "input": 2,
-        "output": 6,
-        "cache_read": 0.2
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "mistralai/mistral-large-2407",
-      "name": "Mistral Large 2407",
-      "provider": "openrouter",
-      "description": "This is Mistral AI's flagship model, Mistral Large 2 (version mistral-large-2407). It's a proprietary…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 131072,
-        "output_tokens": 104857,
-        "temperature": true
-      },
-      "cost": {
-        "input": 2,
-        "output": 6,
-        "cache_read": 0.2
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "mistralai/mistral-large-2512",
       "name": "Mistral: Mistral Large 3 2512",
       "provider": "openrouter",
@@ -7490,31 +7047,6 @@
       }
     },
     {
-      "id": "mistralai/mistral-medium-3",
-      "name": "Mistral: Mistral Medium 3",
-      "provider": "openrouter",
-      "description": "Mistral Medium 3 is a high-performance enterprise-grade language model designed to deliver frontier-level capabilities…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 131072,
-        "output_tokens": 104857,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.44,
-        "output": 2.2,
-        "cache_read": 0.044
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "mistralai/mistral-medium-3-5",
       "name": "Mistral: Mistral Medium 3.5",
       "provider": "openrouter",
@@ -7533,31 +7065,7 @@
         "input": 1.5,
         "output": 7.5
       },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "mistralai/mistral-medium-3.1",
-      "name": "Mistral: Mistral Medium 3.1",
-      "provider": "openrouter",
-      "description": "Mistral Medium 3.1 is an updated version of Mistral Medium 3, which is a high-performance enterprise-grade language…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 131072,
-        "output_tokens": 104857,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.44,
-        "output": 2.2,
-        "cache_read": 0.044
-      },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -7581,31 +7089,6 @@
       "cost": {
         "input": 0.029,
         "output": 0.03
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "mistralai/mistral-saba",
-      "name": "Mistral: Saba",
-      "provider": "openrouter",
-      "description": "Mistral Saba is a 24B-parameter language model specifically designed for the Middle East and South Asia, delivering…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 32768,
-        "output_tokens": 26214,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.2,
-        "output": 0.6,
-        "cache_read": 0.02
       },
       "verification": {
         "state": "catalog",
@@ -7696,7 +7179,7 @@
         "vision": true,
         "reasoning": false,
         "streaming": true,
-        "context_tokens": 256000,
+        "context_tokens": 131072,
         "output_tokens": 16384,
         "temperature": true
       },
@@ -7710,24 +7193,23 @@
       }
     },
     {
-      "id": "mistralai/mixtral-8x22b-instruct",
-      "name": "Mistral: Mixtral 8x22B Instruct",
+      "id": "mistralai/pixtral-large-2502",
+      "name": "Mistral: Pixtral Large 2502",
       "provider": "openrouter",
-      "description": "Mistral's official instruct fine-tuned version of [Mixtral 8x22B](/models/mistralai/mixtral-8x22b). It uses 39B active…",
+      "description": "Pixtral Large 2502 is the February 2025 version of Mistral AI's large multimodal model, following [Pixtral Large…",
       "capabilities": {
         "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
+        "tools": false,
+        "vision": true,
         "reasoning": false,
         "streaming": true,
-        "context_tokens": 65536,
-        "output_tokens": 52428,
+        "context_tokens": 128000,
+        "output_tokens": 102400,
         "temperature": true
       },
       "cost": {
         "input": 2,
-        "output": 6,
-        "cache_read": 0.2
+        "output": 6
       },
       "verification": {
         "state": "catalog",
@@ -7753,127 +7235,6 @@
         "input": 0.1,
         "output": 0.3,
         "cache_read": 0.01
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "moondream/moondream3-preview",
-      "name": "Moondream: Moondream 3 Preview",
-      "provider": "openrouter",
-      "description": "Moondream 3 Preview is a vision-language model from Moondream with 9B total parameters and 2B active…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": false,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 32000,
-        "output_tokens": 4096,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.3,
-        "output": 2.5
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "moondream/moondream3.1-9b-a2b",
-      "name": "Moondream: Moondream 3.1",
-      "provider": "openrouter",
-      "description": "Moondream 3.1 is a vision-language model from Moondream, the successor to Moondream 3 Preview, with 9B total…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": false,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 32000,
-        "output_tokens": 4096,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.3,
-        "output": 2.5
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "moonshotai/kimi-k2",
-      "name": "MoonshotAI: Kimi K2 0711",
-      "provider": "openrouter",
-      "description": "Kimi K2 Instruct is a large-scale Mixture-of-Experts (MoE) language model developed by Moonshot AI, featuring 1…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 131072,
-        "output_tokens": 98304,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.57,
-        "output": 2.3
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "moonshotai/kimi-k2-0905",
-      "name": "MoonshotAI: Kimi K2 0905",
-      "provider": "openrouter",
-      "description": "Kimi K2 0905 is the September update of [Kimi K2 0711](moonshotai/kimi-k2). It is a large-scale Mixture-of-Experts…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 262144,
-        "output_tokens": 98304,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.6,
-        "output": 2.5
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "moonshotai/kimi-k2-thinking",
-      "name": "MoonshotAI: Kimi K2 Thinking",
-      "provider": "openrouter",
-      "description": "Kimi K2 Thinking is Moonshot AI’s most advanced open reasoning model to date, extending the K2 series into agentic,…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 262144,
-        "output_tokens": 98304,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.6,
-        "output": 2.5,
-        "cache_read": 0.15
       },
       "verification": {
         "state": "catalog",
@@ -7923,6 +7284,7 @@
         "output": 3.41,
         "cache_read": 0.15
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -7943,10 +7305,11 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.7,
-        "output": 3.75,
-        "cache_read": 0.17
+        "input": 0.63,
+        "output": 3.5,
+        "cache_read": 0.15
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -7967,9 +7330,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.192,
-        "output": 16,
-        "cache_read": 0.182
+        "input": 1.5,
+        "output": 7.5,
+        "cache_read": 0.15
       },
       "verification": {
         "state": "catalog",
@@ -7991,9 +7354,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.2403,
-        "output": 8.4023,
-        "cache_read": 0.2
+        "input": 0.21,
+        "output": 8.1,
+        "cache_read": 0.18
       },
       "verification": {
         "state": "catalog",
@@ -8066,78 +7429,6 @@
         "input": 0.3,
         "output": 1.2,
         "cache_read": 0.06
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "nex-agi/nex-n2.5-mini",
-      "name": "Nex AGI: Nex-N2.5-Mini",
-      "provider": "openrouter",
-      "description": "Nex-N2.5 is an agentic model built to turn goals into working, verified outcomes. Its core strength is agentic coding…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": false,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 262144,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.025,
-        "output": 0.1,
-        "cache_read": 0.0025
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "nex-agi/nex-n2.5-pro",
-      "name": "Nex AGI: Nex-N2.5-Pro",
-      "provider": "openrouter",
-      "description": "Nex-N2.5 is an agentic model built to turn goals into working, verified outcomes. Its core strength is agentic coding…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 262144,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.075,
-        "output": 0.25,
-        "cache_read": 0.015
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "nex-agi/nex-n2.6",
-      "name": "Nex AGI: Nex-N2.6",
-      "provider": "openrouter",
-      "description": "Nex-N2.6 is an agentic model from Nex AGI, built on [GLM-5.3-Flash](https://huggingface.co/zai-org/GLM-5.3-Flash-BF16)…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 262144,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.12,
-        "output": 0.4,
-        "cache_read": 0.024
       },
       "verification": {
         "state": "catalog",
@@ -8252,13 +7543,12 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 262144,
-        "output_tokens": 16384,
         "temperature": true
       },
       "cost": {
-        "input": 0.5,
-        "output": 2.2,
-        "cache_read": 0.1
+        "input": 0.3,
+        "output": 1.2,
+        "cache_read": 0.06
       },
       "verification": {
         "state": "catalog",
@@ -8290,29 +7580,6 @@
       }
     },
     {
-      "id": "nvidia/nemotron-3.5-content-safety",
-      "name": "NVIDIA: Nemotron 3.5 Content Safety",
-      "provider": "openrouter",
-      "description": "NVIDIA Nemotron 3.5 Content Safety is a compact 4B-parameter multimodal guardrail model from NVIDIA, fine-tuned from…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": false,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 131072,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.2,
-        "output": 0.2
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "nvidia/nemotron-3.5-lightning",
       "name": "NVIDIA: Nemotron 3.5 Lightning",
       "provider": "openrouter",
@@ -8327,9 +7594,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.07,
-        "output": 0.2,
-        "cache_read": 0.04
+        "input": 0.03,
+        "output": 0.15,
+        "cache_read": 0.006
       },
       "verification": {
         "state": "catalog",
@@ -8376,7 +7643,7 @@
       },
       "cost": {
         "input": 0.15,
-        "output": 0.5,
+        "output": 0.47,
         "cache_read": 0.02
       },
       "verification": {
@@ -8428,78 +7695,6 @@
       }
     },
     {
-      "id": "openai/gpt-3.5-turbo-0613",
-      "name": "OpenAI: GPT-3.5 Turbo (older v0613)",
-      "provider": "openrouter",
-      "description": "GPT-3.5 Turbo is OpenAI's fastest model. It can understand and generate natural language or code, and is optimized for…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 4095,
-        "temperature": true
-      },
-      "cost": {
-        "input": 1,
-        "output": 2
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "openai/gpt-3.5-turbo-16k",
-      "name": "OpenAI: GPT-3.5 Turbo 16k",
-      "provider": "openrouter",
-      "description": "This model offers four times the context length of gpt-3.5-turbo, allowing it to support approximately 20 pages of…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 16385,
-        "output_tokens": 4096,
-        "temperature": true
-      },
-      "cost": {
-        "input": 3,
-        "output": 4
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "openai/gpt-4",
-      "name": "OpenAI: GPT-4",
-      "provider": "openrouter",
-      "description": "OpenAI's flagship model, GPT-4 is a large-scale multimodal language model capable of solving difficult problems with…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 8191,
-        "output_tokens": 4096,
-        "temperature": true
-      },
-      "cost": {
-        "input": 30,
-        "output": 60
-      },
-      "status": "deprecated",
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "openai/gpt-4.1",
       "name": "OpenAI: GPT-4.1",
       "provider": "openrouter",
@@ -8519,6 +7714,7 @@
         "output": 8,
         "cache_read": 0.5
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -8544,6 +7740,7 @@
         "output": 1.6,
         "cache_read": 0.1
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -8561,7 +7758,6 @@
         "reasoning": false,
         "streaming": true,
         "context_tokens": 1047576,
-        "output_tokens": 32768,
         "temperature": true
       },
       "cost": {
@@ -8569,7 +7765,6 @@
         "output": 0.4,
         "cache_read": 0.03
       },
-      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -8595,6 +7790,7 @@
         "output": 10,
         "cache_read": 1.25
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -8645,6 +7841,7 @@
         "output": 10,
         "cache_read": 1.25
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -8670,6 +7867,7 @@
         "output": 10,
         "cache_read": 1.25
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -8695,6 +7893,7 @@
         "output": 0.6,
         "cache_read": 0.075
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -8745,56 +7944,7 @@
         "output": 10,
         "cache_read": 0.125
       },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "openai/gpt-5-image",
-      "name": "OpenAI: GPT-5 Image",
-      "provider": "openrouter",
-      "description": "[GPT-5](https://openrouter.ai/openai/gpt-5) Image combines OpenAI's GPT-5 model with state-of-the-art image generation…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": false,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 400000,
-        "output_tokens": 128000,
-        "temperature": true
-      },
-      "cost": {
-        "input": 10,
-        "output": 10,
-        "cache_read": 1.25
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "openai/gpt-5-image-mini",
-      "name": "OpenAI: GPT-5 Image Mini",
-      "provider": "openrouter",
-      "description": "GPT-5 Image Mini combines OpenAI's advanced language capabilities, powered by [GPT-5…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": false,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 400000,
-        "output_tokens": 128000,
-        "temperature": true
-      },
-      "cost": {
-        "input": 2.5,
-        "output": 2,
-        "cache_read": 0.25
-      },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -8812,14 +7962,14 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 400000,
-        "output_tokens": 128000,
         "temperature": false
       },
       "cost": {
         "input": 0.25,
         "output": 2,
-        "cache_read": 0.025
+        "cache_read": 0.03
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -8837,38 +7987,14 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 400000,
-        "output_tokens": 128000,
         "temperature": false
       },
       "cost": {
         "input": 0.05,
         "output": 0.4,
-        "cache_read": 0.005
+        "cache_read": 0.01
       },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "openai/gpt-5-pro",
-      "name": "OpenAI: GPT-5 Pro",
-      "provider": "openrouter",
-      "description": "GPT-5 Pro is OpenAI’s most advanced model, offering major improvements in reasoning, code quality, and user…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 400000,
-        "output_tokens": 128000,
-        "temperature": false
-      },
-      "cost": {
-        "input": 15,
-        "output": 120
-      },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -8894,6 +8020,7 @@
         "output": 10,
         "cache_read": 0.125
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -9093,6 +8220,7 @@
         "output": 14,
         "cache_read": 0.175
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -9193,6 +8321,7 @@
         "output": 1.25,
         "cache_read": 0.02
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -9272,6 +8401,32 @@
       }
     },
     {
+      "id": "openai/gpt-5.6-cyber",
+      "name": "OpenAI: GPT-5.6 Cyber",
+      "provider": "openrouter",
+      "description": "GPT-5.6 Cyber is OpenAI's purpose-trained cybersecurity model for approved defenders conducting authorized…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 400000,
+        "output_tokens": 128000,
+        "temperature": false
+      },
+      "cost": {
+        "input": 12.5,
+        "output": 75,
+        "cache_read": 1.25,
+        "cache_write": 15.625
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "openai/gpt-5.6-luna",
       "name": "OpenAI: GPT-5.6 Luna",
       "provider": "openrouter",
@@ -9339,10 +8494,10 @@
         "temperature": false
       },
       "cost": {
-        "input": 4,
-        "output": 20,
-        "cache_read": 0.4,
-        "cache_write": 5
+        "input": 5,
+        "output": 30,
+        "cache_read": 0.5,
+        "cache_write": 6.25
       },
       "verification": {
         "state": "catalog",
@@ -9365,10 +8520,10 @@
         "temperature": false
       },
       "cost": {
-        "input": 4,
-        "output": 20,
-        "cache_read": 0.4,
-        "cache_write": 5
+        "input": 5,
+        "output": 30,
+        "cache_read": 0.5,
+        "cache_write": 6.25
       },
       "verification": {
         "state": "catalog",
@@ -9792,6 +8947,32 @@
       }
     },
     {
+      "id": "openai/gpt-6.3-astra",
+      "name": "OpenAI: GPT-6.3 Astra",
+      "provider": "openrouter",
+      "description": "GPT-6.3 Astra is the flagship model in the GPT-6.3 series from OpenAI, built for the hardest work. It is suited for…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1050000,
+        "output_tokens": 128000,
+        "temperature": false
+      },
+      "cost": {
+        "input": 8,
+        "output": 40,
+        "cache_read": 0.4,
+        "cache_write": 10
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "openai/gpt-audio",
       "name": "OpenAI: GPT Audio",
       "provider": "openrouter",
@@ -9876,13 +9057,11 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 131072,
-        "output_tokens": 65536,
         "temperature": true
       },
       "cost": {
-        "input": 0.15,
-        "output": 0.6,
-        "cache_read": 0.075
+        "input": 0.09,
+        "output": 0.36
       },
       "verification": {
         "state": "catalog",
@@ -9904,9 +9083,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.018,
-        "output": 0.09,
-        "cache_read": 0.009
+        "input": 0.03,
+        "output": 0.13,
+        "cache_read": 0.03
       },
       "verification": {
         "state": "catalog",
@@ -9929,58 +9108,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.075,
-        "output": 0.3,
-        "cache_read": 0.0375
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "openai/o3",
-      "name": "OpenAI: o3",
-      "provider": "openrouter",
-      "description": "o3 is a well-rounded and powerful model across domains. It sets a new standard for math, science, coding, and visual…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 200000,
-        "output_tokens": 100000,
-        "temperature": false
-      },
-      "cost": {
-        "input": 2,
-        "output": 8,
-        "cache_read": 0.5
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "openai/o3-pro",
-      "name": "OpenAI: o3 Pro",
-      "provider": "openrouter",
-      "description": "The o-series of models are trained with reinforcement learning to think before they answer and perform complex…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 200000,
-        "output_tokens": 100000,
-        "temperature": false
-      },
-      "cost": {
-        "input": 20,
-        "output": 80
+        "input": 0.17,
+        "output": 0.36,
+        "cache_read": 0.09
       },
       "verification": {
         "state": "catalog",
@@ -10139,37 +9269,12 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
-        "output_tokens": 131072,
         "temperature": true
       },
       "cost": {
-        "input": 0.06,
+        "input": 0.07,
         "output": 0.5,
-        "cache_read": 0.003
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "particle-ai/particle-1:free",
-      "name": "Particle AI: Particle-1 (free)",
-      "provider": "openrouter",
-      "description": "Particle-1 is a token-efficient agentic coding model from Particle AI, post-trained on DeepSeek V4.1 Flash. It is…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 131072,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0,
-        "output": 0
+        "cache_read": 0.03
       },
       "verification": {
         "state": "catalog",
@@ -10530,36 +9635,12 @@
         "reasoning": false,
         "streaming": true,
         "context_tokens": 262144,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.14,
-        "output": 0.8,
-        "cache_read": 0.05
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "qwen/qwen3-235b-a22b-thinking-2507",
-      "name": "Qwen: Qwen3 235B A22B Thinking 2507",
-      "provider": "openrouter",
-      "description": "Qwen3-235B-A22B-Thinking-2507 is a high-performance, open-weight Mixture-of-Experts (MoE) language model optimized for…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 128000,
         "output_tokens": 16384,
         "temperature": true
       },
       "cost": {
-        "input": 0.45,
-        "output": 3.5
+        "input": 0.09,
+        "output": 0.55
       },
       "verification": {
         "state": "catalog",
@@ -10748,12 +9829,12 @@
         "reasoning": false,
         "streaming": true,
         "context_tokens": 262144,
+        "output_tokens": 16384,
         "temperature": true
       },
       "cost": {
-        "input": 0.1,
-        "output": 1.1,
-        "cache_read": 0.07
+        "input": 0.09,
+        "output": 1.1
       },
       "verification": {
         "state": "catalog",
@@ -10772,13 +9853,13 @@
         "reasoning": false,
         "streaming": true,
         "context_tokens": 262144,
-        "output_tokens": 32768,
+        "output_tokens": 16384,
         "temperature": true
       },
       "cost": {
-        "input": 0.21,
-        "output": 1.9,
-        "cache_read": 0.1
+        "input": 0.2,
+        "output": 0.88,
+        "cache_read": 0.11
       },
       "verification": {
         "state": "catalog",
@@ -10869,12 +9950,36 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 262144,
-        "output_tokens": 65536,
+        "output_tokens": 81920,
         "temperature": true
       },
       "cost": {
-        "input": 0.3,
-        "output": 2.4
+        "input": 0.26,
+        "output": 2.6
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "qwen/qwen3.5-27b:tee",
+      "name": "Qwen: Qwen3.5-27B (TEE)",
+      "provider": "openrouter",
+      "description": "The Qwen3.5 27B native vision-language Dense model incorporates a linear attention mechanism, delivering fast response…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 262144,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.18,
+        "output": 1.5,
+        "cache_read": 0.045
       },
       "verification": {
         "state": "catalog",
@@ -10918,13 +10023,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 262144,
-        "output_tokens": 81920,
+        "output_tokens": 64000,
         "temperature": true
       },
       "cost": {
-        "input": 0.45,
-        "output": 3,
-        "cache_read": 0.22
+        "input": 0.6,
+        "output": 3.6,
+        "cache_read": 0.12
       },
       "verification": {
         "state": "catalog",
@@ -10947,9 +10052,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.154,
-        "output": 0.226,
-        "cache_read": 0.138
+        "input": 0.08,
+        "output": 0.117,
+        "cache_read": 0.072
       },
       "status": "deprecated",
       "verification": {
@@ -11055,6 +10160,31 @@
       }
     },
     {
+      "id": "qwen/qwen3.6-27b:tee",
+      "name": "Qwen: Qwen3.6 27B (TEE)",
+      "provider": "openrouter",
+      "description": "Qwen3.6 27B is a dense 27-billion-parameter language model from the Qwen Team at Alibaba, released in April 2026. It…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 262144,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.249,
+        "output": 2.43,
+        "cache_read": 0.09462
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "qwen/qwen3.6-35b-a3b",
       "name": "Qwen: Qwen3.6 35B A3B",
       "provider": "openrouter",
@@ -11066,12 +10196,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 262144,
+        "output_tokens": 65536,
         "temperature": true
       },
       "cost": {
-        "input": 0.1,
-        "output": 0.9,
-        "cache_read": 0.025
+        "input": 0.117,
+        "output": 0.878,
+        "cache_read": 0.105
       },
       "verification": {
         "state": "catalog",
@@ -11217,8 +10348,7 @@
         "vision": false,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 131072,
+        "context_tokens": 1000000,
         "temperature": true
       },
       "cost": {
@@ -11243,12 +10373,38 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1024000,
+        "output_tokens": 131072,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.035,
+        "output": 1.5,
+        "cache_read": 0.0175
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "qwen/qwen3.8-27b:tee",
+      "name": "Qwen: Qwen3.8 27B (TEE)",
+      "provider": "openrouter",
+      "description": "Qwen3.8 27B is an open-weight dense vision-language model from Qwen. It is suited for coding, professional workflows,…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 262144,
+        "output_tokens": 65536,
         "temperature": true
       },
       "cost": {
         "input": 0.06,
-        "output": 2.2,
-        "cache_read": 0.059
+        "output": 1.25,
+        "cache_read": 0.01632
       },
       "verification": {
         "state": "catalog",
@@ -11273,7 +10429,8 @@
       "cost": {
         "input": 0.15,
         "output": 0.47,
-        "cache_read": 0.016
+        "cache_read": 0.016,
+        "cache_write": 0.2
       },
       "verification": {
         "state": "catalog",
@@ -11298,7 +10455,8 @@
       "cost": {
         "input": 2,
         "output": 6,
-        "cache_read": 0.25
+        "cache_read": 0.25,
+        "cache_write": 2.5
       },
       "verification": {
         "state": "catalog",
@@ -11356,6 +10514,56 @@
       }
     },
     {
+      "id": "qwen/qwen4-35b-a3b",
+      "name": "Qwen: Qwen4 35B A3B",
+      "provider": "openrouter",
+      "description": "Qwen4-35B-A3B is an open-weight multimodal model from Alibaba's Qwen team, built on the same architecture as Qwen4…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.024,
+        "output": 0.144,
+        "cache_read": 0.0012
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "qwen/qwen4-35b-a3b:tee",
+      "name": "Qwen: Qwen4 35B A3B (TEE)",
+      "provider": "openrouter",
+      "description": "Qwen4-35B-A3B is an open-weight multimodal model from Alibaba's Qwen team, built on the same architecture as Qwen4…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.029,
+        "output": 0.175,
+        "cache_read": 0.00145
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "qwen/qwen4-max",
       "name": "Qwen: Qwen4 Max",
       "provider": "openrouter",
@@ -11382,10 +10590,34 @@
       }
     },
     {
-      "id": "recursive/flint-v1.0:free",
-      "name": "Recursive: Flint (free)",
+      "id": "radixark/daisyrose-27b",
+      "name": "RadixArk: DaisyRose 27B",
       "provider": "openrouter",
-      "description": "Flint is an open-weight mixture-of-experts model from Recursive, with about 2.5B active parameters out of 40B total,…",
+      "description": "DaisyRose 27B is an open-weight multimodal reasoning model from RadixArk, trained from [Qwen3.8…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 262144,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.15,
+        "output": 1.875,
+        "cache_read": 0.0375
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "recursive/flint-v1.1:free",
+      "name": "Recursive: Flint 1.1 (free)",
+      "provider": "openrouter",
+      "description": "Flint 1.1 is an open-weight mixture-of-experts model from Recursive, with about 2.5B active parameters out of 39.8B…",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
@@ -11529,18 +10761,17 @@
       "description": "Ripple-65B-Preview by ricursiveAI, a 65B model with native tool calling, served in BF16.",
       "capabilities": {
         "protocol": "openai-chat",
-        "tools": true,
+        "tools": false,
         "vision": false,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 131072,
+        "context_tokens": 131072,
         "temperature": true
       },
       "cost": {
-        "input": 0.1,
-        "output": 0.3,
-        "cache_read": 0.025
+        "input": 0.2,
+        "output": 0.6,
+        "cache_read": 0.02
       },
       "verification": {
         "state": "catalog",
@@ -11638,9 +10869,9 @@
         "temperature": false
       },
       "cost": {
-        "input": 0.95,
-        "output": 4,
-        "cache_read": 0.15
+        "input": 1.9,
+        "output": 6,
+        "cache_read": 0.3
       },
       "verification": {
         "state": "catalog",
@@ -11665,30 +10896,7 @@
         "input": 0.04,
         "output": 0.05
       },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "sao10k/l3.1-euryale-70b",
-      "name": "Sao10K: Llama 3.1 Euryale 70B v2.2",
-      "provider": "openrouter",
-      "description": "Euryale L3.1 70B v2.2 is a model focused on creative roleplay from [Sao10k](https://ko-fi.com/sao10k). It is the…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": false,
-        "vision": false,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 131072,
-        "output_tokens": 16384,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.85,
-        "output": 0.85
-      },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -11742,6 +10950,29 @@
       }
     },
     {
+      "id": "scaledown/toolcall:free",
+      "name": "ScaleDown: Toolcall (free)",
+      "provider": "openrouter",
+      "description": "Toolcall is a Constrained Decoding Model (CDM) from ScaleDown. ScaleDown Toolcall is constrained to the tools you…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": false,
+        "reasoning": false,
+        "streaming": true,
+        "context_tokens": 1000000,
+        "temperature": false
+      },
+      "cost": {
+        "input": 0,
+        "output": 0
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "stepfun/step-3.7-flash",
       "name": "StepFun: Step 3.7 Flash",
       "provider": "openrouter",
@@ -11752,7 +10983,7 @@
         "vision": true,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 262144,
+        "context_tokens": 256000,
         "temperature": true
       },
       "cost": {
@@ -11766,17 +10997,17 @@
       }
     },
     {
-      "id": "stepfun/step-5-preview",
-      "name": "StepFun: Step 5 Preview",
+      "id": "stepfun/step-5",
+      "name": "StepFun: Step 5",
       "provider": "openrouter",
-      "description": "Step 5 Preview is StepFun's flagship model for agentic work, built on a sparse Mixture-of-Experts architecture (27B…",
+      "description": "Step 5 is StepFun’s latest flagship model for agentic work, built on a sparse Mixture-of-Experts (MoE) architecture…",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
         "vision": true,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 1000000,
+        "context_tokens": 1048576,
         "output_tokens": 64000,
         "temperature": true
       },
@@ -11863,55 +11094,6 @@
       }
     },
     {
-      "id": "tencent/hy3",
-      "name": "Tencent: Hy3",
-      "provider": "openrouter",
-      "description": "Hy3 is a 295B-parameter Mixture-of-Experts model from Tencent (21B active, 192 experts with top-8 routing) built for…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 262144,
-        "output_tokens": 128000,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.132,
-        "output": 0.528,
-        "cache_read": 0.033
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "tencent/hy3-preview",
-      "name": "Tencent: Hy3 preview",
-      "provider": "openrouter",
-      "description": "Hy3 preview is a high-efficiency Mixture-of-Experts model from Tencent designed for agentic workflows and production…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 262144,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.18,
-        "output": 0.6,
-        "cache_read": 0.06
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "tencent/hy4",
       "name": "Tencent: Hy4",
       "provider": "openrouter",
@@ -11952,34 +11134,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.035,
-        "output": 0.1405,
-        "cache_read": 0.0015
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "tencent/hy4-preview",
-      "name": "Tencent: Hy4 preview",
-      "provider": "openrouter",
-      "description": "Tencent: Hy4 preview is a mixture-of-experts model from Tencent, with 49B active parameters out of 770B total. It is…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 64000,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.834,
-        "output": 2.501,
-        "cache_read": 0.042
+        "input": 0.07,
+        "output": 0.281,
+        "cache_read": 0.003
       },
       "verification": {
         "state": "catalog",
@@ -12069,13 +11226,63 @@
         "vision": true,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 524288,
+        "context_tokens": 1048576,
+        "output_tokens": 262144,
         "temperature": true
       },
       "cost": {
-        "input": 1,
-        "output": 4.05,
-        "cache_read": 0.17
+        "input": 1.2,
+        "output": 5,
+        "cache_read": 0.27
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "thinkingmachines/inkling-2-mini",
+      "name": "Thinking Machines: Inkling 2 Mini",
+      "provider": "openrouter",
+      "description": "Inkling 2 Mini is an open-weight multimodal looped transformer from Thinking Machines Lab, with 3.4B active parameters…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.075,
+        "output": 0.3,
+        "cache_read": 0.015
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "thinkingmachines/inkling-2-mini:tee",
+      "name": "Thinking Machines: Inkling 2 Mini (TEE)",
+      "provider": "openrouter",
+      "description": "Inkling 2 Mini is an open-weight multimodal looped transformer from Thinking Machines Lab, with 3.4B active parameters…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 262144,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.0241,
+        "output": 0.0965,
+        "cache_read": 0.011399
       },
       "verification": {
         "state": "catalog",
@@ -12100,30 +11307,6 @@
         "input": 0.3,
         "output": 1,
         "cache_read": 0.03
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "thinkingmachines/inkling-2-small:free",
-      "name": "Thinking Machines: Inkling 2 Small (free)",
-      "provider": "openrouter",
-      "description": "Inkling 2 Small is an open-weight multimodal mixture-of-experts reasoning model from Thinking Machines Lab, with 17B…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 131072,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0,
-        "output": 0
       },
       "verification": {
         "state": "catalog",
@@ -12156,6 +11339,31 @@
       }
     },
     {
+      "id": "tngtech/deepseek-r1t2-chimera",
+      "name": "TNG: DeepSeek R1T2 Chimera",
+      "provider": "openrouter",
+      "description": "DeepSeek-TNG-R1T2-Chimera is the second-generation Chimera model from TNG Tech. It is a 671 B-parameter…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": false,
+        "vision": false,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 131072,
+        "output_tokens": 32768,
+        "temperature": true
+      },
+      "cost": {
+        "input": 1,
+        "output": 2.625,
+        "cache_read": 0.02
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "typesafe/jev-router",
       "name": "TypeSafe: Jev Router",
       "provider": "openrouter",
@@ -12175,109 +11383,10 @@
       }
     },
     {
-      "id": "unbiased/pareto-26.10",
-      "name": "Pareto 26.10",
+      "id": "upstage/solar-mini-4-5",
+      "name": "Upstage: Solar Mini 4.5",
       "provider": "openrouter",
-      "description": "Pareto is a multimodal composite model built for research, coding, and agentic workflows, while delivering…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 131072,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.8,
-        "output": 3.2,
-        "cache_read": 0.03
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "unbiased/pareto-26.10-preview",
-      "name": "Pareto 26.10 Preview",
-      "provider": "openrouter",
-      "description": "Pareto is a multimodal composite model built for research, coding, and agentic workflows, while delivering…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 131072,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.8,
-        "output": 3.2,
-        "cache_read": 0.03
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "unbiased/pareto-26.9",
-      "name": "Pareto 26.9",
-      "provider": "openrouter",
-      "description": "Pareto is a multimodal composite model built for research, coding, and agentic workflows, while delivering…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 262144,
-        "output_tokens": 131072,
-        "temperature": true
-      },
-      "cost": {
-        "input": 2.5,
-        "output": 7.5,
-        "cache_read": 0.25
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "undi95/remm-slerp-l2-13b",
-      "name": "ReMM SLERP 13B",
-      "provider": "openrouter",
-      "description": "A recreation trial of the original MythoMax-L2-B13 but with updated models. #merge",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": false,
-        "vision": false,
-        "reasoning": false,
-        "streaming": true,
-        "context_tokens": 6144,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.3,
-        "output": 0.5,
-        "cache_read": 0.2
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "upstage/solar-mini4",
-      "name": "Upstage: Solar Mini 4",
-      "provider": "openrouter",
-      "description": "Solar Mini 4 is Upstage's compact, cost-efficient language model, a 35B-parameter mixture-of-experts with 3B active…",
+      "description": "Solar Mini 4.5 is Upstage's compact language model, built on a proprietary mixture-of-experts architecture with 34B…",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
@@ -12289,9 +11398,34 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.05,
-        "output": 0.2,
-        "cache_read": 0.005
+        "input": 0.01,
+        "output": 0.04,
+        "cache_read": 0.001
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "upstage/solar-pro-4-contributor",
+      "name": "Upstage: Solar Pro 4 Contributor",
+      "provider": "openrouter",
+      "description": "Solar Pro 4 Contributor is the same Solar Pro 4 model from Upstage, offered at a lower rate in exchange for allowing…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": false,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 524288,
+        "output_tokens": 131072,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.09,
+        "output": 0.36,
+        "cache_read": 0.018
       },
       "verification": {
         "state": "catalog",
@@ -12349,9 +11483,9 @@
     },
     {
       "id": "x-ai/grok-4.20",
-      "name": "SpaceXAI: Grok 4.20",
+      "name": "SpaceXSI: Grok 4.20",
       "provider": "openrouter",
-      "description": "Grok 4.20 is a reasoning model from SpaceXAI with industry-leading speed and agentic tool calling capabilities. It…",
+      "description": "Grok 4.20 is a reasoning model from SpaceXSI with industry-leading speed and agentic tool calling capabilities. It…",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
@@ -12373,9 +11507,9 @@
     },
     {
       "id": "x-ai/grok-4.20-multi-agent",
-      "name": "SpaceXAI: Grok 4.20 Multi-Agent",
+      "name": "SpaceXSI: Grok 4.20 Multi-Agent",
       "provider": "openrouter",
-      "description": "Grok 4.20 Multi-Agent is a variant of SpaceXAI’s Grok 4.20 designed for collaborative, agent-based workflows. Multiple…",
+      "description": "Grok 4.20 Multi-Agent is a variant of SpaceXSI’s Grok 4.20 designed for collaborative, agent-based workflows. Multiple…",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": false,
@@ -12397,9 +11531,9 @@
     },
     {
       "id": "x-ai/grok-4.3",
-      "name": "SpaceXAI: Grok 4.3",
+      "name": "SpaceXSI: Grok 4.3",
       "provider": "openrouter",
-      "description": "Grok 4.3 is a reasoning model from SpaceXAI. It accepts text and image inputs with text output, and is suited for…",
+      "description": "Grok 4.3 is a reasoning model from SpaceXSI. It accepts text and image inputs with text output, and is suited for…",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
@@ -12421,9 +11555,9 @@
     },
     {
       "id": "x-ai/grok-4.5",
-      "name": "SpaceXAI: Grok 4.5",
+      "name": "SpaceXSI: Grok 4.5",
       "provider": "openrouter",
-      "description": "Grok 4.5 is a model from SpaceXAI with frontier performance on coding, knowledge work, and STEM.",
+      "description": "Grok 4.5 is a model from SpaceXSI with frontier performance on coding, knowledge work, and STEM.",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
@@ -12445,9 +11579,9 @@
     },
     {
       "id": "x-ai/grok-4.6",
-      "name": "SpaceXAI: Grok 4.6",
+      "name": "SpaceXSI: Grok 4.6",
       "provider": "openrouter",
-      "description": "Grok 4.6 is a model from SpaceXAI with frontier performance on coding, knowledge work, and STEM. It is succeeded by…",
+      "description": "Grok 4.6 is a model from SpaceXSI with frontier performance on coding, knowledge work, and STEM. It is succeeded by…",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
@@ -12469,9 +11603,9 @@
     },
     {
       "id": "x-ai/grok-4.7",
-      "name": "SpaceXAI: Grok 4.7",
+      "name": "SpaceXSI: Grok 4.7",
       "provider": "openrouter",
-      "description": "Grok 4.7 is SpaceXAI's flagship model for coding, agentic tasks, and knowledge work, succeeding Grok 4.6. It is…",
+      "description": "Grok 4.7 is SpaceXSI's flagship model for coding, agentic tasks, and knowledge work, succeeding Grok 4.6. It is…",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
@@ -12492,82 +11626,6 @@
       }
     },
     {
-      "id": "x-ai/grok-build-0.1",
-      "name": "SpaceXAI: Grok Build 0.1",
-      "provider": "openrouter",
-      "description": "Grok Build 0.1 is SpaceXAI’s fast coding model trained specifically for agentic software engineering workflows. It…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 256000,
-        "temperature": true
-      },
-      "cost": {
-        "input": 1,
-        "output": 2,
-        "cache_read": 0.2
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "xiaomi/mimo-v2.5",
-      "name": "Xiaomi: MiMo-V2.5",
-      "provider": "openrouter",
-      "description": "MiMo-V2.5 is a native omnimodal model by Xiaomi. It delivers Pro-level agentic performance at roughly half the…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1000000,
-        "output_tokens": 65536,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.4,
-        "output": 2,
-        "cache_read": 0.08
-      },
-      "status": "deprecated",
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "xiaomi/mimo-v2.5-pro",
-      "name": "Xiaomi: MiMo-V2.5-Pro",
-      "provider": "openrouter",
-      "description": "MiMo-V2.5-Pro is Xiaomi’s flagship model, delivering strong performance in general agentic capabilities, complex…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1024000,
-        "output_tokens": 131072,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.435,
-        "output": 0.87,
-        "cache_read": 0.0036
-      },
-      "status": "deprecated",
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "xiaomi/mimo-v2.6-flash",
       "name": "Xiaomi: MiMo-V2.6-Flash",
       "provider": "openrouter",
@@ -12578,7 +11636,7 @@
         "vision": true,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 1050000,
+        "context_tokens": 1048576,
         "output_tokens": 131072,
         "temperature": true
       },
@@ -12586,6 +11644,31 @@
         "input": 0.14,
         "output": 0.28,
         "cache_read": 0.0028
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "xiaomi/mimo-v2.6-flash-mopd",
+      "name": "Xiaomi: MiMo-V2.6-Flash-MOPD",
+      "provider": "openrouter",
+      "description": "MiMo-V2.6-Flash-MOPD is an updated checkpoint of Xiaomi's MiMo-V2.6-Flash, a Mixture-of-Experts model with 309B total…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "output_tokens": 32768,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.5,
+        "output": 1,
+        "cache_read": 0.05
       },
       "verification": {
         "state": "catalog",
@@ -12603,7 +11686,7 @@
         "vision": true,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 1050000,
+        "context_tokens": 1048576,
         "output_tokens": 131072,
         "temperature": true
       },
@@ -12684,9 +11767,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.13,
-        "output": 0.85,
-        "cache_read": 0.025
+        "input": 0.2,
+        "output": 1.1,
+        "cache_read": 0.03
       },
       "verification": {
         "state": "catalog",
@@ -12713,6 +11796,7 @@
         "output": 1.8,
         "cache_read": 0.11
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -12729,7 +11813,7 @@
         "vision": false,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 204800,
+        "context_tokens": 202752,
         "output_tokens": 131072,
         "temperature": true
       },
@@ -12779,15 +11863,16 @@
         "vision": false,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 204800,
+        "context_tokens": 202752,
         "output_tokens": 131072,
         "temperature": true
       },
       "cost": {
-        "input": 0.4,
-        "output": 1.75,
-        "cache_read": 0.08
+        "input": 0.6,
+        "output": 2.2,
+        "cache_read": 0.11
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -12804,8 +11889,7 @@
         "vision": false,
         "reasoning": true,
         "streaming": true,
-        "context_tokens": 200000,
-        "output_tokens": 131072,
+        "context_tokens": 131072,
         "temperature": true
       },
       "cost": {
@@ -12893,6 +11977,31 @@
       }
     },
     {
+      "id": "z-ai/glm-5.1:tee",
+      "name": "Z.ai: GLM 5.1 (TEE)",
+      "provider": "openrouter",
+      "description": "GLM-5.1 delivers a major leap in coding capability, with particularly significant gains in handling long-horizon…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": false,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 202752,
+        "output_tokens": 65535,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.94,
+        "output": 2.95,
+        "cache_read": 0.17014
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "z-ai/glm-5.2",
       "name": "Z.ai: GLM 5.2",
       "provider": "openrouter",
@@ -12908,9 +12017,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.007,
-        "output": 6.8,
-        "cache_read": 0.006
+        "input": 0.62,
+        "output": 2.42,
+        "cache_read": 0.14
       },
       "verification": {
         "state": "catalog",
@@ -12933,7 +12042,7 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.0699,
+        "input": 0.0697,
         "output": 1.4,
         "cache_read": 0.0689
       },
@@ -12958,9 +12067,33 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.0399,
-        "output": 0.0784,
-        "cache_read": 0.03
+        "input": 0.042,
+        "output": 0.184,
+        "cache_read": 0.041
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "z-ai/glm-5.3-flash:tee",
+      "name": "Z.ai: GLM 5.3 Flash (TEE)",
+      "provider": "openrouter",
+      "description": "GLM-5.3-Flash is a native multimodal model from Z.ai. It is suited for efficient coding and long-horizon agent tasks.…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.08,
+        "output": 0.5,
+        "cache_read": 0.012
       },
       "verification": {
         "state": "catalog",
@@ -13043,6 +12176,54 @@
       }
     },
     {
+      "id": "z-ai/glm-5.3:free",
+      "name": "Z.ai: GLM 5.3 (free)",
+      "provider": "openrouter",
+      "description": "GLM-5.3 is a large-scale reasoning model from Z.ai, built for complex software engineering and long-horizon agent…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": false,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0,
+        "output": 0
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "z-ai/glm-5.4",
+      "name": "Z.ai: GLM 5.4",
+      "provider": "openrouter",
+      "description": "GLM-5.4 is Z.ai's first flagship model with native vision capabilities, featuring Z.ai's first Loop Transformer…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "output_tokens": 131072,
+        "temperature": true
+      },
+      "cost": {
+        "input": 1.4,
+        "output": 4.4,
+        "cache_read": 0.26
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "z-ai/glm-5v-turbo",
       "name": "Z.ai: GLM 5V Turbo",
       "provider": "openrouter",
@@ -13065,6 +12246,122 @@
       "verification": {
         "state": "catalog",
         "source": "openrouter"
+      }
+    },
+    {
+      "id": "gemini-3.1-flash-lite",
+      "name": "Gemini 3.1 Flash Lite",
+      "provider": "vertex-ai",
+      "description": "Low-latency Gemini model for high-volume multimodal and agent workloads",
+      "capabilities": {
+        "protocol": "google",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "input_modalities": [
+        "text",
+        "image",
+        "video",
+        "audio",
+        "pdf"
+      ],
+      "reasoning_efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ],
+      "cost": {
+        "input": 0.25,
+        "output": 1.5,
+        "cache_read": 0.025,
+        "input_audio": 0.5
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "models.dev"
+      }
+    },
+    {
+      "id": "gemini-3.5-flash",
+      "name": "Gemini 3.5 Flash",
+      "provider": "vertex-ai",
+      "description": "Fast Gemini model balancing multimodal reasoning, tool use, and cost",
+      "capabilities": {
+        "protocol": "google",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "input_modalities": [
+        "text",
+        "image",
+        "video",
+        "audio",
+        "pdf"
+      ],
+      "reasoning_efforts": [
+        "minimal",
+        "low",
+        "medium",
+        "high"
+      ],
+      "cost": {
+        "input": 1.5,
+        "output": 9,
+        "cache_read": 0.15,
+        "input_audio": 1.5
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "models.dev"
+      }
+    },
+    {
+      "id": "gemini-4-argon",
+      "name": "Gemini 4 Argon",
+      "provider": "vertex-ai",
+      "description": "Google's flagship reasoning model for complex software engineering, deep math and science, and long-horizon autonomous…",
+      "capabilities": {
+        "protocol": "google",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "output_tokens": 65536,
+        "temperature": false
+      },
+      "input_modalities": [
+        "text",
+        "image",
+        "video",
+        "audio",
+        "pdf"
+      ],
+      "reasoning_efforts": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "cost": {
+        "input": 4,
+        "output": 20,
+        "cache_read": 0.2,
+        "input_audio": 4
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "models.dev"
       }
     },
     {
@@ -13298,61 +12595,9 @@
         "state": "catalog",
         "source": "models.dev"
       }
-    },
-    {
-      "id": "grok-build-0.1",
-      "name": "Grok Build 0.1",
-      "provider": "xai",
-      "description": "Fast Grok coding model tuned for agentic engineering and iterative edits",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 256000,
-        "temperature": true
-      },
-      "input_modalities": [
-        "text",
-        "image",
-        "pdf"
-      ],
-      "reasoning_efforts": [],
-      "cost": {
-        "input": 1,
-        "output": 2,
-        "cache_read": 0.2,
-        "above_200k": {
-          "input": 2,
-          "output": 4,
-          "cache_read": 0.4
-        }
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
     }
   ],
   "embedding_models": [
-    {
-      "id": "gemini-embedding-001",
-      "name": "Gemini Embedding 001",
-      "provider": "google",
-      "context_tokens": 2048,
-      "input_modalities": [
-        "text"
-      ],
-      "cost": {
-        "input": 0.15,
-        "output": 0
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "models.dev"
-      }
-    },
     {
       "id": "gemini-embedding-2",
       "name": "Gemini Embedding 2",
