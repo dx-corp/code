@@ -134,17 +134,26 @@ export async function renewReleaseIdentity(tokens, config, save, fetcher = fetch
   return renewed;
 }
 
-export async function secretManagerStore(config) {
-  let stdout;
+// The auth step mints the token (token_format: access_token), so release
+// runners do not need the gcloud CLI. gcloud stays as the local fallback.
+async function secretManagerAccessToken(env, run) {
+  const minted = env.MAESTRO_RELEASE_TEST_GCP_ACCESS_TOKEN?.trim();
+  if (minted) return minted;
   try {
-    ({ stdout } = await exec("gcloud", ["auth", "print-access-token"], { maxBuffer: 65536 }));
+    const { stdout } = await run("gcloud", ["auth", "print-access-token"], { maxBuffer: 65536 });
+    const token = stdout.trim();
+    if (token) return token;
   } catch {
-    throw new Error("GitHub OIDC could not obtain a Secret Manager access token.");
+    // Reported below without the underlying command output.
   }
-  const authorization = `Bearer ${stdout.trim()}`;
+  throw new Error("GitHub OIDC could not obtain a Secret Manager access token.");
+}
+
+export async function secretManagerStore(config, { env = process.env, fetcher = fetch, run = exec } = {}) {
+  const authorization = `Bearer ${await secretManagerAccessToken(env, run)}`;
   const url = `https://secretmanager.googleapis.com/v1/${config.secret}`;
   async function request(suffix, init = {}) {
-    const response = await fetch(url + suffix, {
+    const response = await fetcher(url + suffix, {
       ...init,
       redirect: "error",
       signal: AbortSignal.timeout(15000),
@@ -183,7 +192,7 @@ export async function secretManagerStore(config) {
 
 export async function refreshReleaseIdentity(env = process.env) {
   const config = releaseIdentityConfiguration(env);
-  const store = await secretManagerStore(config);
+  const store = await secretManagerStore(config, { env });
   const tokens = await renewReleaseIdentity(await store.read(), config, (next) => store.save(next));
   if (env.GITHUB_ENV) appendFileSync(env.GITHUB_ENV, `MAESTRO_EVALOPS_ACCESS_TOKEN=${tokens.access}\n`);
   return { config, expires: tokens.expires };

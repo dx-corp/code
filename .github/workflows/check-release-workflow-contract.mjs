@@ -290,6 +290,7 @@ export function validateReleaseWorkflow(source) {
 		service_account: "${{ vars.MAESTRO_RELEASE_TEST_GCP_SERVICE_ACCOUNT }}",
 		create_credentials_file: "true",
 		export_environment_variables: "true",
+		token_format: "access_token",
 	};
 	const releaseTestRefreshEnv = {
 		MAESTRO_RELEASE_TEST_SESSION_SECRET:
@@ -298,6 +299,8 @@ export function validateReleaseWorkflow(source) {
 		MAESTRO_RELEASE_TEST_WORKSPACE_ID:
 			"${{ vars.MAESTRO_RELEASE_TEST_WORKSPACE_ID }}",
 		MAESTRO_RELEASE_TEST_SUBJECT: "${{ vars.MAESTRO_RELEASE_TEST_SUBJECT }}",
+		MAESTRO_RELEASE_TEST_GCP_ACCESS_TOKEN:
+			"${{ steps.release-test-auth.outputs.access_token }}",
 	};
 	if (
 		!identity ||
