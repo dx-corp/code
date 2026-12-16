@@ -199,6 +199,18 @@ impl Tools for ConsentTools {
         self.0.search(principal, query).await
     }
     async fn policy(&self, ctx: &Context, call: &ProposedCall) -> Verdict {
+        if call.tool.as_str() == "suspend" {
+            return match ctx.call_decision(call) {
+                None => Verdict::AskOnCall {
+                    question: "Suspend account 123?".into(),
+                },
+                Some(ConfirmationDecision::Confirm) => Verdict::Confirmed {
+                    approval: dex_loop::ApprovalId::new("approved"),
+                    summary: "Suspend account 123".into(),
+                },
+                Some(_) => Verdict::Deny("Declined".into()),
+            };
+        }
         if call.tool.as_str() == "user.ask" || ctx.confirmed_action(call) {
             return Verdict::Allow;
         }
@@ -806,4 +818,69 @@ async fn the_owner_question_leads_the_confirmation() {
             && !text.contains("Confirm this action?")
     );
     assert!(inner.runs().is_empty());
+}
+
+#[tokio::test]
+async fn suspension_resumes_the_original_call_once_only_for_its_exact_answer() {
+    for (decision, changed, runs) in [
+        (ConfirmationDecision::Confirm, false, 1),
+        (ConfirmationDecision::Decline, false, 0),
+        (ConfirmationDecision::Unspecified, false, 0),
+        (ConfirmationDecision::Confirm, true, 0),
+    ] {
+        let log = support::FakeLog::default();
+        let args = json!({"user_id":"123","suspended":true});
+        let model = support::FakeModel::new(vec![
+            vec![support::call("suspend", args.clone())],
+            vec![support::text("Finished")],
+        ]);
+        let inner = support::FakeTools::new(vec![support::write_tool("suspend")]);
+        let engine = Engine::new(
+            log.clone(),
+            model,
+            ConsentTools(inner.clone()),
+            support::FakeEffects::default(),
+            Lexicon::default(),
+            Budget::default(),
+        );
+        let mut ctx = log.start_turn("suspension", "Suspend account 123");
+        let cancel = CancellationToken::new();
+        let call = CallId::new("suspension-1-0");
+        assert_eq!(
+            engine.run(&mut ctx, &cancel).await,
+            Ok(Exit::Asked(call.clone()))
+        );
+        assert!(inner.runs().is_empty());
+        let answer = Event::Answer {
+            call: call.clone(),
+            principal: support::alice(),
+            text: "yes".into(),
+            confirmation_decision: decision,
+            args_digest: if changed {
+                args_digest(&json!({"user_id":"456","suspended":true}))
+            } else {
+                args_digest(&args)
+            },
+            reply: None,
+        };
+        log.host_append(answer.clone());
+        log.host_append(answer);
+        ctx = log.rehydrate();
+        assert_eq!(engine.run(&mut ctx, &cancel).await, Ok(Exit::Done));
+        assert_eq!(inner.runs().len(), runs);
+        assert_eq!(
+            log.events()
+                .iter()
+                .filter(|e| matches!(e,
+                    Event::AutoApproved { principal, .. } if principal == &support::alice()
+                ))
+                .count(),
+            runs
+        );
+        let original = ProposedCall::new(call, ToolName::new("suspend"), args, support::alice());
+        assert_ne!(
+            log.rehydrate().call_decision(&original),
+            Some(ConfirmationDecision::Confirm)
+        );
+    }
 }
