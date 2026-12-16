@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const DEFAULT_WORKFLOWS = [
 	"maestro-sync-public-release-mirror",
+	"maestro-public-release-mirror",
 	"maestro-model-catalog-freshness",
 	"maestro-version-bump",
 ];
@@ -226,23 +227,37 @@ function resolveWorkflow(repo, workflow) {
  *
  * - default branch only, and `exclude_pull_requests`, so PR-branch runs of the
  *   same workflow cannot enter the streak
- * - `workflow_dispatch` runs are dropped. A streak is meant to describe the
- *   workflow's own automatic cadence. Manual dispatches are humans poking it,
- *   usually to test a fix, so counting them lets one green re-run erase an
- *   ongoing outage and lets one bad-input dispatch invent an outage.
+ * - `workflow_dispatch` runs started by a person are dropped. A streak is
+ *   meant to describe the workflow's own automatic cadence. Manual dispatches
+ *   are humans poking it, usually to test a fix, so counting them lets one
+ *   green re-run erase an ongoing outage and lets one bad-input dispatch invent
+ *   an outage.
+ * - `workflow_dispatch` runs started by another workflow (triggering actor
+ *   github-actions[bot]) are kept: they are the cadence of a dispatch-only
+ *   workflow. `maestro-public-release-mirror` only ever runs when
+ *   `maestro-tag-release` dispatches it, so dropping every dispatch hid its
+ *   failures entirely.
  *
  * What remains is "the last N times this workflow fired on its own on the
- * default branch", which means the same thing for a schedule and for a push.
+ * default branch", which means the same thing for a schedule, a push and an
+ * automated dispatch.
  */
-const IGNORED_RUN_EVENTS = new Set(["workflow_dispatch"]);
+const DISPATCH_EVENT = "workflow_dispatch";
+const AUTOMATION_ACTOR = "github-actions[bot]";
 const RUN_PAGE_SIZE = 100;
 const MAX_RUN_PAGES = 10;
 
+export function isAutomaticRun(run) {
+	if (run?.event !== DISPATCH_EVENT) {
+		return true;
+	}
+	// A person re-running an automated dispatch is still a person poking it.
+	return run?.triggering_actor?.login === AUTOMATION_ACTOR;
+}
+
 export function selectAutomaticRuns(pageRuns, count) {
 	return (Array.isArray(pageRuns) ? pageRuns : [])
-		.filter(
-			(run) => run.status === "completed" && !IGNORED_RUN_EVENTS.has(run.event),
-		)
+		.filter((run) => run.status === "completed" && isAutomaticRun(run))
 		.slice(0, count);
 }
 
@@ -531,7 +546,7 @@ function checkWorkflow(repo, workflow, options) {
 		// on the default branch is unobservable, which is the same blind spot
 		// as a failed query.
 		throw new BlindSpotError(
-			`no completed non-dispatch runs of ${workflow} on ${branch}; the watchdog cannot observe it`,
+			`no completed automatic runs (schedule, push or automated dispatch) of ${workflow} on ${branch}; the watchdog cannot observe it`,
 		);
 	}
 
