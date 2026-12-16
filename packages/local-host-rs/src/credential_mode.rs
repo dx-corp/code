@@ -440,7 +440,10 @@ pub fn current_verified_identity_session() -> Result<PlatformSession> {
 fn current_verified_identity_session_with_env()
 -> Result<(VerifiedIdentity, HashMap<String, String>)> {
     let mut env = std::env::vars().collect::<HashMap<String, String>>();
-    let hosted = identity_verification_endpoint(None, &env)?.1.is_some();
+    let hosted = identity_verification_endpoint(None, &env)
+        .with_context(|| IDENTITY_REQUIRED_MESSAGE.to_owned())?
+        .1
+        .is_some();
     // An explicit Identity session is sufficient and avoids touching the
     // platform credential store (which may be an interactive OS keychain).
     // Fall back to the stored OAuth snapshot only when the process did not
