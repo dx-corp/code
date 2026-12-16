@@ -224,9 +224,10 @@ jobs:
       - prepare
       - binaries
       - identity-readiness
-    # Public free hosted minutes by default. Do not point this at private
-    # self-hosted labels unless the runner group allows public repos.
-    runs-on: ${{ vars.PUBLIC_RELEASE_RUNNER || 'ubuntu-latest' }}
+    # npm verifies the provenance bundle a trusted publish signs, and accepts
+    # it only from GitHub-hosted runners: a self-hosted runner gets E422. This
+    # repository is public, so hosted minutes are free.
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: npm-release
     permissions:
