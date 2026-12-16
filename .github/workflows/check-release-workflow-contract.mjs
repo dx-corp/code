@@ -423,9 +423,13 @@ export function validateReleaseWorkflow(source) {
 			failures.push(`${name} job must not be conditional or ignored`);
 		}
 	}
+	// npm accepts a trusted publish's provenance only from GitHub-hosted
+	// runners, so publish always runs on ubuntu-latest.
+	if (publish.runsOn !== "ubuntu-latest") {
+		failures.push("publish must run on GitHub-hosted ubuntu-latest for npm provenance");
+	}
 	for (const [name, job] of [
 		["prepare", prepare],
-		["publish", publish],
 		["github-release", release],
 		["post-publish-canary", canary],
 	]) {
@@ -610,9 +614,7 @@ export function validateReleaseWorkflow(source) {
 		'publish_package "$ALIAS_PACKAGE_NAME" "$ALIAS_TARBALL" "$ALIAS_PACKED_INTEGRITY"',
 	];
 	const oidcCall =
-		'if publish_or_verify publish_with_oidc "$package_name" "$tarball" "$packed_integrity"; then';
-	const tokenCall =
-		'publish_or_verify publish_with_token "$package_name" "$tarball" "$packed_integrity"';
+		'publish_or_verify publish_with_oidc "$package_name" "$tarball" "$packed_integrity"';
 	const packageCallIndexes = expectedPackageCalls.map((line) =>
 		topLevelPublishLines.indexOf(line),
 	);
@@ -625,7 +627,7 @@ export function validateReleaseWorkflow(source) {
 		packageCallIndexes[1] <= packageCallIndexes[0] ||
 		topLevelPublishLines.filter((line) => expectedPackageCalls.includes(line))
 			.length !== 2 ||
-		!publishLines.includes(tokenCall) ||
+		!publishLines.includes(oidcCall) ||
 		prePublishTerminations.length !== 0 ||
 		publishLines.includes("if false; then") ||
 		publishLines.some((line) => /^npm\s*\(\)\s*\{/u.test(line)) ||
@@ -636,16 +638,11 @@ export function validateReleaseWorkflow(source) {
 			'if [[ "$registry_integrity" != "$packed_integrity" ]]; then',
 		)
 	) {
-		failures.push("token-backed npm publication must not be bypassed");
+		failures.push("npm publication must not be bypassed");
 	}
 	const oidcCalls = publishLines.filter(
 		(line) => line === oidcCall,
 	).length;
-	const tokenCalls = publishLines.filter(
-		(line) => line === tokenCall,
-	).length;
-	const oidcCallIndex = publishLines.indexOf(oidcCall);
-	const tokenPublishIndex = publishLines.indexOf(tokenCall);
 	const npmPublishLines = publishLines.filter((line) =>
 		line.startsWith("npx --yes npm@11.10.0 publish "),
 	);
@@ -654,27 +651,25 @@ export function validateReleaseWorkflow(source) {
 	]);
 	if (
 		oidcCalls !== 1 ||
-		tokenCalls !== 1 ||
-		oidcCallIndex < 0 ||
-		tokenPublishIndex <= oidcCallIndex ||
 		!publishLines.includes("publish_with_oidc() {") ||
-		!publishLines.includes("publish_with_token() {") ||
-		!publishLines.includes('if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then') ||
 		publishLines.some(
 			(line) =>
 				line.includes("NPM_PUBLISH_AUTH_MODE") ||
-				line.includes("--provenance"),
+				line.includes("--provenance") ||
+				line.includes("NODE_AUTH_TOKEN") ||
+				line.includes("NPM_TOKEN") ||
+				line.includes("_authToken"),
 		)
 	) {
 		failures.push(
-			"the public release lane must publish OIDC-first with a token-backed npm publication fallback",
+			"the public release lane must publish only through npm trusted publishing (OIDC)",
 		);
 	}
 	if (
-		npmPublishLines.length !== 2 ||
+		npmPublishLines.length !== 1 ||
 		npmPublishLines.some((line) => !expectedPublishLines.has(line))
 	) {
-		failures.push("trusted and token modes must execute exact unswallowed npm publish commands");
+		failures.push("trusted publishing must execute one exact unswallowed npm publish command");
 	}
     for (const line of [
         'wait_for_registry "$PACKAGE_NAME" "$PACKED_INTEGRITY"',
@@ -706,10 +701,10 @@ export function validateReleaseWorkflow(source) {
 			ALIAS_PACKAGE_NAME: "@evalops/maestro",
 			ALIAS_PACKED_INTEGRITY: "${{ steps.pack.outputs.alias_integrity }}",
 			ALIAS_TARBALL: "${{ steps.pack.outputs.alias_tarball }}",
-			NODE_AUTH_TOKEN: "${{ secrets.NPM_TOKEN }}",
 			NPM_TAG: "${{ needs.prepare.outputs.npm_tag }}",
 			PACKAGE_NAME: "${{ needs.prepare.outputs.package_name }}",
 			PACKED_INTEGRITY: "${{ steps.pack.outputs.integrity }}",
+			PLATFORM_PACKAGES: "${{ steps.pack.outputs.platforms }}",
 			RELEASE_VERSION: "${{ needs.prepare.outputs.release_version }}",
 			TARBALL: "${{ steps.pack.outputs.tarball }}",
 			NPM_CONFIG_FETCH_RETRIES: "1",
