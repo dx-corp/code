@@ -425,8 +425,9 @@ jobs:
             local packed_integrity="$2"
             local registry_integrity=""
             local attempt remaining
-            local deadline=$((SECONDS + 300))
-            for attempt in {1..60}; do
+            # A 147 MB publish took 5m40s to appear in the registry (v0.10.117).
+            local deadline=$((SECONDS + 900))
+            for attempt in {1..180}; do
               remaining=$((deadline - SECONDS))
               if [[ "$remaining" -le 0 ]]; then break; fi
               registry_integrity="$(timeout "${remaining}s" npm view "${package_name}@${RELEASE_VERSION}" --registry "$NPM_CONFIG_REGISTRY" dist.integrity 2>/dev/null)" || registry_integrity=""
@@ -439,7 +440,7 @@ jobs:
               fi
               remaining=$((deadline - SECONDS))
               if [[ "$remaining" -le 5 ]]; then break; fi
-              if [[ "$attempt" -lt 60 ]]; then sleep 5; fi
+              if [[ "$attempt" -lt 180 ]]; then sleep 5; fi
             done
             echo "::error::Registry metadata did not propagate for ${package_name}@${RELEASE_VERSION}; rerun after it is readable."
             return 1
