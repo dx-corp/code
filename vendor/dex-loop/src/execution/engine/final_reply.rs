@@ -165,13 +165,16 @@ pub trait FinalCheck: Send + Sync {
     /// [`reflect`](Self::reflect) with the spend of any model call the
     /// check made to decide. The engine counts that spend in the turn's
     /// budget before it allows a rewrite. A check that runs no model keeps
-    /// this default.
+    /// this default. `failed` holds the turn's calls that did not succeed:
+    /// they support a statement that a call was denied or failed, never a
+    /// fact about the workspace.
     fn reflect_metered<'a>(
         &'a self,
         thread: &'a crate::ThreadId,
         _asked: &'a str,
         reply: &'a str,
         outputs: &'a [crate::TurnOutput],
+        _failed: &'a [crate::TurnOutput],
         held: &'a [crate::ToolName],
     ) -> futures_util::future::BoxFuture<'a, Reflection> {
         Box::pin(async move {
@@ -454,6 +457,7 @@ where
                 &asked,
                 reply,
                 ctx.turn_outputs(),
+                ctx.turn_failures(),
                 ctx.authorized_tools(),
             )
             .await;

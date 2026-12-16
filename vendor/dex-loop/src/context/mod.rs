@@ -332,6 +332,7 @@ pub struct Context {
     /// What this turn's tools returned, derived from the durable log, for a
     /// final check. Kept outside compactable history.
     turn_outputs: Vec<TurnOutput>,
+    turn_failures: Vec<TurnOutput>,
     authorized_principal: Option<PrincipalId>,
     /// Unknown call outcomes in this turn, derived from the durable log.
     /// Kept outside model history so compaction cannot permit a fresh retry.
@@ -452,6 +453,7 @@ impl Context {
             policy_blocks: Vec::new(),
             pending_turns: Vec::new(),
             turn_outputs: Vec::new(),
+            turn_failures: Vec::new(),
             pre_started: Vec::new(),
             last_compaction: None,
             failed_call: None,
@@ -704,6 +706,13 @@ impl Context {
     /// What this turn's tools returned, oldest first; failed calls are left out.
     pub fn turn_outputs(&self) -> &[TurnOutput] {
         &self.turn_outputs
+    }
+
+    /// What this turn's calls that did not succeed returned (a denial, a
+    /// refusal or an error), oldest first. They prove no fact about the
+    /// workspace; they show what Dex tried and why it got nothing.
+    pub fn turn_failures(&self) -> &[TurnOutput] {
+        &self.turn_failures
     }
 
     /// The admitted message that opened this turn, before any steers.
@@ -1491,15 +1500,18 @@ impl Context {
                         delivery: None,
                     });
                 }
+                let proposed = self.proposed_call(call);
+                let record = TurnOutput {
+                    call: call.clone(),
+                    tool: proposed.map(|proposed| proposed.tool.clone()),
+                    args: proposed.map(|proposed| proposed.args.clone()),
+                    output: output.clone(),
+                    receipt: receipt.clone(),
+                };
                 if *outcome == Outcome::Succeeded {
-                    let proposed = self.proposed_call(call);
-                    self.turn_outputs.push(TurnOutput {
-                        call: call.clone(),
-                        tool: proposed.map(|proposed| proposed.tool.clone()),
-                        args: proposed.map(|proposed| proposed.args.clone()),
-                        output: output.clone(),
-                        receipt: receipt.clone(),
-                    });
+                    self.turn_outputs.push(record);
+                } else {
+                    self.turn_failures.push(record);
                 }
                 self.scratch.finish(call, *outcome);
                 if let Some(proposal) = self.proposed_call(call).cloned()
@@ -1924,6 +1936,7 @@ impl Context {
         }
         self.turn = Some(turn.clone());
         self.turn_outputs.clear();
+        self.turn_failures.clear();
         self.slack_draft_submission = None;
         self.acting = Some(principal.clone());
         self.status = Status::Running;

@@ -1777,6 +1777,12 @@ mod completion_claim_tests {
             &events,
         );
         assert!(context.turn_outputs().is_empty());
+        // The failed call is kept apart, so a check can tell "I couldn't
+        // file it" from a completion no call backs.
+        let [failed] = context.turn_failures() else {
+            panic!("the failed call is recorded");
+        };
+        assert_eq!(failed.output, crate::Output::Text("not filed".into()));
         assert!(
             check_turn(
                 "I filed the billing outage incident.",
