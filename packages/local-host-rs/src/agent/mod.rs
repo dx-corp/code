@@ -570,7 +570,9 @@ fn resolve_native_client(
         let identity_scope = if override_client.skips_identity_verification() {
             None
         } else {
-            let identity = crate::credential_mode::verified_current_identity_session()?;
+            // Only telemetry scope comes from this credential; the caller
+            // supplied the client, so a workload principal is enough.
+            let identity = crate::credential_mode::current_verified_identity_session()?;
             crate::telemetry::TelemetryIdentityScope::new(
                 &identity.organization_id,
                 identity.workspace_id.as_deref(),

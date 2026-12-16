@@ -75,19 +75,29 @@ pub(crate) struct IdentityIntrospection {
 enum VerifiedIdentity {
     Human(PlatformSession),
     HostedManaged(PlatformSession),
+    /// A federated workload principal (`wpr_*`): Identity exchanged a
+    /// workload's signed assertion (for example a protected CI job) for a
+    /// short-lived service token bound to one tenant. It is never a human and
+    /// never unlocks local or subscription credentials.
+    Workload(PlatformSession),
 }
+
+/// Identity names principals created by workload federation `wpr_*`.
+const FEDERATED_WORKLOAD_PRINCIPAL_PREFIX: &str = "wpr_";
 
 impl VerifiedIdentity {
     fn into_telemetry_session(self) -> PlatformSession {
         match self {
-            Self::Human(session) | Self::HostedManaged(session) => session,
+            Self::Human(session) | Self::HostedManaged(session) | Self::Workload(session) => {
+                session
+            }
         }
     }
 
     fn require_human(self) -> Result<PlatformSession> {
         match self {
             Self::Human(session) => Ok(session),
-            Self::HostedManaged(_) => bail!("{IDENTITY_REQUIRED_MESSAGE}"),
+            Self::HostedManaged(_) | Self::Workload(_) => bail!("{IDENTITY_REQUIRED_MESSAGE}"),
         }
     }
 }
@@ -403,11 +413,13 @@ fn ready_mode_from_verified_identity(
             let mode = ready_mode_from_session(session.clone(), &env, model)?;
             Ok((mode, session))
         }
-        VerifiedIdentity::HostedManaged(session) => {
+        // Service credentials (hosted Runner Host or a federated workload)
+        // only ever reach the managed model route.
+        VerifiedIdentity::HostedManaged(session) | VerifiedIdentity::Workload(session) => {
             if !ProviderRegistry::resolve_descriptor(model)
                 .is_ok_and(|descriptor| descriptor.id == "evalops")
             {
-                bail!("hosted Runner Host credentials require a managed model route");
+                bail!("service credentials require a managed model route");
             }
             Ok((DetectedMode::Platform(session.clone()), session))
         }
@@ -415,8 +427,9 @@ fn ready_mode_from_verified_identity(
 }
 
 /// Return live verified authority for the content-free first-party telemetry
-/// outbox. That endpoint accepts the same invocation scope for human and hosted
-/// service credentials and independently reauthorizes the exact tenant.
+/// outbox. That endpoint accepts the same invocation scope for human, hosted and
+/// federated workload service credentials and independently reauthorizes the
+/// exact tenant.
 /// Human-only capture and provider admission use their separate typed guards.
 pub fn current_verified_identity_session() -> Result<PlatformSession> {
     crate::safety::require_vendor_network()?;
@@ -736,6 +749,10 @@ fn verified_runtime_identity(
     hosted: bool,
 ) -> Result<VerifiedIdentity> {
     if !hosted {
+        if introspection.token_type == "service" {
+            return verified_workload_session(session, introspection)
+                .map(VerifiedIdentity::Workload);
+        }
         return verified_platform_session(session, introspection).map(VerifiedIdentity::Human);
     }
     let organization_id = introspection
@@ -763,6 +780,47 @@ fn verified_runtime_identity(
         bail!("Identity could not verify the hosted Runner Host tenant credential");
     }
     Ok(VerifiedIdentity::HostedManaged(session))
+}
+
+/// Admit a federated workload principal's service token: active, issued to a
+/// `wpr_*` principal, bound to the session's organization and a workspace, and
+/// scoped exactly to managed inference. The verified tenant replaces any
+/// locally supplied one.
+fn verified_workload_session(
+    mut session: PlatformSession,
+    introspection: IdentityIntrospection,
+) -> Result<PlatformSession> {
+    let organization_id = introspection
+        .organization_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let workspace_id = introspection
+        .workspace_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let scopes = introspection
+        .scopes
+        .iter()
+        .map(String::as_str)
+        .chain(introspection.scope.split_whitespace())
+        .collect::<Vec<_>>();
+    if !introspection.active
+        || introspection.token_type != "service"
+        || !introspection
+            .subject
+            .starts_with(FEDERATED_WORKLOAD_PRINCIPAL_PREFIX)
+        || organization_id != Some(session.organization_id.trim())
+        || workspace_id.is_none()
+        || scopes.as_slice() != [IDENTITY_REQUIRED_SCOPE]
+    {
+        bail!("{IDENTITY_REQUIRED_MESSAGE} Identity could not verify this workload credential.");
+    }
+    session.organization_id = organization_id.expect("checked above").to_owned();
+    session.workspace_id = workspace_id.map(str::to_owned);
+    session.user_id = None;
+    Ok(session)
 }
 
 fn verified_platform_session(
@@ -1241,6 +1299,101 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    fn workload_introspection() -> serde_json::Value {
+        serde_json::json!({
+            "active": true,
+            "subject": "wpr_release_test",
+            "token_type": "service",
+            "organization_id": "org_expected",
+            "workspace_id": "workspace_expected",
+            "scopes": ["llm_gateway:invoke"]
+        })
+    }
+
+    #[test]
+    fn federated_workload_admits_managed_inference_for_its_verified_tenant_only() {
+        let mut local = hosted_service_session();
+        local.workspace_id = Some("forged-workspace".into());
+        let identity = verified_runtime_identity(
+            local,
+            serde_json::from_value(workload_introspection()).unwrap(),
+            false,
+        )
+        .unwrap();
+        assert!(matches!(identity, VerifiedIdentity::Workload(_)));
+        let (mode, session) =
+            ready_mode_from_verified_identity(identity, HashMap::new(), DEFAULT_MANAGED_MODEL)
+                .unwrap();
+        assert!(matches!(mode, DetectedMode::Platform(_)));
+        assert_eq!(session.organization_id, "org_expected");
+        assert_eq!(session.workspace_id.as_deref(), Some("workspace_expected"));
+        assert_eq!(session.user_id, None);
+    }
+
+    #[test]
+    fn federated_workload_is_never_human_and_never_unlocks_local_credentials() {
+        let workload = || {
+            verified_runtime_identity(
+                hosted_service_session(),
+                serde_json::from_value(workload_introspection()).unwrap(),
+                false,
+            )
+            .unwrap()
+        };
+        assert!(workload().require_human().is_err());
+        assert_eq!(
+            workload().into_telemetry_session().organization_id,
+            "org_expected"
+        );
+        for model in [
+            "openai/gpt-5.5",
+            "openrouter/openai/o4-mini",
+            "openai-codex/gpt-5.5",
+            "codex/gpt-5.5",
+        ] {
+            let env = HashMap::from([
+                ("OPENAI_API_KEY".into(), "local-key".into()),
+                ("OPENROUTER_API_KEY".into(), "local-key".into()),
+                ("CODEX_ACCESS_TOKEN".into(), "local-key".into()),
+            ]);
+            assert!(
+                ready_mode_from_verified_identity(workload(), env, model).is_err(),
+                "must reject {model}"
+            );
+        }
+    }
+
+    #[test]
+    fn federated_workload_rejects_other_principals_scopes_and_tenants() {
+        for (field, value) in [
+            ("active", serde_json::json!(false)),
+            ("subject", serde_json::json!("runner-host")),
+            ("subject", serde_json::json!("platform-worker")),
+            ("subject", serde_json::json!("")),
+            ("organization_id", serde_json::json!("other-org")),
+            ("organization_id", serde_json::Value::Null),
+            ("workspace_id", serde_json::Value::Null),
+            ("workspace_id", serde_json::json!("")),
+            ("scopes", serde_json::json!([])),
+            (
+                "scopes",
+                serde_json::json!(["llm_gateway:invoke", "console:write"]),
+            ),
+        ] {
+            let mut projection = workload_introspection();
+            projection[field] = value;
+            assert!(
+                verified_runtime_identity(
+                    hosted_service_session(),
+                    serde_json::from_value(projection).unwrap(),
+                    false
+                )
+                .is_err(),
+                "must reject {field}"
+            );
+        }
     }
 
     #[test]
