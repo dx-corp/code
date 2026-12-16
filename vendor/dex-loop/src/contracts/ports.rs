@@ -313,6 +313,11 @@ pub enum Verdict {
         approval: ApprovalId,
         summary: String,
     },
+    /// Ask about this call itself. A positive decision resumes this exact
+    /// call through current policy, without asking the model to recreate it.
+    AskOnCall {
+        question: String,
+    },
     /// Nothing runs. The call finishes with `preview` as its result (a
     /// structured `needs_confirmation` document the model reads and turns into
     /// one plain question for the user) and the turn goes on. No approval is

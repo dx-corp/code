@@ -859,6 +859,27 @@ impl Context {
             .any(|(_, binding, _, _)| &binding.proposal_call_id == proposal)
     }
 
+    /// A question attached directly to the proposed call, rather than a
+    /// later user.ask. A changed proposal cannot inherit its answer.
+    pub fn call_decision(&self, call: &ProposedCall) -> Option<ConfirmationDecision> {
+        self.action_confirmations
+            .iter()
+            .find_map(|(question, binding, decision, used)| {
+                (question == &call.id && binding.proposal_call_id == call.id).then(|| {
+                    if !used
+                        && binding.tool == call.tool
+                        && binding.principal_id == call.principal
+                        && binding.args_digest == call.args_digest
+                        && call.args_digest == crate::args_digest(&call.args)
+                    {
+                        *decision
+                    } else {
+                        ConfirmationDecision::Unspecified
+                    }
+                })
+            })
+    }
+
     /// A typed affirmative choice for this exact action, unused by any dispatch.
     pub fn confirmed_action(&self, call: &ProposedCall) -> bool {
         let Some(id) = call
@@ -1409,6 +1430,11 @@ impl Context {
                         self.grc_script_read = Some(proposal.id.clone());
                     }
                     self.uncertain_calls.push(proposal);
+                }
+                for (question, binding, _, used) in &mut self.action_confirmations {
+                    if question == call && binding.proposal_call_id == *call {
+                        *used = true;
+                    }
                 }
                 if let Some(proposal) = self.proposed_call(call).cloned()
                     && self.confirmed_action(&proposal)

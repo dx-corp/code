@@ -648,9 +648,11 @@ where
                             }
                             // Confirmation has to bind an ordinary proposal and
                             // answer. A script cannot manufacture that transition.
-                            Verdict::NeedsConfirmation { .. } => Some(ToolResult::error(
-                                "needs confirmation: call this tool directly in conversation",
-                            )),
+                            Verdict::AskOnCall { .. } | Verdict::NeedsConfirmation { .. } => {
+                                Some(ToolResult::error(
+                                    "needs confirmation: call this tool directly in conversation",
+                                ))
+                            }
                             Verdict::NeedsApproval { approval, summary } => {
                                 self.auto_approve(ctx, call, approval, summary).await?;
                                 None

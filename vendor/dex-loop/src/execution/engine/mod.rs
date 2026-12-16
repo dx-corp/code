@@ -4,7 +4,7 @@
 //! `ModelStepCompleted` (the commit point: every proposed call, with full
 //! arguments) → per call, in order: policy → (auto-approval receipt) →
 //! `ToolStarted` → effect → `ToolFinished`. The turn ends when a step
-//! proposes no calls. No call ever parks for a human: a `NeedsApproval`
+//! proposes no calls. An owner can ask about a specific call. A `NeedsApproval`
 //! verdict is granted at once and recorded as `AutoApproved`.
 //!
 //! One exception to "after the commit point": a read-only call whose
@@ -24,6 +24,7 @@ mod interaction_mode;
 mod policy_gate;
 mod progress;
 mod question_choices;
+mod questions;
 mod transitions;
 pub use codemode::{IDLE_SCRIPTS_NOTICE, RUN_REFERENCE, run_reference};
 pub use transitions::TurnPhase;
@@ -1574,6 +1575,21 @@ where
                     }
                     return Ok(Some(Exit::Asked(call.id.clone())));
                 }
+                // Owner-bound writes resume the same proposal through schema
+                // and live policy. Ordinary questions finish with the answer.
+                Some(CallState::Asked { answer: Some(_) })
+                    if ctx.call_decision(call).is_some()
+                        && self.offered_spec(ctx, &call.tool).is_some_and(|spec| {
+                            !spec.read_only && spec.executor != ExecutorKind::User
+                        }) =>
+                {
+                    if ctx.call_decision(call) != Some(crate::ConfirmationDecision::Confirm) {
+                        self.finish(ctx, call, ToolResult::error(APPROVER_DECLINED))
+                            .await?;
+                        continue;
+                    }
+                    None
+                }
                 Some(CallState::Asked {
                     answer: Some(answer),
                 }) => {
@@ -1798,6 +1814,17 @@ where
                         .await?;
                     continue;
                 }
+                Verdict::AskOnCall { question } => {
+                    if self
+                        .flush(ctx, &calls, &mut wave, cancel, run_started, prefetch)
+                        .await?
+                    {
+                        break;
+                    }
+                    self.emit(ctx, vec![questions::on_call(call, question)])
+                        .await?;
+                    return Ok(Some(Exit::Asked(call.id.clone())));
+                }
                 // No park: the preview is the call's result, nothing runs, and
                 // the model asks the user in its reply.
                 Verdict::NeedsConfirmation { preview } => {
@@ -1909,57 +1936,8 @@ where
                         .await?;
                     continue;
                 };
-                let text = call
-                    .args
-                    .get("confirmation")
-                    .and_then(|value| value.get("proposal_call_id"))
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(|id| {
-                        ctx.action_preview(&CallId::new(id)).and_then(|proposal| {
-                            self.tools
-                                .catalog()
-                                .iter()
-                                .find(|spec| spec.name == proposal.tool)
-                                .and_then(|spec| {
-                                    ctx.action_question_text(&proposal.id, &spec.label)
-                                })
-                        })
-                    })
-                    .unwrap_or_else(|| question.to_owned());
-                let purpose = crate::SlackMessageDraft::from_form(&call.args).map(|draft| {
-                    crate::QuestionPurpose::SlackMessageDraft {
-                        principal: call.principal.clone(),
-                        draft,
-                    }
-                });
-                self.emit(
-                    ctx,
-                    vec![Event::Question {
-                        call: call.id.clone(),
-                        text,
-                        choices: question_choices::from_args(&call.args),
-                        purpose,
-                        confirmation: call
-                            .args
-                            .get("confirmation")
-                            .and_then(|value| value.get("proposal_call_id"))
-                            .and_then(serde_json::Value::as_str)
-                            .and_then(|id| ctx.action_preview(&crate::CallId::new(id)))
-                            .map(|proposal| {
-                                let mut args = proposal.args.clone();
-                                if let Some(args) = args.as_object_mut() {
-                                    args.remove("confirmation");
-                                }
-                                crate::ActionConfirmation {
-                                    proposal_call_id: proposal.id.clone(),
-                                    tool: proposal.tool.clone(),
-                                    args_digest: crate::args_digest(&args),
-                                    principal_id: proposal.principal.clone(),
-                                }
-                            }),
-                    }],
-                )
-                .await?;
+                let event = questions::from_ask(ctx, call, question, self.tools.catalog());
+                self.emit(ctx, vec![event]).await?;
                 return Ok(Some(Exit::Asked(call.id.clone())));
             }
             if self.replayable_read(&spec) {
