@@ -8,8 +8,12 @@ import { spawnSync } from 'node:child_process';
 
 const workflow = readFileSync(new URL('./release.yml', import.meta.url), 'utf8');
 const authentication = workflow.split('node scripts/verify-staged-release.mjs release-binaries "$RELEASE_VERSION"')[1].split('          chmod')[0];
+// The step runs on Linux runners and uses GNU `sha256sum --check --strict`;
+// BSD sha256sum (first on macOS PATH) rejects --strict, which fails the valid
+// case and passes the others for the wrong reason.
+const gnuSha256sum = /GNU coreutils/.test(spawnSync('sha256sum', ['--version'], {encoding:'utf8'}).stdout ?? '');
 for (const mode of ['valid', 'changed', 'missing', 'unexpected-helper']) {
-  test(`older-source marker authentication: ${mode}`, t => {
+  test(`older-source marker authentication: ${mode}`, {skip: !gnuSha256sum && 'needs GNU sha256sum, as on the Linux release runner'}, t => {
     const root = mkdtempSync(join(tmpdir(), 'device-marker-'));
     t.after(() => rmSync(root, {recursive:true, force:true}));
     const dir = join(root, 'release-binaries'); mkdirSync(dir);
