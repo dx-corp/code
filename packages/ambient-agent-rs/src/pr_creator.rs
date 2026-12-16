@@ -77,7 +77,7 @@ pub struct PrCreator {
 impl PrCreator {
     fn format_pr_body(body: &str) -> String {
         format!(
-            "{}\n\n---\n*Created by [Ambient Agent](https://github.com/evalops/maestro)*",
+            "{}\n\n---\n*Created by [Ambient Agent](https://github.com/dx-corp/code)*",
             body
         )
     }
@@ -836,7 +836,7 @@ mod tests {
     fn test_format_pr_body_uses_maestro_repo_link() {
         let body = PrCreator::format_pr_body("Implemented fixes");
         assert!(body.contains("Created by [Ambient Agent]"));
-        assert!(body.contains("https://github.com/evalops/maestro"));
+        assert!(body.contains("https://github.com/dx-corp/code"));
         assert!(!body.contains("https://github.com/evalops/composer"));
     }
 }

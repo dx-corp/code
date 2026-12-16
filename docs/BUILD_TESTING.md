@@ -34,6 +34,17 @@ rm "$tarball"
 
 This validates package metadata, installs the tarball in a clean directory, audits it, and runs the installed launcher through npm's `.bin` symlink. `npm run smoke:release-native-only` separately proves the packaged binary runs with Node, npm, npx, and Bun absent from the child `PATH`.
 
+## Per-platform npm packages
+
+The release publishes each binary as its own package, `deixic-code-<os>-<arch>` in the main package's npm scope, which the main package lists as exact-version `optionalDependencies`. npm installs only the package whose `os` and `cpu` match the host. The launcher looks for the binary in that package, nested under the main package or beside it in the scope, and falls back to `vendor/maestro/<platform>-<arch>` for local builds.
+
+```bash
+node scripts/materialize-native-package.mjs --input-dir release-binaries --platform-packages npm
+tarball=$(npm pack --silent)
+platform_tarball=$(cd npm/linux-x64 && npm pack --silent --pack-destination ../..)
+node scripts/smoke-packed-cli.js "$tarball" "$platform_tarball"
+```
+
 ## Release binaries
 
 `node scripts/build-release-binary.mjs --platform <platform>` builds the canonical binary from the root workspace. Supported package platforms are `linux-x64`, `linux-arm64`, `darwin-x64`, and `darwin-arm64`.

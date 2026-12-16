@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="${MAESTRO_RELEASE_REPO:-evalops/maestro}"
+REPO="${MAESTRO_RELEASE_REPO:-dx-corp/code}"
 install_channel="${MAESTRO_INSTALL_CHANNEL:-stable}"
 COSIGN_VERSION="2.6.1"
 STABLE_CHANNEL_KEY_ID="stable-2026-08-0c3df2ac"
@@ -9,9 +9,11 @@ PRERELEASE_CHANNEL_KEY_ID="preview-2026-08-912a0dab"
 STABLE_CHANNEL_PUBLIC_KEY="IYgvaSwf2E9DioyEZ6Qcp/QMD1xpsjS0JgYluAAt0pE="
 PRERELEASE_CHANNEL_PUBLIC_KEY="4DS+odrY7y1PMg7o4s0jY1FkgcPQb8jjdy0Nst05soA="
 # Historical blobs were signed by evalops/maestro-internal and evalops/maestro
-# release.yml. Live blobs are signed by Mono's maestro-release.yml. Keep both
-# organization aliases valid across the evalops -> dx-corp slug cutover.
-COSIGN_IDENTITY_REGEXP='^https://github.com/(evalops|dx-corp)/(maestro-internal/.github/workflows/release\.yml|maestro/.github/workflows/release\.yml|mono/.github/workflows/maestro-release\.yml)@'
+# release.yml. Mono's maestro-release.yml signs the staged binaries, and the
+# public release.yml in dx-corp/code (evalops/maestro before the rename) signs
+# the published SHA256SUMS. Keep both organization aliases valid across the
+# evalops -> dx-corp slug cutover.
+COSIGN_IDENTITY_REGEXP='^https://github.com/(evalops|dx-corp)/(maestro-internal/.github/workflows/release\.yml|maestro/.github/workflows/release\.yml|code/.github/workflows/release\.yml|mono/.github/workflows/maestro-release\.yml)@'
 COSIGN_OIDC_ISSUER="https://token.actions.githubusercontent.com"
 
 fail() {

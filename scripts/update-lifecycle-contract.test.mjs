@@ -18,7 +18,7 @@ test("update lifecycle contract names every machine-readable surface", () => {
 	assert.equal(contract.commands.status.jsonSchema.channel, "stable|beta|alpha");
 	assert.equal(
 		contract.persistence.channelManifestSource.releaseListUrl,
-		"https://api.github.com/repos/evalops/maestro/releases",
+		"https://api.github.com/repos/dx-corp/code/releases",
 	);
 	assert.equal(contract.persistence.channelManifestSource.releaseAsset, "channel-manifest.json");
 	assert.equal(
@@ -98,17 +98,20 @@ test("installer and release workflow preserve receipt metadata", () => {
 	// before packaging and publishing it. CI must enforce the actual owner in
 	// each checkout, rather than accepting a private build template as the
 	// public publishing entrypoint.
-	const publicMirror = existsSync(new URL("../.github/workflows/check-release-workflow-contract.mjs", import.meta.url));
-	if (publicMirror) {
+	// release.yml is the public publishing workflow in both checkouts (Mono
+	// keeps it identical to dx-corp/code's); Mono's maestro-release.yml builds
+	// the signed receipt it authenticates.
+	const nativeReleasePath = new URL("../../../.github/workflows/maestro-release.yml", import.meta.url);
+	{
 		assert.match(release, /repository_dispatch:/);
 		assert.match(release, /maestro-signed-release/);
 		assert.match(release, /MONO_SHA256SUMS\.cosign\.bundle/);
 		assert.match(release, /node scripts\/verify-staged-release\.mjs release-binaries "\$RELEASE_VERSION"/);
 		assert.match(release, /files\+=\(release-metadata\.json/);
 		assert.doesNotMatch(release, /evalops-internal-arc/);
-	} else {
-		assert.match(release, /create-release-metadata\.mjs/);
-		assert.match(release, /files\+=\([^\n]*release-metadata\.json/);
+	}
+	if (existsSync(nativeReleasePath)) {
+		assert.match(readFileSync(nativeReleasePath, "utf8"), /create-release-metadata\.mjs/);
 	}
 	assert.match(release, /release-metadata\.json/);
 	assert.match(release, /create-release-channel-manifest\.mjs/);
@@ -135,6 +138,10 @@ test("installer certificate identity accepts historical and renamed organization
 		);
 		assert.match(
 			`https://github.com/${owner}/mono/.github/workflows/maestro-release.yml@refs/heads/main`,
+			identity,
+		);
+		assert.match(
+			`https://github.com/${owner}/code/.github/workflows/release.yml@refs/heads/main`,
 			identity,
 		);
 	}

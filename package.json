@@ -94,7 +94,7 @@
   "license": "BUSL-1.1",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/evalops/maestro.git"
+    "url": "git+https://github.com/dx-corp/code.git"
   },
   "packageManager": "npm@11.18.0",
   "devDependencies": {

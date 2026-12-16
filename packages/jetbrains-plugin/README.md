@@ -1,6 +1,6 @@
 # Deixic Code JetBrains Plugin
 
-JetBrains IDE integration for [Deixic Code](https://github.com/evalops/maestro), the AI coding assistant. The existing repository and package URLs remain compatibility coordinates.
+JetBrains IDE integration for [Deixic Code](https://github.com/dx-corp/code), the AI coding assistant. The existing repository and package URLs remain compatibility coordinates.
 
 ## Features
 

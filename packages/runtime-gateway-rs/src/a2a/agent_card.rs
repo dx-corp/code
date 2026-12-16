@@ -51,9 +51,7 @@ pub(crate) fn a2a_extended_agent_card(head: &RequestHead, config: &Config) -> Va
     if let Value::Object(card_object) = &mut card {
         card_object.insert(
             "documentationUrl".to_string(),
-            Value::String(
-                "https://github.com/evalops/maestro/tree/main/docs/protocols".to_string(),
-            ),
+            Value::String("https://github.com/dx-corp/code/tree/main/docs/protocols".to_string()),
         );
         card_object.insert(
             "metadata".to_string(),

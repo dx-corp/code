@@ -27,7 +27,7 @@ available through `/approvals`.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/evalops/maestro/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/dx-corp/code/main/scripts/install.sh | bash
 deixic-code --version
 ```
 
@@ -52,8 +52,8 @@ the newest source; beta is deliberately one source commit and one patch line
 behind alpha:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/evalops/maestro/main/scripts/install.sh | MAESTRO_INSTALL_CHANNEL=beta bash
-curl -fsSL https://raw.githubusercontent.com/evalops/maestro/main/scripts/install.sh | MAESTRO_INSTALL_CHANNEL=alpha bash
+curl -fsSL https://raw.githubusercontent.com/dx-corp/code/main/scripts/install.sh | MAESTRO_INSTALL_CHANNEL=beta bash
+curl -fsSL https://raw.githubusercontent.com/dx-corp/code/main/scripts/install.sh | MAESTRO_INSTALL_CHANNEL=alpha bash
 npm install -g @evalops/maestro@beta
 npm install -g @evalops/maestro@alpha
 ```

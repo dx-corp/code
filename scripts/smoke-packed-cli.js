@@ -17,13 +17,19 @@ import {
 import { getPackageMetadata } from "./package-metadata.js";
 import { loadRootPackage } from "./workspace-utils.js";
 
-const tarballArg = process.argv[2];
+// Extra tarballs are this host's @evalops/deixic-code-<os>-<arch> platform
+// package, installed beside the main package the way npm resolves its
+// optionalDependencies, before either exists on the registry.
+const [tarballArg, ...platformTarballArgs] = process.argv.slice(2);
 if (!tarballArg) {
-	console.error("Usage: node scripts/smoke-packed-cli.js <path-to-tarball>");
+	console.error(
+		"Usage: node scripts/smoke-packed-cli.js <path-to-tarball> [platform-package-tarball...]",
+	);
 	process.exit(1);
 }
 
 const tarballPath = resolve(process.cwd(), tarballArg);
+const platformTarballPaths = platformTarballArgs.map((arg) => resolve(process.cwd(), arg));
 const tarballSizeBytes = statSync(tarballPath).size;
 const maxTarballSizeBytes = Number.parseInt(
 	process.env.MAESTRO_MAX_PACK_SIZE_BYTES ?? `${100 * 1024 * 1024}`,
@@ -35,11 +41,14 @@ if (!Number.isFinite(maxTarballSizeBytes) || maxTarballSizeBytes <= 0) {
 	process.exit(1);
 }
 
-if (tarballSizeBytes > maxTarballSizeBytes) {
-	console.error(
-		`Tarball ${tarballPath} is ${tarballSizeBytes} bytes, exceeding limit ${maxTarballSizeBytes}.`,
-	);
-	process.exit(1);
+for (const path of [tarballPath, ...platformTarballPaths]) {
+	const sizeBytes = statSync(path).size;
+	if (sizeBytes > maxTarballSizeBytes) {
+		console.error(
+			`Tarball ${path} is ${sizeBytes} bytes, exceeding limit ${maxTarballSizeBytes}.`,
+		);
+		process.exit(1);
+	}
 }
 
 const rootPackage = loadRootPackage();
@@ -62,7 +71,7 @@ function runNpmInstallSmoke() {
 			cwd: tempDir,
 			stdio: "ignore",
 		});
-		execFileSync(npmCommand, ["install", tarballPath], {
+		execFileSync(npmCommand, ["install", tarballPath, ...platformTarballPaths], {
 			cwd: tempDir,
 			stdio: "inherit",
 		});

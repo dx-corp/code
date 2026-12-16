@@ -9,7 +9,7 @@ Deixic Code is a coding agent for real software work. The interactive surface is
 One-line install (macOS / Linux):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/evalops/maestro/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/dx-corp/code/main/scripts/install.sh | bash
 ```
 
 Package managers (contributors and source workflows):

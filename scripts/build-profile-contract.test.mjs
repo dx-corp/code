@@ -28,6 +28,10 @@ const mirror = existsSync(mirrorPath) ? read(".github/workflows/public-release-m
 // Mono's image publisher; the public mirror publishes through ghcr-publish.yml.
 const maestroPublishPath = new URL("../../../.github/workflows/maestro-publish.yml", import.meta.url);
 const maestroPublish = existsSync(maestroPublishPath) ? readFileSync(maestroPublishPath, "utf8") : "";
+// Mono's native release build; release.yml here is the public publishing
+// workflow, kept identical to dx-corp/code's.
+const nativeReleasePath = new URL("../../../.github/workflows/maestro-release.yml", import.meta.url);
+const nativeRelease = existsSync(nativeReleasePath) ? readFileSync(nativeReleasePath, "utf8") : release;
 const runtimeConformance = read("scripts/run-runtime-conformance.mjs");
 const passport = read("scripts/generate-runtime-passport.mjs");
 
@@ -185,10 +189,10 @@ test("internal release artifacts are proven by exact-runtime conformance and pas
 	assert.match(runtimeConformance, /FETCH_TIMEOUT_MS/);
 	assert.match(runtimeConformance, /--artifact-digest/);
 	assert.match(passport, /runtime-passport\.v1/);
-	assert.match(release, /Conformance against the exact native release artifact/);
-	assert.match(release, /Conformance against the exact release binary/);
-	assert.match(release, /host_arch.*uname -m/);
-	assert.match(release, /runtime-passport-maestro-\$\{platform\}\.cosign\.bundle/);
+	assert.match(nativeRelease, /Conformance against the exact native release artifact/);
+	assert.match(nativeRelease, /Conformance against the exact release binary/);
+	assert.match(nativeRelease, /host_arch.*uname -m/);
+	assert.match(nativeRelease, /runtime-passport-maestro-\$\{platform\}\.cosign\.bundle/);
 	assert.match(ghcr, /Conformance against the exact OCI release artifact/);
 	assert.match(ghcr, /push: \$\{\{ github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/tags\/recovery-publisher-e0c1a2d-v2' \}\}/);
 	assert.match(ghcr, /load: \$\{\{ env\.PUBLISH_MAIN == 'true' \}\}/);
