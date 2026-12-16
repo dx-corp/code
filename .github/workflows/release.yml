@@ -277,6 +277,12 @@ jobs:
           } >> "$GITHUB_OUTPUT"
       - name: Smoke packed package without JS runtime
         env:
+          # The single package carries all four native binaries, so every
+          # install downloads all four. 200 MiB holds until the release ships
+          # per-platform optionalDependencies packages
+          # (@evalops/deixic-code-<os>-<arch>), which bring each install back
+          # to one binary and let this cap return to 100 MiB.
+          MAESTRO_MAX_PACK_SIZE_BYTES: "209715200"
           MAESTRO_REQUIRE_PACKAGED_TUI: "1"
           NPM_CONFIG_FETCH_RETRIES: "1"
           NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: "2000"
