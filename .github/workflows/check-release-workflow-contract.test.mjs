@@ -120,7 +120,7 @@ jobs:
           node scripts/verify-staged-release.mjs release-binaries "$RELEASE_VERSION"
   publish:
     needs: [prepare, binaries, identity-readiness]
-    runs-on: \${{ vars.PUBLIC_RELEASE_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     environment:
       name: npm-release
     permissions:
@@ -141,11 +141,11 @@ jobs:
           npm run check:rust-only-runtime
       - name: Publish to npm
         env:
-          NODE_AUTH_TOKEN: \${{ secrets.NPM_TOKEN }}
           NPM_TAG: \${{ needs.prepare.outputs.npm_tag }}
           PACKAGE_NAME: \${{ needs.prepare.outputs.package_name }}
           ALIAS_PACKAGE_NAME: "@evalops/maestro"
           PACKED_INTEGRITY: \${{ steps.pack.outputs.integrity }}
+          PLATFORM_PACKAGES: \${{ steps.pack.outputs.platforms }}
           ALIAS_PACKED_INTEGRITY: \${{ steps.pack.outputs.alias_integrity }}
           RELEASE_VERSION: \${{ needs.prepare.outputs.release_version }}
           TARBALL: \${{ steps.pack.outputs.tarball }}
@@ -160,15 +160,6 @@ jobs:
           publish_with_oidc() {
             local tarball="$1"
             npx --yes npm@11.10.0 publish "\$tarball" --access public --tag "\$NPM_TAG" --registry "$NPM_CONFIG_REGISTRY"
-          }
-          publish_with_token() {
-            local tarball="$1"
-            if [[ -z "\${NODE_AUTH_TOKEN:-}" ]]; then
-              return 1
-            fi
-            NPM_CONFIG_USERCONFIG="\$RUNNER_TEMP/npmrc" \\
-              NODE_AUTH_TOKEN="\$NODE_AUTH_TOKEN" \\
-              npx --yes npm@11.10.0 publish "\$tarball" --access public --tag "\$NPM_TAG" --registry "$NPM_CONFIG_REGISTRY"
           }
           verify_published_tarball() {
             local package_name="$1"
@@ -215,10 +206,7 @@ jobs:
             if [[ "\$registry_status" -eq 2 ]]; then
               return 2
             fi
-            if publish_or_verify publish_with_oidc "\$package_name" "\$tarball" "\$packed_integrity"; then
-              return 0
-            fi
-            publish_or_verify publish_with_token "\$package_name" "\$tarball" "\$packed_integrity"
+            publish_or_verify publish_with_oidc "\$package_name" "\$tarball" "\$packed_integrity"
           }
           publish_package "\$PACKAGE_NAME" "\$TARBALL" "\$PACKED_INTEGRITY"
           wait_for_registry "\$PACKAGE_NAME" "\$PACKED_INTEGRITY"
@@ -374,12 +362,12 @@ test("release-test tokens come only from the workload exchange", () => {
 
 test("rejects dormant npm publish helpers", () => {
 	const dormant = completeWorkflow.replace(
-		'publish_or_verify publish_with_token "$package_name" "$tarball" "$packed_integrity"',
+		'publish_or_verify publish_with_oidc "$package_name" "$tarball" "$packed_integrity"',
 		"          true\n",
 	);
 	assert.ok(
 		validateReleaseWorkflow(dormant).some((failure) =>
-			failure.includes("token-backed npm publication"),
+			failure.includes("npm publication must not be bypassed"),
 		),
 	);
 });
@@ -399,8 +387,8 @@ test("rejects swallowed npm publish failures", () => {
 test("comments cannot spoof environment, permissions, or dependencies", () => {
 	const spoofed = completeWorkflow
 		.replace(
-			"  publish:\n    needs: [prepare, binaries, identity-readiness]\n    runs-on: ${{ vars.PUBLIC_RELEASE_RUNNER || 'ubuntu-latest' }}\n    environment:\n      name: npm-release\n    permissions:\n      contents: read\n      id-token: write\n",
-			"  publish:\n    needs: [prepare, binaries, identity-readiness]\n    runs-on: ${{ vars.PUBLIC_RELEASE_RUNNER || 'ubuntu-latest' }}\n    environment:\n      name: npm-release\n    permissions:\n      # contents: read\n      id-token: write\n",
+			"  publish:\n    needs: [prepare, binaries, identity-readiness]\n    runs-on: ubuntu-latest\n    environment:\n      name: npm-release\n    permissions:\n      contents: read\n      id-token: write\n",
+			"  publish:\n    needs: [prepare, binaries, identity-readiness]\n    runs-on: ubuntu-latest\n    environment:\n      name: npm-release\n    permissions:\n      # contents: read\n      id-token: write\n",
 		)
 		.replace("    environment:\n      name: npm-release\n", "    # environment: npm-release\n")
 		.replace("      - publish\n", "      # - publish # needs: publish\n");
@@ -441,8 +429,8 @@ test("rejects extra workflow or job write permissions", () => {
 
 test("rejects publish checkout without contents read", () => {
 	const unreadablePublish = completeWorkflow.replace(
-		"  publish:\n    needs: [prepare, binaries, identity-readiness]\n    runs-on: ${{ vars.PUBLIC_RELEASE_RUNNER || 'ubuntu-latest' }}\n    environment:\n      name: npm-release\n    permissions:\n      contents: read\n      id-token: write\n",
-		"  publish:\n    needs: [prepare, binaries, identity-readiness]\n    runs-on: ${{ vars.PUBLIC_RELEASE_RUNNER || 'ubuntu-latest' }}\n    environment:\n      name: npm-release\n    permissions:\n      id-token: write\n",
+		"  publish:\n    needs: [prepare, binaries, identity-readiness]\n    runs-on: ubuntu-latest\n    environment:\n      name: npm-release\n    permissions:\n      contents: read\n      id-token: write\n",
+		"  publish:\n    needs: [prepare, binaries, identity-readiness]\n    runs-on: ubuntu-latest\n    environment:\n      name: npm-release\n    permissions:\n      id-token: write\n",
 	);
 	assert.ok(
 		validateReleaseWorkflow(unreadablePublish).some((failure) =>
@@ -616,12 +604,12 @@ test("rejects disabled or shell-dormant npm publication", () => {
 	);
 
 	const dormantBranch = completeWorkflow.replace(
-		'publish_or_verify publish_with_token "$package_name" "$tarball" "$packed_integrity"',
-		'if false; then\n            publish_or_verify publish_with_token "$package_name" "$tarball" "$packed_integrity"\n          fi',
+		'publish_or_verify publish_with_oidc "$package_name" "$tarball" "$packed_integrity"',
+		'if false; then\n            publish_or_verify publish_with_oidc "$package_name" "$tarball" "$packed_integrity"\n          fi',
 	);
 	assert.ok(
 		validateReleaseWorkflow(dormantBranch).some((failure) =>
-			failure.includes("token-backed npm publication"),
+			failure.includes("npm publication must not be bypassed"),
 		),
 	);
 });
@@ -713,8 +701,8 @@ test("rejects unauthorized early success or a shell function that shadows npm", 
 	);
 
 	const shadowed = completeWorkflow.replace(
-		"          publish_with_token() {\n",
-		"          npm() { return 0; }\n          publish_with_token() {\n",
+		"          publish_with_oidc() {\n",
+		"          npm() { return 0; }\n          publish_with_oidc() {\n",
 	);
 	assert.ok(
 		validateReleaseWorkflow(shadowed).some((failure) =>
@@ -772,7 +760,7 @@ test("rejects npm publication or reconciliation without the public registry", ()
 	);
 	assert.ok(
 		validateReleaseWorkflow(inheritedRegistry).some((failure) =>
-			failure.includes("exact unswallowed npm publish commands"),
+			failure.includes("exact unswallowed npm publish command"),
 		),
 	);
 
@@ -797,14 +785,23 @@ test("rejects npm publication or reconciliation without the public registry", ()
 	);
 });
 
-test("rejects removing the token-backed publish fallback", () => {
-	const trusted = completeWorkflow.replace(
-		"          publish_with_token() {\n",
-		"          publish_with_trusted_publisher() {\n",
+test("rejects reintroducing a token-backed publish path", () => {
+	const tokenEnv = completeWorkflow.replace(
+		"          NPM_TAG: \${{ needs.prepare.outputs.npm_tag }}\n",
+		"          NODE_AUTH_TOKEN: \${{ secrets.NPM_TOKEN }}\n          NPM_TAG: \${{ needs.prepare.outputs.npm_tag }}\n",
 	);
 	assert.ok(
-		validateReleaseWorkflow(trusted).some((failure) =>
-			failure.includes("token-backed npm publication"),
+		validateReleaseWorkflow(tokenEnv).some((failure) =>
+			failure.includes("exact package identity"),
+		),
+	);
+	const tokenFallback = completeWorkflow.replace(
+		"          publish_with_oidc() {\n",
+		'          publish_with_token() {\n            printf "//registry.npmjs.org/:_authToken=%s\\n" "$NODE_AUTH_TOKEN" > "$RUNNER_TEMP/npmrc"\n          }\n          publish_with_oidc() {\n',
+	);
+	assert.ok(
+		validateReleaseWorkflow(tokenFallback).some((failure) =>
+			failure.includes("only through npm trusted publishing"),
 		),
 	);
 });
