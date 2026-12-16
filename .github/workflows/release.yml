@@ -260,10 +260,38 @@ jobs:
           set -euo pipefail
           test "$(node -p "require('./package.json').version")" = "$RELEASE_VERSION"
           npm run check:rust-only-runtime
-      - name: Materialize native npm package
-        run: node scripts/materialize-native-package.mjs --input-dir release-binaries
-      - id: pack
+      - id: materialize
+        name: Materialize native npm package
         run: |
+          set -euo pipefail
+          # Sources that know --platform-packages ship each binary as its own
+          # deixic-code-<os>-<arch> optional dependency; older tags still ship
+          # all four in vendor/.
+          if grep -q -- '--platform-packages' scripts/materialize-native-package.mjs; then
+            node scripts/materialize-native-package.mjs --input-dir release-binaries --platform-packages "$RUNNER_TEMP/npm-platforms"
+            echo "platform_dir=$RUNNER_TEMP/npm-platforms" >> "$GITHUB_OUTPUT"
+          else
+            node scripts/materialize-native-package.mjs --input-dir release-binaries
+          fi
+      - id: pack
+        env:
+          PLATFORM_DIR: ${{ steps.materialize.outputs.platform_dir }}
+        run: |
+          set -euo pipefail
+          platforms='[]'
+          if [[ -n "$PLATFORM_DIR" ]]; then
+            for directory in "$PLATFORM_DIR"/*/; do
+              platform="$(basename "$directory")"
+              platform_json="$(cd "$directory" && npm pack --json --pack-destination "$GITHUB_WORKSPACE")"
+              echo "$platform_json"
+              platforms="$(jq -c --arg platform "$platform" --argjson pack "$platform_json" \
+                '. + [{platform: $platform, name: $pack[0].name, tarball: $pack[0].filename, integrity: $pack[0].integrity}]' <<<"$platforms")"
+            done
+          fi
+          {
+            echo "platforms=$platforms"
+            echo "host_platform_tarball=$(jq -r '.[] | select(.platform == "linux-x64") | .tarball' <<<"$platforms")"
+          } >> "$GITHUB_OUTPUT"
           PACK_JSON=$(npm pack --json)
           echo "$PACK_JSON"
           node -e 'const fs=require("node:fs"); const p=JSON.parse(fs.readFileSync("package.json","utf8")); p.name="@evalops/maestro"; fs.writeFileSync("package.json", JSON.stringify(p, null, "\t")+"\n")'
@@ -291,7 +319,12 @@ jobs:
           NPM_CONFIG_FETCH_TIMEOUT: "30000"
           NPM_CONFIG_REGISTRY: https://registry.npmjs.org
           PACKED_TARBALL: ${{ steps.pack.outputs.tarball }}
-        run: node scripts/smoke-packed-cli.js "$PACKED_TARBALL"
+          # This runner's own platform package, installed beside the main one.
+          HOST_PLATFORM_TARBALL: ${{ steps.pack.outputs.host_platform_tarball }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086 # Empty for single-package sources.
+          node scripts/smoke-packed-cli.js "$PACKED_TARBALL" ${HOST_PLATFORM_TARBALL}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           retention-days: 14
@@ -300,6 +333,7 @@ jobs:
           path: |
             ${{ steps.pack.outputs.tarball }}
             ${{ steps.pack.outputs.alias_tarball }}
+            evalops-deixic-code-*-*.tgz
       - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -311,6 +345,7 @@ jobs:
           NPM_TAG: ${{ needs.prepare.outputs.npm_tag }}
           TARBALL: ${{ steps.pack.outputs.tarball }}
           ALIAS_TARBALL: ${{ steps.pack.outputs.alias_tarball }}
+          PLATFORM_PACKAGES: ${{ steps.pack.outputs.platforms }}
           NPM_CONFIG_FETCH_RETRIES: "1"
           NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: "2000"
           NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: "1000"
@@ -437,6 +472,14 @@ jobs:
             echo "::warning::OIDC trusted publish failed for ${package_name}; trying secrets.NPM_TOKEN fallback."
             publish_or_verify publish_with_token "$package_name" "$tarball" "$packed_integrity"
           }
+
+          # Platform packages first: the main package's optionalDependencies
+          # name their exact version, so they must resolve before it ships.
+          while IFS=$'\t' read -r platform_name platform_tarball platform_integrity; do
+            [[ -n "$platform_name" ]] || continue
+            publish_package "$platform_name" "$platform_tarball" "$platform_integrity"
+            wait_for_registry "$platform_name" "$platform_integrity"
+          done < <(jq -r '.[] | [.name, .tarball, .integrity] | @tsv' <<<"${PLATFORM_PACKAGES:-[]}")
 
           # shellcheck disable=SC2153 # Values are supplied by the step env block.
           publish_package "$PACKAGE_NAME" "$TARBALL" "$PACKED_INTEGRITY"
