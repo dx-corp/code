@@ -64,7 +64,7 @@ JSON lines. Requests on stdin carry an `id` and an `op`. Each reply echoes the
 | `start` `{fps}` | Start the stream; the reply has the display map. |
 | `focus` `{screen}` | Watch only this global screen box; omit `screen` to watch the display. |
 | `keyframe` | Send a full frame next. |
-| `snapshot` | Read the window of the app the person is working in: the frontmost app, or while the host is in front, the app that was in front before it. |
+| `snapshot` | Read the frontmost app window, or the previous app when the host is in front. The first snapshot after a successful `set_value` also reports `value_verified` for the original field. |
 | `ocr` `{screen, fast}` | Recognize text in a crop of the latest frame. |
 | `act` `{kind, ...}` | `press`, `set_value`, `focus` (element); `click`, `scroll` (point); `type`, `key`, `activate`. |
 | `stats` | Frames seen, keyframes, deltas and bytes sent. |
@@ -72,6 +72,11 @@ JSON lines. Requests on stdin carry an `id` and an `op`. Each reply echoes the
 
 Screen boxes are global points with the origin at the top left of the main
 display, the same space Electron uses.
+
+The helper holds the field reference and a digest of the requested text until
+the next snapshot or stop. It checks the full value before trimming it for
+display. A missing field, unreadable value or different window fails the check.
+The digest stays in memory on the Mac. A failed check never triggers a second write.
 
 ## Measuring
 
