@@ -364,7 +364,10 @@ where
                             )
                             .await?;
                     }
-                    let mut filter = self.sanitizer.filter();
+                    // The model reads this back: names it must send again stay
+                    // as they are (production 2026-12-15: reads named by their
+                    // customer label failed read_unknown in every script).
+                    let mut filter = self.sanitizer.tool_output_filter();
                     let mut content = filter.push(&report.content());
                     content.push_str(&filter.finish());
                     let outcome = if uncertain {
@@ -950,7 +953,7 @@ fn response(result: ToolResult) -> Result<Value, String> {
 }
 
 fn sanitize_text<S: Sanitizer>(text: &str, sanitizer: &S) -> String {
-    let mut filter = sanitizer.filter();
+    let mut filter = sanitizer.tool_output_filter();
     let mut safe = filter.push(text);
     safe.push_str(&filter.finish());
     safe

@@ -147,6 +147,36 @@ async fn a_script_returning_more_than_64_kib_succeeds_with_a_bounded_projection(
     assert!(output.contains(r#""key":"a""#) && output.contains(r#""key":"b""#));
 }
 
+/// Production 2026-12-15: a script result that named `GetExpiryForecast`
+/// reached the model as "expiry forecast", which the next script then read
+/// and failed. The model reads its script's result with the names it must
+/// send back; the public progress text is still customer-safe.
+#[tokio::test]
+async fn a_script_result_keeps_the_names_the_model_sends_back() {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![script(r#"return "next: GetExpiryForecast";"#)],
+        vec![text("done")],
+    ]);
+    let tools = JsonTools(FakeTools::new(vec![strict_read_tool("lookup")]));
+    let engine = Engine::new(
+        log.clone(),
+        model.clone(),
+        tools.clone(),
+        FakeEffects::default(),
+        Lexicon::default().with_reply_terms([("GetExpiryForecast", "expiry forecast")]),
+        Budget::default(),
+    );
+    let mut ctx = log.start_turn("t1", "compose");
+    assert_eq!(
+        engine.run(&mut ctx, &CancellationToken::new()).await,
+        Ok(Exit::Done)
+    );
+    let (outcome, output) = outer_result(&log, "t1-1-0");
+    assert_eq!(outcome, Outcome::Succeeded, "{output}");
+    assert!(output.contains("GetExpiryForecast"), "{output}");
+}
+
 #[tokio::test]
 async fn parallel_reads_then_serial_effects_project_only_selected_output() {
     let log = FakeLog::default();
