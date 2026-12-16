@@ -22,6 +22,25 @@ private func target(
     }
 }
 
+@Test func replacementReadbackMatchesTheOriginalWindowFieldAndFullText() {
+    func confirmed(_ value: Any?, _ expected: String, in current: ActionTarget<Int> = target(focused: 4),
+                   field: Int = 4) -> Bool {
+        let edit = FieldReplacement(target: target(), id: "w.1", field: 4, text: expected)
+        return edit.matches(in: current, field: field, value: value)
+    }
+    let prefix = String(repeating: "x", count: 180)
+    #expect(confirmed("A9", "A9"))
+    #expect(confirmed("", ""))
+    #expect(confirmed(prefix + "z", prefix + "z"))
+    #expect(!confirmed(prefix + "z", prefix + "b"))
+    #expect(!confirmed(" A9 ", "A9"))
+    #expect(!confirmed(nil, ""))
+    #expect(!confirmed(42, "42"))
+    #expect(!confirmed("A9", "A9", field: 5))
+    #expect(!confirmed("A9", "A9", in: target(window: 11)))
+    #expect(!confirmed("A9", "A9", in: target(pid: 12)))
+}
+
 @Test func keyboardInputRequiresTheSameField() {
     for kind in ["type", "key"] {
         #expect(!target().permits(kind, current: target(focused: 4), point: nil))
