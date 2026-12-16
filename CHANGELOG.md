@@ -51,6 +51,33 @@ versioning when releases are cut.
   and keep scheduled public runs inert so public publishing stays downstream of
   the internal source-of-truth release.
 
+## [0.10.117] - 2026-12-16
+
+### Added
+
+- Enforce Ask Dex spend caps per Identity person (#33163). <!-- maestro-release-note:e73cf9552c72 -->
+- Move GitHub CI sign-in onto declared workload federation (#33286). <!-- maestro-release-note:76bb07510480 -->
+- Add Ask Dex settings panel (#33180). <!-- maestro-release-note:98863a956bad -->
+
+### Changed
+
+- Split the Dex for Mac workspace script by responsibility (#33268). <!-- maestro-release-note:955b6de1993f -->
+
+### Fixed
+
+- Keep the sign-in hint when an injected client meets an untrusted Identity authority (#33304). <!-- maestro-release-note:a9d1c1b2704e -->
+- Renew the chrono unmaintained-advisory review (#33290). <!-- maestro-release-note:9e2567eb760b -->
+- Admit federated workload principals for managed inference (#33288). <!-- maestro-release-note:c32f40910bb7 -->
+- Distinguish a saved file from a verified control link on Mac (#33277). <!-- maestro-release-note:e3960bf507f7 -->
+- Shrink the Dex for Mac bar while listening and working (#33248). <!-- maestro-release-note:73078833fae0 -->
+- Trace and recover stalled voice actions in Dex for Mac (#33249). <!-- maestro-release-note:fd6f6cd5f990 -->
+- Exempt JavaScript test files from the desktop line limit (#33269). <!-- maestro-release-note:3174a719b014 -->
+- Verify the saved file and control before opening evidence (#33233). <!-- maestro-release-note:ad6a102799a1 -->
+- Reopen the pending Dex for Mac workspace approval (#33213). <!-- maestro-release-note:dc74e7c515de -->
+- Let the first local text read finish in Dex for Mac (#33224). <!-- maestro-release-note:f4561c5e9cd1 -->
+- Use the verified upload ID when Dex for Mac saves evidence (#33216). <!-- maestro-release-note:6061613b7590 -->
+- Keep spoken control keys intact in Dex for Mac (#33218). <!-- maestro-release-note:f7130c2257c2 -->
+
 ## [0.10.116] - 2026-12-14
 
 ### Changed
