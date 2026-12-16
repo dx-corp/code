@@ -9,6 +9,9 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod package_layout;
+use package_layout::package_owns_executable;
+
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
@@ -473,7 +476,7 @@ fn github_channel_manifest_url(tag: &str) -> String {
 }
 
 fn github_release_url(tag: &str) -> String {
-    format!("https://github.com/evalops/maestro/releases/download/{tag}")
+    format!("https://github.com/dx-corp/code/releases/download/{tag}")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1173,21 +1176,7 @@ fn package_install_context_from(
 ) -> Option<InstallContext> {
     let package_root = dunce::canonicalize(package_root).ok()?;
     let executable = dunce::canonicalize(executable).ok()?;
-    let relative = executable.strip_prefix(&package_root).ok()?;
-    let components = relative
-        .components()
-        .map(|component| component.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>();
-    if components.len() != 4
-        || components[0] != "vendor"
-        || components[1] != "maestro"
-        || components[3]
-            != if cfg!(windows) {
-                "maestro.exe"
-            } else {
-                "maestro"
-            }
-    {
+    if !package_owns_executable(&package_root, &executable) {
         return None;
     }
     let manager = match manager_override {
@@ -3224,8 +3213,7 @@ mod tests {
             key_id: STABLE_CHANNEL_KEY_ID.to_owned(),
             version: "1.2.3-rc.1".to_owned(),
             release_tag: "v1.2.3-rc.1".to_owned(),
-            release_url: "https://github.com/evalops/maestro/releases/download/v1.2.3-rc.1"
-                .to_owned(),
+            release_url: "https://github.com/dx-corp/code/releases/download/v1.2.3-rc.1".to_owned(),
             metadata_url: None,
             metadata_sha256: None,
             source_sha: "a".repeat(40),
@@ -3572,7 +3560,7 @@ mod tests {
         ));
         assert_eq!(
             github_channel_manifest_url("v0.10.67-beta.2"),
-            "https://github.com/evalops/maestro/releases/download/v0.10.67-beta.2/channel-manifest.json"
+            "https://github.com/dx-corp/code/releases/download/v0.10.67-beta.2/channel-manifest.json"
         );
     }
 
@@ -3581,11 +3569,11 @@ mod tests {
         let selected = github_release_selection("v1.2.3");
         assert_eq!(
             selected.manifest_url,
-            "https://github.com/evalops/maestro/releases/download/v1.2.3/channel-manifest.json"
+            "https://github.com/dx-corp/code/releases/download/v1.2.3/channel-manifest.json"
         );
         assert_eq!(
             selected.release_url,
-            "https://github.com/evalops/maestro/releases/download/v1.2.3"
+            "https://github.com/dx-corp/code/releases/download/v1.2.3"
         );
 
         let manifest = ChannelManifest {
@@ -4200,6 +4188,7 @@ mod tests {
         assert!(EMBEDDED_INSTALLER.contains("${asset}.cosign.bundle"));
         assert!(EMBEDDED_INSTALLER.contains("maestro-internal/.github/workflows/release"));
         assert!(EMBEDDED_INSTALLER.contains("maestro/.github/workflows/release"));
+        assert!(EMBEDDED_INSTALLER.contains("code/.github/workflows/release"));
         assert!(EMBEDDED_INSTALLER.contains("mono/.github/workflows/maestro-release"));
     }
 

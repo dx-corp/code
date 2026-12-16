@@ -50,7 +50,7 @@ import {
  * check names.
  */
 export const COVERAGE_OPT_OUT = {
-	"evalops/maestro": [
+	"dx-corp/code": [
 		// dispatch (evalopsbot-review-request.yml): advisory review-request bot;
 		// fails open by design and must not gate PRs.
 		"dispatch",
@@ -88,7 +88,7 @@ export function parseArgs(argv) {
 	}
 	if (args.targets.length === 0) {
 		args.targets.push({
-			repo: "evalops/maestro",
+			repo: "dx-corp/code",
 			branch: "main",
 			root: process.cwd(),
 		});

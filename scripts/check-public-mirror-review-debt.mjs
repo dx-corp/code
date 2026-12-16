@@ -9,7 +9,7 @@ import {
 	threadBlocksAfterBugbotDisposition,
 } from "./pr-ready-to-merge.mjs";
 
-const DEFAULT_REPO = "evalops/maestro";
+const DEFAULT_REPO = "dx-corp/code";
 const DEFAULT_BRANCH = "sync/public-release-mirror";
 const EMPTY_SET = new Set();
 

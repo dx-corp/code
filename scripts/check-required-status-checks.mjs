@@ -40,7 +40,7 @@ export const pullRequestEvents = new Set([
 function parseArgs(argv) {
 	const args = {
 		branch: "main",
-		repo: process.env.GITHUB_REPOSITORY || "evalops/maestro",
+		repo: process.env.GITHUB_REPOSITORY || "dx-corp/code",
 		root: process.cwd(),
 		strict: false,
 	};

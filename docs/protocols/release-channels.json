@@ -2,7 +2,7 @@
   "schemaVersion": "evalops.maestro.release-channels.v1",
   "manifest": {
     "schemaVersion": "evalops.maestro.release-channel.v1",
-    "releaseListUrl": "https://api.github.com/repos/evalops/maestro/releases",
+    "releaseListUrl": "https://api.github.com/repos/dx-corp/code/releases",
     "releaseAsset": "channel-manifest.json",
     "legacyPointerBase": "https://storage.googleapis.com/evalops-prod-maestro-releases/maestro/channels",
     "signatureAlgorithm": "ed25519",
@@ -46,7 +46,7 @@
     }
   },
   "publication": {
-    "releaseRepository": "evalops/maestro",
+    "releaseRepository": "dx-corp/code",
     "releaseAsset": "channel-manifest.json",
     "stableSecret": "MAESTRO_STABLE_CHANNEL_PRIVATE_KEY",
     "prereleaseSecret": "MAESTRO_PREVIEW_CHANNEL_PRIVATE_KEY"

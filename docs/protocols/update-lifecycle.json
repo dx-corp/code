@@ -94,7 +94,7 @@
     "channelManifestSchema": "evalops.maestro.release-channel.v1",
     "channelManifestSignature": "ed25519/base64",
     "channelManifestSource": {
-      "releaseListUrl": "https://api.github.com/repos/evalops/maestro/releases",
+      "releaseListUrl": "https://api.github.com/repos/dx-corp/code/releases",
       "releaseAsset": "channel-manifest.json",
       "legacyPointerBase": "https://storage.googleapis.com/evalops-prod-maestro-releases/maestro/channels"
     }

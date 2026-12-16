@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import process from "node:process";
 
-const DEFAULT_REPO = "evalops/maestro";
+const DEFAULT_REPO = "dx-corp/code";
 
 // GitHub Apps usually have login suffix "[bot]". Some review apps post
 // without that suffix; keep this list aligned with pr-feedback-audit.mjs.
