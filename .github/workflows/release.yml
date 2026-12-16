@@ -260,6 +260,20 @@ jobs:
           set -euo pipefail
           test "$(node -p "require('./package.json').version")" = "$RELEASE_VERSION"
           npm run check:rust-only-runtime
+      - name: Name the publishing repository in package.json
+        # npm's provenance check requires repository.url to name the
+        # repository whose workflow signs the publish. Tags cut before the
+        # move from evalops/maestro to dx-corp/code still carry the old URL.
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016 # JavaScript template literal, not shell.
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.repository = { type: "git", url: `git+https://github.com/${process.env.GITHUB_REPOSITORY}.git` };
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, "\t") + "\n");
+          '
+          node -p 'require("./package.json").repository.url'
       - id: materialize
         name: Materialize native npm package
         run: |
