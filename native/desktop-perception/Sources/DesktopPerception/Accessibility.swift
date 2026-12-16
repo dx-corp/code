@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CryptoKit
 
 /// One element of the frontmost window, as the model and the local resolver see it.
 public struct AXNode: Codable, Equatable, Sendable {
@@ -24,6 +25,8 @@ public struct AXSnapshot: Codable, Equatable, Sendable {
     public var nodes: [AXNode]
     /// True when the tree is thin (canvas, web content, images): pixels matter more.
     public var sparse: Bool
+    /// The requested replacement matched the original field in the original window.
+    public var valueVerified: Bool?
 }
 
 private func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {
@@ -80,6 +83,28 @@ struct ActionTarget<Handle: Equatable> {
     }
 }
 
+// A field can accept an AX request without keeping the replacement. Retain
+// only a digest of the requested text until the next snapshot or stop.
+struct FieldReplacement<Handle: Equatable> {
+    let id: String
+    private let target: ActionTarget<Handle>
+    private let field: Handle
+    private let digest: SHA256.Digest
+
+    init(target: ActionTarget<Handle>, id: String, field: Handle, text: String) {
+        self.target = target
+        self.id = id
+        self.field = field
+        digest = SHA256.hash(data: Data(text.utf8))
+    }
+
+    func matches(in current: ActionTarget<Handle>, field: Handle, value: Any?) -> Bool {
+        guard self.field == field, target.permits("set_value", current: current, point: nil),
+              let actual = value as? String else { return false }
+        return SHA256.hash(data: Data(actual.utf8)) == digest
+    }
+}
+
 private func readTarget(_ app: NSRunningApplication) -> ActionTarget<AXUIElement> {
     let root = AXUIElementCreateApplication(app.processIdentifier)
     AXUIElementSetMessagingTimeout(root, 0.25)
@@ -97,6 +122,7 @@ public final class AccessibilityReader {
     public let maxDepth: Int
     private var elements: [String: AXUIElement] = [:]
     private var target: ActionTarget<AXUIElement>?
+    private var replacement: FieldReplacement<AXUIElement>?
     public private(set) var generation = 0
 
     public init(maxNodes: Int = 350, maxDepth: Int = 14) {
@@ -116,6 +142,7 @@ public final class AccessibilityReader {
 
     public func clearTarget() {
         target = nil
+        replacement = nil
         elements.removeAll()
     }
 
@@ -136,6 +163,8 @@ public final class AccessibilityReader {
     }
 
     public func snapshot(of app: NSRunningApplication?) -> AXSnapshot? {
+        // Only the very next observation can confirm a successful set_value.
+        let check = replacement
         clearTarget()
         guard let app else { return nil }
         let observed = readTarget(app)
@@ -146,6 +175,7 @@ public final class AccessibilityReader {
         var nodes: [AXNode] = []
         var focusedID: String?
         var labelled = 0
+        var valueVerified: Bool? = check == nil ? nil : false
 
         func visit(_ element: AXUIElement, _ id: String, _ depth: Int) {
             guard nodes.count < maxNodes, depth <= maxDepth else { return }
@@ -154,6 +184,11 @@ public final class AccessibilityReader {
                 ?? text(attribute(element, kAXDescriptionAttribute) as String?)
                 ?? text(attribute(element, kAXHelpAttribute) as String?)
             let rawValue: Any? = attribute(element, kAXValueAttribute) as CFTypeRef?
+            // Compare before trimming or shortening the display value. Only
+            // the result leaves this helper in addition to the usual snapshot.
+            if let check, check.id == id {
+                valueVerified = check.matches(in: observed, field: element, value: rawValue)
+            }
             let value = text(rawValue) ?? (rawValue as? NSNumber).map { $0.stringValue }
             let isFocused = focused.map { CFEqual($0, element) } ?? false
             var names: CFArray?
@@ -188,7 +223,7 @@ public final class AccessibilityReader {
             pid: app.processIdentifier, bundleID: app.bundleIdentifier, app: app.localizedName,
             window: text(observed.title),
             windowFrame: observed.frame, focusedID: focusedID, nodes: nodes,
-            sparse: labelled < 6)
+            sparse: labelled < 6, valueVerified: valueVerified)
     }
 
     /// Press an element through its own action, never by a guessed pixel.
@@ -201,9 +236,13 @@ public final class AccessibilityReader {
     }
 
     public func setValue(_ id: String, _ value: String) -> Bool {
-        guard let element = elements[id] else { return false }
+        replacement = nil
+        guard let target, let element = elements[id] else { return false }
         AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        return AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFString) == .success
+        guard AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, value as CFString) == .success
+        else { return false }
+        replacement = FieldReplacement(target: target, id: id, field: element, text: value)
+        return true
     }
 
     public func focus(_ id: String) -> Bool {
