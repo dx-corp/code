@@ -28,7 +28,7 @@ echo "$TEST_INTEGRITY"
     };
     for (const [name, contents] of Object.entries(scripts)) writeFileSync(join(dir, name), contents, {mode:0o755});
     const result = spawnSync("bash", ["-c", publish], {
-      encoding: "utf8", timeout: 5000,
+      encoding: "utf8", timeout: 30000,
       env: {...process.env, PATH:`${dir}:${process.env.PATH}`, TEST_ROOT:dir,
         TEST_MISSING:String(options.missing ?? 0), TEST_VERSION_EXISTS:String(options.exists ?? 1), TEST_INTEGRITY:options.integrity ?? "expected",
         PACKAGE_NAME:"@test/canonical", ALIAS_PACKAGE_NAME:"@test/alias", TARBALL:"canonical.tgz", ALIAS_TARBALL:"alias.tgz", PACKED_INTEGRITY:"expected", ALIAS_PACKED_INTEGRITY:"expected", RELEASE_VERSION:"1.2.3", NPM_TAG:"latest", NPM_CONFIG_REGISTRY:"https://registry.npmjs.org", RUNNER_TEMP:dir},
@@ -59,6 +59,6 @@ test("missing index has a finite deadline and never counts as success", () => {
   const result = run({missing:1000});
   assert.equal(result.status, 1, result.stderr);
   assert.equal(result.publishes, 0);
-  assert.equal(result.waits, 59);
+  assert.equal(result.waits, 179);
   assert.match(result.stdout, /did not propagate/);
 });
