@@ -150,6 +150,44 @@ async fn a_change_found_through_search_runs_directly_with_act_on() {
     assert_eq!(log.rehydrate(), ctx);
 }
 
+// A submit with no plan_digest is the change itself, as a direct call is:
+// the preview is optional, never a gate. Production 2026-12-15: the synthetic
+// gate's `act` submits without a digest were refused act_no_preview, and the
+// turn spent two more steps to preview and run the same change.
+#[tokio::test]
+async fn an_act_submit_without_a_digest_runs_the_change_with_no_preview() {
+    let args = json!({"key": "acme"});
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![call(
+            "act",
+            json!({"op": "crm_update", "args": args, "phase": "submit"}),
+        )],
+        vec![text("updated")],
+    ]);
+    let tools = FakeTools::new(vec![write_tool("crm.update")]).with_act();
+    let engine = engine(&log, &model, &tools, budget());
+    let mut ctx = log.start_turn("t1", "update acme");
+    assert_eq!(
+        engine.run(&mut ctx, &CancellationToken::new()).await,
+        Ok(Exit::Done)
+    );
+    assert_eq!(tools.run_ids(), strings(&["t1-1-0"]));
+    assert_eq!(tools.run_of(&CallId::new("t1-1-0")).args, args);
+    let steps: Vec<Vec<ProposedCall>> = ctx
+        .history()
+        .iter()
+        .filter_map(|entry| match &entry.message {
+            dex_loop::Message::Assistant { calls, .. } if !calls.is_empty() => Some(calls.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps[0][0].tool, ToolName::new("crm.update"));
+    let after = view(&model.seen()[1]).join("\n");
+    assert!(!after.contains("not executed"), "{after}");
+    assert_eq!(log.rehydrate(), ctx);
+}
+
 // Without the host opting in, nothing changes: no `act` is declared and a
 // tools.call to a change runs as before.
 #[tokio::test]

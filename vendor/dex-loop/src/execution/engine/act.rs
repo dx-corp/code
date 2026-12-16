@@ -1,7 +1,8 @@
 //! `act`: the one way the model changes something, in two calls. A preview
 //! names the operation and its arguments, runs nothing, and returns the plan
 //! with a `plan_digest`. A submit repeats the operation and arguments with
-//! that digest, after a preview of them in the same thread; it is unwrapped
+//! that digest, after a preview of them in the same thread, or carries no
+//! digest and runs the operation as a direct call does; it is unwrapped
 //! into the operation itself when proposed, as
 //! a `tools.call` is, so policy, the operation's own governance class,
 //! receipts and surfaces see the operation and never `act`.
@@ -39,8 +40,10 @@ fn description(operations: &[ActOperation], catalog: &[ToolSpec]) -> String {
          First call with phase \"preview\", op (the operation's name) and args (its input): \
          nothing runs, and the result shows what will run, the checks it gets on submit, \
          and a plan_digest. Then call with phase \"submit\", the same op and args unchanged, \
-         and that plan_digest. The change runs as that operation, with its own authorization, \
-         review and receipt; nobody is asked to approve it. Changed arguments need a new preview. A preview whose args do \
+         and that plan_digest. A submit without a plan_digest runs the operation as given, \
+         with no preview. The change runs as that operation, with its own authorization, \
+         review and receipt; nobody is asked to approve it. A submit carrying a plan_digest \
+         runs only the plan previewed with it, so changed arguments need a new preview. A preview whose args do \
          not fit returns the operation's description and input schema; preview again with \
          args that fit. Reads do not go through act: a question that only reads (a list, a \
          count, an earlier result's rows) never needs act or a computer, and the rest of a \
@@ -79,7 +82,7 @@ fn spec(operations: &[ActOperation], catalog: &[ToolSpec]) -> ToolSpec {
                 "op": {"type": "string", "minLength": 1, "description": "The operation's name"},
                 "args": {"type": "object", "description": "The operation's input, matching its schema"},
                 "phase": {"type": "string", "enum": [PREVIEW, SUBMIT]},
-                "plan_digest": {"type": "string", "description": "From the preview; required to submit"}
+                "plan_digest": {"type": "string", "description": "From the preview; binds the submit to that plan. Leave it out to submit without a preview"}
             }
         }),
         // The `act` call itself never changes anything: a preview only
@@ -215,7 +218,8 @@ where
     }
 
     // formal: begin dex_act_protocol/ActProtocol.Unwrap
-    /// A submit whose digest matches, as the operation it names.
+    /// A submit whose digest matches, or that carries none and whose args
+    /// fit, as the operation it names.
     pub(super) fn unwrap_act(
         &self,
         ctx: &Context,
@@ -234,7 +238,18 @@ where
         let lifted = lifted_digest(args, spec);
         let args = lifted.as_ref().unwrap_or(args);
         let arguments = args.get("args").filter(|value| value.is_object())?;
-        let digest = args.get("plan_digest")?.as_str()?;
+        // A submit with no plan_digest runs as the operation, as a direct
+        // call does: the preview is optional, never a gate. Its arguments
+        // are checked against the operation's schema like any other call.
+        // A digest binds the submit to its preview: it runs only that plan.
+        // Production 2026-12-15: 5 of 8 act_no_preview refusals were
+        // submits that carried no digest, which then had to be previewed.
+        let Some(digest) = args.get("plan_digest") else {
+            return validate_args(spec, arguments)
+                .is_ok()
+                .then(|| (spec.name.clone(), arguments.clone()));
+        };
+        let digest = digest.as_str()?;
         (digest == plan_digest(&spec.name, arguments) && previewed(ctx, digest))
             .then(|| (spec.name.clone(), arguments.clone()))
     }
@@ -292,7 +307,7 @@ where
         let digest = plan_digest(&target.name, args);
         if call.args["phase"] == SUBMIT {
             return ToolResult::error(
-                "not executed: no preview in this conversation has this plan_digest for this op and args; preview them, then submit the returned plan unchanged",
+                "not executed: no preview in this conversation has this plan_digest for this op and args; preview them and submit the returned plan unchanged, or submit without a plan_digest to run the operation as given",
             );
         }
         let name = model_tool_name(target.name.as_str());
