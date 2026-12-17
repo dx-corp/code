@@ -1,5 +1,5 @@
 {
-  "generated_at": 1797405766,
+  "generated_at": 1797492241,
   "source": "https://models.dev/api.json+https://openrouter.ai/api/v1/models",
   "vendor_corrections": [
     {
@@ -2991,9 +2991,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.3,
-        "output": 1.2,
-        "cache_read": 0.006
+        "input": 0.034,
+        "output": 0.46,
+        "cache_read": 0.009
       },
       "verification": {
         "state": "catalog",
@@ -4858,9 +4858,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.559502,
-        "output": 1.5027,
-        "cache_read": 0.22
+        "input": 0.888188,
+        "output": 1.5082,
+        "cache_read": 0.2
       },
       "verification": {
         "state": "catalog",
@@ -4980,9 +4980,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.3,
-        "output": 1.2,
-        "cache_read": 0.006
+        "input": 0.034,
+        "output": 0.46,
+        "cache_read": 0.009
       },
       "verification": {
         "state": "catalog",
@@ -6265,8 +6265,8 @@
         "temperature": false
       },
       "cost": {
-        "input": 4,
-        "output": 22
+        "input": 3.2,
+        "output": 17.6
       },
       "verification": {
         "state": "catalog",
@@ -6566,8 +6566,8 @@
       }
     },
     {
-      "id": "meta/muse-ember-1.1:free",
-      "name": "Meta: Muse Ember 1.1 (free)",
+      "id": "meta/muse-ember-1.1",
+      "name": "Meta: Muse Ember 1.1",
       "provider": "openrouter",
       "description": "Muse Ember 1.1 is a lightweight execution model from Meta and the successor to [Muse Ember](/meta/muse-ember). It is…",
       "capabilities": {
@@ -6581,10 +6581,10 @@
         "temperature": true
       },
       "cost": {
-        "input": 0,
-        "output": 0
+        "input": 0.07,
+        "output": 0.35,
+        "cache_read": 0.002
       },
-      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -7584,13 +7584,12 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 262144,
-        "output_tokens": 16384,
         "temperature": true
       },
       "cost": {
-        "input": 0.5,
-        "output": 2.2,
-        "cache_read": 0.1
+        "input": 0.3,
+        "output": 1.2,
+        "cache_read": 0.06
       },
       "verification": {
         "state": "catalog",
@@ -9165,7 +9164,7 @@
       "id": "openrouter/auto",
       "name": "Auto Router",
       "provider": "openrouter",
-      "description": "Auto is OpenRouter’s flagship model router, built for general-purpose usage. It adapts to each request, choosing…",
+      "description": "Auto is OpenRouter’s flagship model router, built for general-purpose usage. Each request bills at the routed model's…",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
@@ -9184,7 +9183,7 @@
       "id": "openrouter/auto-beta",
       "name": "Auto Router (Beta)",
       "provider": "openrouter",
-      "description": "The experimental version of our Auto Router where we test new improvements. Use it to get the latest and greatest…",
+      "description": "The experimental version of our Auto Router where we test new improvements. Each request bills at the routed model's…",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
@@ -9203,7 +9202,7 @@
       "id": "openrouter/auto-code",
       "name": "Auto Code",
       "provider": "openrouter",
-      "description": "Auto Code is OpenRouter’s router built specifically for coding agents and harnesses. It uses the same routing engine…",
+      "description": "Auto Code is OpenRouter’s router built specifically for coding agents and harnesses. Each request bills at the routed…",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": true,
@@ -9265,7 +9264,7 @@
       "id": "openrouter/fusion",
       "name": "OpenRouter: Fusion",
       "provider": "openrouter",
-      "description": "Fusion turns your prompt into a small multi-model deliberation. A panel of expert models (see below) analyzes your…",
+      "description": "Fusion turns your prompt into a small multi-model deliberation. Each request bills at the rates of the models it calls…",
       "capabilities": {
         "protocol": "openai-chat",
         "tools": false,
@@ -9873,12 +9872,12 @@
         "reasoning": false,
         "streaming": true,
         "context_tokens": 262144,
-        "output_tokens": 16384,
         "temperature": true
       },
       "cost": {
-        "input": 0.09,
-        "output": 1.1
+        "input": 0.1,
+        "output": 1.1,
+        "cache_read": 0.07
       },
       "verification": {
         "state": "catalog",
@@ -9897,13 +9896,13 @@
         "reasoning": false,
         "streaming": true,
         "context_tokens": 262144,
-        "output_tokens": 16384,
+        "output_tokens": 32768,
         "temperature": true
       },
       "cost": {
-        "input": 0.2,
-        "output": 0.88,
-        "cache_read": 0.11
+        "input": 0.21,
+        "output": 1.9,
+        "cache_read": 0.1
       },
       "verification": {
         "state": "catalog",
@@ -10042,12 +10041,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 262144,
+        "output_tokens": 131072,
         "temperature": true
       },
       "cost": {
-        "input": 0.15,
-        "output": 1,
-        "cache_read": 0.05
+        "input": 0.065,
+        "output": 0.75,
+        "cache_read": 0.0325
       },
       "verification": {
         "state": "catalog",
@@ -10066,13 +10066,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 262144,
-        "output_tokens": 64000,
+        "output_tokens": 81920,
         "temperature": true
       },
       "cost": {
-        "input": 0.6,
-        "output": 3.6,
-        "cache_read": 0.12
+        "input": 0.45,
+        "output": 3,
+        "cache_read": 0.22
       },
       "verification": {
         "state": "catalog",
@@ -10096,8 +10096,8 @@
       },
       "cost": {
         "input": 0.074,
-        "output": 0.108,
-        "cache_read": 0.066
+        "output": 0.109,
+        "cache_read": 0.067
       },
       "status": "deprecated",
       "verification": {
@@ -10481,31 +10481,6 @@
       }
     },
     {
-      "id": "qwen/qwen3.8-flash-next",
-      "name": "Qwen: Qwen3.8 Flash Next",
-      "provider": "openrouter",
-      "description": "Qwen3.8-Flash-Next is the open-weight multimodal reasoning model from Alibaba's Qwen team that the hosted Qwen3.8…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 262144,
-        "output_tokens": 32768,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.15,
-        "output": 0.5,
-        "cache_read": 0.03
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "qwen/qwen3.8-max-0902",
       "name": "Qwen: Qwen3.8 Max (0902)",
       "provider": "openrouter",
@@ -10597,9 +10572,8 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.024,
-        "output": 0.144,
-        "cache_read": 0.0012
+        "input": 0.02,
+        "output": 0.15
       },
       "verification": {
         "state": "catalog",
@@ -10719,7 +10693,7 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.3,
+        "input": 0.26,
         "output": 1,
         "cache_read": 0.04
       },
@@ -11963,7 +11937,6 @@
         "output": 1.75,
         "cache_read": 0.08
       },
-      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
