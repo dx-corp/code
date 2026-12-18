@@ -20,6 +20,11 @@ fn read_wrapper() -> dex_loop::ToolWrapper {
                 value: None,
                 tool: ToolName::new("x.read_page"),
             },
+            dex_loop::WrapperRoute {
+                field: String::new(),
+                value: None,
+                tool: ToolName::new("x.read_list"),
+            },
         ],
     }
 }
@@ -36,6 +41,7 @@ async fn a_wrapper_call_is_the_call_it_routes_to() {
         vec![
             call("read", json!({"ref": "r1"})),
             call("read", json!({"page": "tests", "limit": 5})),
+            call("tools.call", json!({"name": "read", "arguments": {}})),
             call("read", json!({"nothing": true})),
         ],
         vec![text("done")],
@@ -44,6 +50,7 @@ async fn a_wrapper_call_is_the_call_it_routes_to() {
         read_tool("search"),
         hidden_read_tool("x.read_ref"),
         hidden_read_tool("x.read_page"),
+        hidden_read_tool("x.read_list"),
     ])
     .wrappers(vec![read_wrapper()]);
     let engine = engine(&log, &model, &tools, budget());
@@ -54,7 +61,7 @@ async fn a_wrapper_call_is_the_call_it_routes_to() {
     );
     let mut ran = tools.run_ids();
     ran.sort();
-    assert_eq!(ran, strings(&["t1-1-0", "t1-1-1"]));
+    assert_eq!(ran, strings(&["t1-1-0", "t1-1-1", "t1-1-2"]));
     assert_eq!(
         tools.run_of(&CallId::new("t1-1-0")).args,
         json!({"ref": "r1"})
@@ -63,17 +70,19 @@ async fn a_wrapper_call_is_the_call_it_routes_to() {
         tools.run_of(&CallId::new("t1-1-1")).args,
         json!({"page": "tests", "limit": 5})
     );
+    assert_eq!(tools.run_of(&CallId::new("t1-1-2")).args, json!({}));
     let proposed = ctx
         .history()
         .iter()
         .find_map(|entry| match &entry.message {
-            dex_loop::Message::Assistant { calls, .. } if calls.len() == 3 => Some(calls.clone()),
+            dex_loop::Message::Assistant { calls, .. } if calls.len() == 4 => Some(calls.clone()),
             _ => None,
         })
         .expect("step one's calls");
     assert_eq!(proposed[0].tool, ToolName::new("x.read_ref"));
     assert_eq!(proposed[1].tool, ToolName::new("x.read_page"));
-    assert_eq!(proposed[2].tool, ToolName::new("read"));
+    assert_eq!(proposed[2].tool, ToolName::new("x.read_list"));
+    assert_eq!(proposed[3].tool, ToolName::new("read"));
     let results = view(&model.seen()[1]);
     assert!(
         results

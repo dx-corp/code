@@ -2630,7 +2630,7 @@ where
         if let Some(wrapper) = self.wrapper(&call.tool) {
             let mut fields: Vec<&str> = Vec::new();
             for route in &wrapper.routes {
-                if !fields.contains(&route.field.as_str()) {
+                if !route.field.is_empty() && !fields.contains(&route.field.as_str()) {
                     fields.push(route.field.as_str());
                 }
             }
