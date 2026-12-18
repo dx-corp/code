@@ -272,8 +272,9 @@ pub struct ToolWrapper {
 }
 
 /// One way a `ToolWrapper` call is routed: present `field` means `tool`;
-/// with a `value`, only when `field` is that string. `tool` may be
-/// `tools.search`, which the wrapper then declares in its place.
+/// with a `value`, only when `field` is that string. An empty `field` matches
+/// an empty argument object. `tool` may be `tools.search`, which the wrapper
+/// then declares in its place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WrapperRoute {
     pub field: String,
@@ -284,6 +285,9 @@ pub struct WrapperRoute {
 impl WrapperRoute {
     /// Whether this route names the tool for `arguments`.
     pub fn matches(&self, arguments: &serde_json::Map<String, serde_json::Value>) -> bool {
+        if self.field.is_empty() {
+            return self.value.is_none() && arguments.is_empty();
+        }
         arguments.get(&self.field).is_some_and(|present| {
             self.value
                 .as_deref()
