@@ -2337,11 +2337,26 @@ where
 
     /// `tools.search`: matched catalog tools are offered from the next step.
     async fn search_tools(&self, ctx: &mut Context, call: &ProposedCall) -> Result<(), Fenced> {
+        self.search_call(ctx, call, None).await.map(|_| ())
+    }
+
+    /// The search a `tools.search` call runs, direct or from a script:
+    /// `started`, the matched tools exposed for the next step, `finished`
+    /// with the listing, which `found_hint` leads where the direct-call hint
+    /// would be wrong — a script's says its matches join the conversation's
+    /// tools, since the running script's catalog was fixed when it started.
+    /// The result is returned for a caller that relays it, like the VM.
+    async fn search_call(
+        &self,
+        ctx: &mut Context,
+        call: &ProposedCall,
+        found_hint: Option<&str>,
+    ) -> Result<ToolResult, Fenced> {
         self.emit(ctx, vec![started(call, &self.search)]).await?;
         let Some(query) = non_empty_str(call, "query") else {
-            return self
-                .finish(ctx, call, ToolResult::error(MISSING_QUERY))
-                .await;
+            let result = ToolResult::error(MISSING_QUERY);
+            self.finish(ctx, call, result.clone()).await?;
+            return Ok(result);
         };
         let matches: Vec<ToolSpec> = self
             .tools
@@ -2371,7 +2386,10 @@ where
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            format!("{}\n{found}", self.found_call_hint())
+            format!(
+                "{}\n{found}",
+                found_hint.map_or_else(|| self.found_call_hint(), ToOwned::to_owned)
+            )
         };
         let mut events = Vec::with_capacity(2);
         if !matches.is_empty() {
@@ -2380,8 +2398,10 @@ where
                 tools: matches.into_iter().map(|spec| spec.name).collect(),
             });
         }
-        events.push(finished(call, ToolResult::text(listing)));
-        self.emit(ctx, events).await
+        let result = ToolResult::text(listing);
+        events.push(finished(call, result.clone()));
+        self.emit(ctx, events).await?;
+        Ok(result)
     }
 
     /// What step `step` sends the model: the context as the model sees it

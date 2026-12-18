@@ -68,56 +68,18 @@ pub(super) fn spec(searcher: &str) -> ToolSpec {
     }
 }
 
-/// What a script is told about finding tools: on the search wrapper's script
-/// declaration, and as the refusal when a script asks anyway. Found tools are
-/// added from the conversation's next step, so a script cannot use them.
-const SCRIPT_SEARCH_NOTE: &str = "In a script, pass `scope`. Finding tools with only `query` is not available in a script: call this tool directly, outside the script, then script the tools it finds.";
+/// What a script is told about finding tools: on the search wrapper's
+/// script declaration, and leading the listing a script's search returns.
+/// Found tools join the conversation's tools from the next step, so the
+/// script that found them cannot call them.
+const SCRIPT_SEARCH_NOTE: &str =
+    "Tools this finds are callable from the conversation's next step, not inside this script.";
 
-/// The search wrapper as a script sees it: the note first, `scope`
-/// required, and none of the wrapper's own guidance for finding tools with
-/// only `query` (a paragraph starting "With only `query`", the clause
-/// offering it, and the schema's "omit to find tools"), which would
-/// contradict the note.
-fn script_search_declaration(description: &str, mut schema: Value) -> (String, Value) {
-    let mut paragraphs = vec![SCRIPT_SEARCH_NOTE.to_owned()];
-    paragraphs.extend(
-        description
-            .split("\n\n")
-            .filter(|paragraph| !paragraph.starts_with("With only `query`"))
-            .map(|paragraph| {
-                paragraph
-                    .replace(", or only `query` to find tools", "")
-                    .replace("; with no scope, what you need to do", "")
-            }),
-    );
-    if let Some(object) = schema.as_object_mut() {
-        let mut required: Vec<Value> = object
-            .get("required")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        if !required.iter().any(|field| field == "scope") {
-            required.push(Value::from("scope"));
-        }
-        object.insert("required".into(), Value::Array(required));
-        if let Some(properties) = object.get_mut("properties") {
-            if let Some(scope) = properties.get_mut("scope").and_then(Value::as_object_mut) {
-                scope.insert("description".into(), Value::from("Where to look."));
-            }
-            // `query` without a scope is the refused route; its description
-            // must not offer it either.
-            if let Some(description) = properties
-                .get_mut("query")
-                .and_then(|query| query.get_mut("description"))
-                && let Some(text) = description
-                    .as_str()
-                    .map(|text| text.replace("; with no scope, what you need to do", ""))
-            {
-                *description = Value::from(text);
-            }
-        }
-    }
-    (paragraphs.join("\n\n"), schema)
+/// The search wrapper as a script sees it: the note first, since a bare
+/// `query` still finds tools and the result names what the next step can
+/// call, not what this script can.
+fn script_search_declaration(description: &str, schema: Value) -> (String, Value) {
+    (format!("{SCRIPT_SEARCH_NOTE}\n\n{description}"), schema)
 }
 
 /// What ends work on a script's completed call: the turn's cancellation, the
@@ -295,7 +257,7 @@ where
             .map(|entry| {
                 // The wrapper's bare-`query` route finds tools for the
                 // conversation's next step, which a running script cannot
-                // use: its script declaration says so instead of offering it.
+                // call: its script declaration leads with that.
                 let (description, schema) = if self.routes_to_tool_search(&entry.name) {
                     script_search_declaration(&entry.description, entry.schema)
                 } else {
@@ -526,11 +488,24 @@ where
                                     ExecutorKind::Client | ExecutorKind::User
                                 )
                         }) else {
-                            let result = ToolResult::error(if call.tool.as_str() == TOOLS_SEARCH {
-                                SCRIPT_SEARCH_NOTE
-                            } else {
-                                "unavailable in codemode; call conversational tools directly"
-                            });
+                            // A script's bare-query search runs the same
+                            // find a direct call does: its matches are
+                            // exposed to the conversation's next step and
+                            // the listing is this call's result.
+                            if call.tool.as_str() == TOOLS_SEARCH {
+                                let result = self
+                                    .search_call(ctx, call, Some(SCRIPT_SEARCH_NOTE))
+                                    .await?;
+                                let _ = reply.send(vec![(
+                                    request.index,
+                                    self.codemode_response(ctx, call, result, cancel, deadline)
+                                        .await,
+                                )]);
+                                continue;
+                            }
+                            let result = ToolResult::error(
+                                "unavailable in codemode; call conversational tools directly",
+                            );
                             self.finish(ctx, call, result.clone()).await?;
                             let _ = reply.send(vec![(
                                 request.index,
