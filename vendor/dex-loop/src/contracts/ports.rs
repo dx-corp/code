@@ -381,6 +381,12 @@ pub trait Tools: Send + Sync {
     fn repeat_is_duplicate(&self, _name: &ToolName) -> bool {
         false
     }
+    /// What an "always allow" rule covering `name` would say it covers, for
+    /// the confirmation card's third choice. `None` means no such choice is
+    /// offered: reads and actions a rule cannot repeat.
+    fn allow_rule_label(&self, _name: &ToolName) -> Option<String> {
+        None
+    }
     fn codemode_model_operation(&self, _name: &ToolName) -> Option<crate::ModelOperation> {
         None
     }

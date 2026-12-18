@@ -1,31 +1,38 @@
 //! Questions are bound to calls by the engine. Only the policy can ask
 //! about a write directly, with no model-authored copy or argument replay.
-use crate::{ActionConfirmation, CallId, Context, Event, ProposedCall, ToolSpec};
+use crate::{ActionConfirmation, CallId, Context, Event, ProposedCall, Tools};
 
-fn binding(call: &ProposedCall) -> ActionConfirmation {
+fn binding<T: Tools>(ctx: &Context, call: &ProposedCall, tools: &T) -> ActionConfirmation {
     ActionConfirmation {
         proposal_call_id: call.id.clone(),
         tool: call.tool.clone(),
         args_digest: call.args_digest.clone(),
         principal_id: call.principal.clone(),
+        allow_label: tools.allow_rule_label(&call.tool),
+        prior_confirms: ctx.confirm_decisions(&call.tool, &call.principal),
     }
 }
 
-pub(super) fn on_call(call: &ProposedCall, text: String) -> Event {
+pub(super) fn on_call<T: Tools>(
+    ctx: &Context,
+    call: &ProposedCall,
+    text: String,
+    tools: &T,
+) -> Event {
     Event::Question {
         call: call.id.clone(),
         text,
         choices: Vec::new(),
-        confirmation: Some(binding(call)),
+        confirmation: Some(binding(ctx, call, tools)),
         purpose: None,
     }
 }
 
-pub(super) fn from_ask(
+pub(super) fn from_ask<T: Tools>(
     ctx: &Context,
     call: &ProposedCall,
     question: &str,
-    catalog: &[ToolSpec],
+    tools: &T,
 ) -> Event {
     // Context retains previews with any legacy confirmation field removed.
     let proposal = call
@@ -36,7 +43,10 @@ pub(super) fn from_ask(
         .and_then(|id| ctx.action_preview(&CallId::new(id)));
     let text = proposal
         .and_then(|proposal| {
-            let spec = catalog.iter().find(|spec| spec.name == proposal.tool)?;
+            let spec = tools
+                .catalog()
+                .iter()
+                .find(|spec| spec.name == proposal.tool)?;
             ctx.action_question_text(&proposal.id, &spec.label)
         })
         .unwrap_or_else(|| question.to_owned());
@@ -50,6 +60,6 @@ pub(super) fn from_ask(
                 draft,
             }
         }),
-        confirmation: proposal.map(binding),
+        confirmation: proposal.map(|proposal| binding(ctx, proposal, tools)),
     }
 }

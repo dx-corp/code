@@ -889,6 +889,23 @@ impl Context {
             })
     }
 
+    /// Affirmative decisions this thread recorded for the same tool and
+    /// principal: how many times this person has already said yes to this
+    /// kind of change here, for the card's always-allow suggestion.
+    pub fn confirm_decisions(&self, tool: &ToolName, principal: &PrincipalId) -> u32 {
+        self.action_confirmations
+            .iter()
+            .filter(|(_, binding, decision, _)| {
+                binding.tool == *tool
+                    && binding.principal_id == *principal
+                    && matches!(
+                        decision,
+                        ConfirmationDecision::Confirm | ConfirmationDecision::Always
+                    )
+            })
+            .count() as u32
+    }
+
     /// A typed affirmative choice for this exact action, unused by any dispatch.
     pub fn confirmed_action(&self, call: &ProposedCall) -> bool {
         let Some(id) = call
@@ -907,7 +924,10 @@ impl Context {
             .iter()
             .any(|(_, binding, decision, used)| {
                 !used
-                    && *decision == ConfirmationDecision::Confirm
+                    && matches!(
+                        decision,
+                        ConfirmationDecision::Confirm | ConfirmationDecision::Always
+                    )
                     && binding.proposal_call_id.as_str() == id
                     && binding.tool == call.tool
                     && binding.principal_id == call.principal
