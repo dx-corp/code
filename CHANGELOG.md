@@ -51,6 +51,26 @@ versioning when releases are cut.
   and keep scheduled public runs inert so public publishing stays downstream of
   the internal source-of-truth release.
 
+## [0.10.118] - 2026-12-16
+
+### Added
+
+- Ship each native binary as its own npm platform package (#33369). <!-- maestro-release-note:f208034ca8c4 -->
+
+### Changed
+
+- Document trusted-publishing-only npm releases and owner deprecation (#33399). <!-- maestro-release-note:372473479555 -->
+
+### Fixed
+
+- Distinguish Mac navigation from text entry (#33387). <!-- maestro-release-note:d30246b25888 -->
+- Publish to npm only through trusted publishing (#33385). <!-- maestro-release-note:3748ebaf9738 -->
+- Name dx-corp/code wherever a release checks its repository (#33383). <!-- maestro-release-note:b74fd4b80230 -->
+- Report unverified Mac edits when a read fails (#33374). <!-- maestro-release-note:64abb36205a7 -->
+- Show missing Mac permissions and open settings by voice (#33362). <!-- maestro-release-note:ec32c93aadbb -->
+- Verify text in the intended Mac field after a replacement (#33355). <!-- maestro-release-note:9cfa4056e075 -->
+- Verify edits after spoken lookups in Dex for Mac (#33316). <!-- maestro-release-note:8ebce299ee05 -->
+
 ## [0.10.117] - 2026-12-16
 
 ### Added
