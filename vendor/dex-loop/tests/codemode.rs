@@ -311,6 +311,60 @@ async fn scripts_call_tools_a_search_exposed() {
     assert!(output.ends_with("\nfunction"), "{output}");
 }
 
+// Production 2026-12-17 (dogfood operating turns, alert PLATFORM-49): a
+// script's `tools.search({query})` was refused with "call this tool
+// directly, outside the script", so each spent a refused call learning the
+// listing. The search is read-only and its exposure is the conversation's,
+// so it runs: the matches are offered from the next step — which is also
+// where a call to one of them has to happen, since this script's catalog
+// was fixed when it started — and the listing leads with that.
+#[tokio::test]
+async fn a_scripts_bare_query_search_finds_tools_for_the_next_step() {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![script(
+            r#"
+        const found = await tools.search({query: "crm"});
+        text(found);
+    "#,
+        )],
+        vec![call("crm.lookup", json!({"key": "acme"}))],
+        vec![text("done")],
+    ]);
+    let tools = FakeTools::new(vec![read_tool("lookup"), hidden_read_tool("crm.lookup")])
+        .wrappers(vec![dex_loop::ToolWrapper {
+            spec: ToolSpec {
+                description: "Find records, capabilities or tools.".into(),
+                ..read_tool("search")
+            },
+            routes: vec![dex_loop::WrapperRoute {
+                field: "query".into(),
+                value: None,
+                tool: ToolName::new("tools.search"),
+            }],
+        }])
+        .search_result("crm", &["crm.lookup"]);
+    let engine = engine(&log, &model, &tools, Budget::default());
+    let mut ctx = log.start_turn("t1", "look acme up in the crm");
+    assert_eq!(
+        engine.run(&mut ctx, &CancellationToken::new()).await,
+        Ok(Exit::Done)
+    );
+    // The search ran inside the script: its listing is the script's output,
+    // the found tool was exposed and the model's next step called it.
+    let (outcome, output) = outer_result(&log, "t1-1-0");
+    assert_eq!(outcome, Outcome::Succeeded);
+    assert!(output.contains("crm_lookup"), "{output}");
+    assert!(
+        output.contains("next step, not inside this script"),
+        "{output}"
+    );
+    let runs = tools.runs();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0].args, json!({"key": "acme"}));
+    assert_eq!(log.rehydrate(), ctx);
+}
+
 #[tokio::test]
 async fn denied_invalid_unexposed_and_conversational_calls_do_not_execute() {
     let log = FakeLog::default();

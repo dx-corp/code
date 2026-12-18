@@ -355,9 +355,10 @@ impl Turn {
 /// tool the model finds tools with name `search`.
 fn dex_search_wrapper() -> ToolWrapper {
     ToolWrapper {
-        // Production's guidance for finding tools by `query` alone
-        // (`dex_tools::wrappers`), which a script's declaration drops.
         spec: ToolSpec {
+            // Production's guidance for finding tools by `query` alone
+            // (`dex_tools::wrappers`), which a script's declaration leads
+            // with the next-step note for.
             description: "Find what this conversation needs. Pass `scope` to look in one place, or only `query` to find tools.\n\nWith only `query`: Find tools this conversation does not have yet.\n\nWith `scope` records: Search records.".into(),
             schema: json!({
                 "type": "object",
@@ -802,18 +803,25 @@ async fn a_script_s_tools_call_runs_an_admitted_change() {
     assert_eq!(turn.owner_runs(), 1);
 }
 
-/// #24866 review: a script's `search` offered finding tools with only
-/// `query`, a route a script is refused. Its script declaration and the
-/// refusal now both say to search outside the script.
+/// #24866 review, then PLATFORM-49 (dogfood operating turns, 2026-12-17): a
+/// script's `search` offered finding tools with only `query` and then
+/// refused that route, sending the model out to call it directly — a
+/// refused call on every script that tried. The find is read-only and its
+/// exposure is the conversation's, so the script's call runs it: the
+/// declaration leads with where the found tools become callable, and the
+/// listing the call returns leads with the same.
 #[tokio::test]
-async fn a_script_s_search_says_finding_tools_is_done_outside_the_script() {
+async fn a_script_s_bare_query_search_finds_tools_for_the_next_step() {
     let turn = Replay::new(
         BAG_VENTURES,
-        catalog().wrappers(vec![dex_search_wrapper()]),
+        catalog()
+            .wrappers(vec![dex_search_wrapper()])
+            .search_result("investor crm", &["crm.lookup"]),
         |seen| match seen.call {
             1 => vec![script(
-                "text(JSON.stringify(searchTools('search'))); text(JSON.stringify(getToolSchema('search'))); text(describeTool('search')); try { await tools.search({query: 'investor crm'}); } catch (error) { text(String(error)); }",
+                "text(JSON.stringify(searchTools('search'))); text(describeTool('search')); const found = await tools.search({query: 'investor crm'}); text(found);",
             )],
+            2 => vec![tool_call("crm.lookup", json!({"key": "acme"}))],
             _ => answer("done"),
         },
     )
@@ -821,34 +829,21 @@ async fn a_script_s_search_says_finding_tools_is_done_outside_the_script() {
     .await;
 
     let script = &turn.model_tool_calls()[0];
-    let declared = "In a script, pass `scope`";
-    let refused = "not available in a script";
-    assert!(script.text.contains(declared), "{}", script.text);
+    let note = "next step, not inside this script";
     // The note leads the declaration, so it shows in searchTools' bounded
-    // description and in describeTool, and once more as the refusal.
-    assert_eq!(script.text.matches(refused).count(), 3, "{}", script.text);
-    assert!(
-        script
-            .text
-            .contains(&format!("Error: \"{declared}. Finding tools")),
-        "the refusal is the note: {}",
-        script.text
-    );
-    // Nothing in the script's declaration still offers the refused route.
-    for offer in [
-        "only `query` to find tools",
-        "With only `query`",
-        "Omit to find tools",
-        "with no scope",
-    ] {
-        assert!(!script.text.contains(offer), "{offer}: {}", script.text);
-    }
+    // description and in describeTool, and once more leading the listing
+    // the search call returned.
+    assert_eq!(script.text.matches(note).count(), 3, "{}", script.text);
+    // The find ran inside the script: the listing names the match.
+    assert!(script.text.contains("crm_lookup"), "{}", script.text);
+    // Scoped finds stay as declared.
     assert!(
         script.text.contains("With `scope` records"),
         "{}",
         script.text
     );
-    assert_eq!(turn.owner_runs(), 0);
+    // The exposure is the conversation's: the next step called what it found.
+    assert_eq!(turn.owner_runs(), 1);
 }
 
 /// A model that repeats the refused call is stopped after three, not at the
