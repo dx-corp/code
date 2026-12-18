@@ -30,6 +30,8 @@ extern crate self as dex_loop;
 #[path = "../tests/support/mod.rs"]
 mod test_support;
 
+#[path = "contracts/action_request.rs"]
+mod action_request;
 #[path = "execution/arguments.rs"]
 pub mod arguments;
 #[path = "context/asker.rs"]
@@ -78,6 +80,7 @@ pub mod voice_check;
 #[cfg(feature = "testing")]
 pub mod testing;
 
+pub use action_request::{ActionRequest, ActionReversal, ActionSurface};
 pub use asker::{AskerChannel, AskerFact, TurnAsker};
 pub use budget::{Budget, BudgetAxis, RemainingBudget};
 pub use compaction::{

@@ -321,6 +321,16 @@ async fn engine_confirmation(compact: bool) {
                 tool: ToolName::new("send"),
                 args_digest: args_digest(&args),
                 principal_id: support::alice(),
+                request: Some(dex_loop::ActionRequest {
+                    title: "Send a message".into(),
+                    verb: "Send".into(),
+                    kind: "Send a message".into(),
+                    question: emitted.1.clone(),
+                    changes: vec!["Exact message body".into(), "Recipient-1 to".into()],
+                    reversal: dex_loop::ActionReversal::Undeclared,
+                    group_key: "send".into(),
+                    ..Default::default()
+                }),
                 allow_label: None,
                 prior_confirms: 0,
             }
@@ -426,6 +436,7 @@ fn events(decision: ConfirmationDecision, principal: &str) -> Vec<(Cursor, Event
                 tool: p.tool,
                 args_digest: args_digest(&p.args),
                 principal_id: p.principal,
+                request: None,
                 allow_label: None,
                 prior_confirms: 0,
             }),
@@ -495,6 +506,7 @@ fn action_record_capacity_expires_old_references_without_summary_authority() {
                     tool: call.tool.clone(),
                     args_digest: digest.clone(),
                     principal_id: call.principal.clone(),
+                    request: None,
                     allow_label: None,
                     prior_confirms: 0,
                 }),
