@@ -1827,7 +1827,7 @@ where
                     }
                     self.emit(
                         ctx,
-                        vec![questions::on_call(ctx, call, question, &self.tools)],
+                        vec![questions::on_call(ctx, call, &spec, question, &self.tools)],
                     )
                     .await?;
                     return Ok(Some(Exit::Asked(call.id.clone())));

@@ -373,6 +373,13 @@ pub trait Tools: Send + Sync {
     fn codemode_output_schema(&self, _name: &ToolName) -> Option<serde_json::Value> {
         None
     }
+
+    /// The catalog-declared facts a request card describes `name`'s change
+    /// with. None means the action declares no connector surface; the card
+    /// then describes the call from the spec's label alone.
+    fn action_surface(&self, _name: &ToolName) -> Option<crate::ActionSurface> {
+        None
+    }
     /// Whether a call of `name` repeating one that already succeeded in the
     /// turn (same arguments, same principal) is a duplicate, answered "already
     /// done" without running: a write to a connected system, such as a Slack

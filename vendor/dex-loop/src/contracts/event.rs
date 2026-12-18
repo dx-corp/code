@@ -102,6 +102,9 @@ pub struct ActionConfirmation {
     pub tool: ToolName,
     pub args_digest: String,
     pub principal_id: PrincipalId,
+    /// The request a card shows, built where the question bound to the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<crate::ActionRequest>,
     /// `Some` when this action can be saved as an "always allow" rule: the
     /// label states in words what the rule would cover. `None` for reads
     /// and for actions a rule cannot repeat.
