@@ -16,6 +16,8 @@ pub(super) fn posthog_pageviews_question(call: &ProposedCall) -> Option<Event> {
             tool: call.tool.clone(),
             args_digest: args_digest(&call.args),
             principal_id: call.principal.clone(),
+            allow_label: None,
+            prior_confirms: 0,
         }),
         purpose: Some(QuestionPurpose::PosthogPageviews(plan)),
     })

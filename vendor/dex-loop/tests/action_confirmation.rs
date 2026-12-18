@@ -321,6 +321,8 @@ async fn engine_confirmation(compact: bool) {
                 tool: ToolName::new("send"),
                 args_digest: args_digest(&args),
                 principal_id: support::alice(),
+                allow_label: None,
+                prior_confirms: 0,
             }
         );
         assert!(
@@ -424,6 +426,8 @@ fn events(decision: ConfirmationDecision, principal: &str) -> Vec<(Cursor, Event
                 tool: p.tool,
                 args_digest: args_digest(&p.args),
                 principal_id: p.principal,
+                allow_label: None,
+                prior_confirms: 0,
             }),
         },
         Event::Answer {
@@ -491,6 +495,8 @@ fn action_record_capacity_expires_old_references_without_summary_authority() {
                     tool: call.tool.clone(),
                     args_digest: digest.clone(),
                     principal_id: call.principal.clone(),
+                    allow_label: None,
+                    prior_confirms: 0,
                 }),
             },
         );

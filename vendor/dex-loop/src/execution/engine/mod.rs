@@ -1583,7 +1583,11 @@ where
                             !spec.read_only && spec.executor != ExecutorKind::User
                         }) =>
                 {
-                    if ctx.call_decision(call) != Some(crate::ConfirmationDecision::Confirm) {
+                    if !matches!(
+                        ctx.call_decision(call),
+                        Some(crate::ConfirmationDecision::Confirm)
+                            | Some(crate::ConfirmationDecision::Always)
+                    ) {
                         self.finish(ctx, call, ToolResult::error(APPROVER_DECLINED))
                             .await?;
                         continue;
@@ -1821,8 +1825,11 @@ where
                     {
                         break;
                     }
-                    self.emit(ctx, vec![questions::on_call(call, question)])
-                        .await?;
+                    self.emit(
+                        ctx,
+                        vec![questions::on_call(ctx, call, question, &self.tools)],
+                    )
+                    .await?;
                     return Ok(Some(Exit::Asked(call.id.clone())));
                 }
                 // No park: the preview is the call's result, nothing runs, and
@@ -1936,7 +1943,7 @@ where
                         .await?;
                     continue;
                 };
-                let event = questions::from_ask(ctx, call, question, self.tools.catalog());
+                let event = questions::from_ask(ctx, call, question, &self.tools);
                 self.emit(ctx, vec![event]).await?;
                 return Ok(Some(Exit::Asked(call.id.clone())));
             }

@@ -102,6 +102,16 @@ pub struct ActionConfirmation {
     pub tool: ToolName,
     pub args_digest: String,
     pub principal_id: PrincipalId,
+    /// `Some` when this action can be saved as an "always allow" rule: the
+    /// label states in words what the rule would cover. `None` for reads
+    /// and for actions a rule cannot repeat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_label: Option<String>,
+    /// Affirmative decisions this thread already recorded for the same
+    /// tool and principal, so the card can suggest the rule after
+    /// repeated yeses.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub prior_confirms: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +121,9 @@ pub enum ConfirmationDecision {
     Unspecified,
     Confirm,
     Decline,
+    /// Confirm this call and save a workspace "always allow" rule covering
+    /// this action, authored by the deciding principal.
+    Always,
 }
 
 /// The tenant scope of one thread. Every log read and write carries all three.
