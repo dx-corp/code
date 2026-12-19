@@ -41,7 +41,9 @@ pub enum Park {
     /// The model asked the person to confirm one previewed call.
     Confirm {
         question: CallId,
-        binding: ActionConfirmation,
+        // Boxed: the binding carries the action request, which dwarfs the
+        // other steps.
+        binding: Box<ActionConfirmation>,
         /// The previewed call's arguments, without `confirmation`.
         args: Value,
     },
@@ -338,7 +340,7 @@ impl<M: Model + 'static> HostTurnRun<M> {
                 else {
                     return self.exit(Exit::Failed);
                 };
-                let binding = binding.clone();
+                let binding = Box::new(binding.clone());
                 let args = ctx
                     .action_preview(&binding.proposal_call_id)
                     .map(|proposal| proposal.args.clone())
