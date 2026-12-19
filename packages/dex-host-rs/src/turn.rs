@@ -317,6 +317,9 @@ mod tests {
                     tool: action.tool.clone(),
                     args_digest: dex_loop::args_digest(&action.args),
                     principal_id: principal.clone(),
+                    request: None,
+                    allow_label: None,
+                    prior_confirms: 0,
                 }),
             },
         ])
