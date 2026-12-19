@@ -372,6 +372,13 @@ jobs:
 
           # Trusted publishing (OIDC) is the only publish path: npm trusts
           # dx-corp/code release.yml in the npm-release environment.
+          # The claims npm's trusted-publishing exchange matches against the
+          # package's trust record. Claims only: the signed token is not printed.
+          oidc_claims="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=npm:registry.npmjs.org" |
+            node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const t=JSON.parse(s).value.split(".")[1];const c=JSON.parse(Buffer.from(t,"base64url"));const k=["repository","repository_id","repository_owner","workflow_ref","job_workflow_ref","environment","event_name","ref"];console.log(JSON.stringify(Object.fromEntries(k.map(x=>[x,c[x]]))))})')" ||
+            oidc_claims="unavailable"
+          echo "OIDC claims for npm: ${oidc_claims}"
           publish_with_oidc() {
             local tarball="$1"
             # npm ≥ 11.5.1 required for OIDC; pin via npx for stable behavior.
