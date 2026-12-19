@@ -155,6 +155,7 @@ jobs:
           NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: "1000"
           NPM_CONFIG_FETCH_TIMEOUT: "30000"
           NPM_CONFIG_REGISTRY: https://registry.npmjs.org
+          NPM_CONFIG_LOGLEVEL: verbose
         run: |
           set -euo pipefail
           publish_with_oidc() {

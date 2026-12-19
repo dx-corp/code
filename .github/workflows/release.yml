@@ -364,6 +364,9 @@ jobs:
           NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: "1000"
           NPM_CONFIG_FETCH_TIMEOUT: "30000"
           NPM_CONFIG_REGISTRY: https://registry.npmjs.org
+          # npm says why a trusted-publishing token exchange failed only at
+          # verbose level; otherwise the publish ends in a bare 404.
+          NPM_CONFIG_LOGLEVEL: verbose
         run: |
           set -euo pipefail
 
