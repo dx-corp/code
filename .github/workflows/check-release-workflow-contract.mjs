@@ -711,6 +711,7 @@ export function validateReleaseWorkflow(source) {
 			NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: "2000",
 			NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: "1000",
 			NPM_CONFIG_FETCH_TIMEOUT: "30000",
+			NPM_CONFIG_LOGLEVEL: "verbose",
 			NPM_CONFIG_REGISTRY: "https://registry.npmjs.org",
 		})
 	) {
