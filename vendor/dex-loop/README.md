@@ -121,7 +121,8 @@ search matches become available on the next step and are recorded as
 The [event definitions](src/contracts/event.rs) describe the persisted log vocabulary:
 
 - Hosts write ingress events such as `UserMessage`, `Steer`, `Interrupt`,
-  `ApprovalDecided`, `Answer`, `ClientToolResult`, and `ToolProgress`.
+  `ApprovalDecided`, `Answer`, `ClientToolResult`, `ToolProgress`, and
+  `WorkUpdate`.
 - The engine writes model steps, text deltas, usage, tool lifecycle events,
   approval receipts, questions, client-tool requests, compaction, and terminal
   events. `ToolFinished` records `succeeded`, `failed`, `running`, or `unknown`.

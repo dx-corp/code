@@ -1299,6 +1299,13 @@ pub enum Event {
         call: CallId,
         label: String,
     },
+    /// Host-appended: one short sentence on what a long turn is working on,
+    /// written by a separate model call. A surface shows the newest in its
+    /// one status line, in place of the line before it. Never part of the
+    /// answer or of model history, and never a finding: it is unverified.
+    WorkUpdate {
+        text: String,
+    },
     /// `tools.search` matched these tools; their schemas are offered to the
     /// model from the next step of this turn.
     ToolsExposed {
