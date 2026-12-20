@@ -5,11 +5,10 @@ description: >
   select local disk even with federated credentials, when the runner exports
   SCCACHE_LOCAL_DIR to an absolute writable path, or Borg exports its owned
   BORG_CACHE_ROOT/sccache as SCCACHE_DIR (WSL:
-  /var/cache/evalops-sccache, SCCACHE_CACHE_SIZE default 40G). A host with
-  such a disk cache puts it in front of GCS only when GCS is selected (on
-  GCE, or explicitly) and the job may write the bucket, a push to main;
-  every other job uses the disk cache alone, because a read-only GCS level
-  makes the whole sccache chain read-only. GitHub
+  /var/cache/evalops-sccache, SCCACHE_CACHE_SIZE default 40G).
+  GCE review jobs with writable disk and sccache 0.21.0 retain misses in
+  event-specific directories while the regional bucket stays read-only.
+  Main writers keep their own disk level and publish to GCS. GitHub
   Actions cache is an opt-out fallback for callers that still require it.
   Callers compile with RUSTC_WRAPPER=sccache.
 
