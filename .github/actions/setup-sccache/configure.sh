@@ -333,8 +333,11 @@ if [[ "${SCCACHE_BACKEND}" == "gcs" ]] && local_disk_ready; then
   elif [[ -z "${gce_identity}" ]]; then
     SCCACHE_BACKEND="local"
     echo "sccache selected backend=${SCCACHE_BACKEND}"
-  elif [[ "${GITHUB_EVENT_NAME:-}" == pull_request || "${GITHUB_EVENT_NAME:-}" == merge_group ]]; then
-    # Keep review objects outside the key space main reads. Never request a
+  elif [[ "${GITHUB_EVENT_NAME:-}" == pull_request || "${GITHUB_EVENT_NAME:-}" == merge_group ||
+          ( "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_WORKFLOW:-}" == pr-gates &&
+            "${GITHUB_JOB:-}" =~ ^merge-gate(-tests|-clippy)?$ ) ]]; then
+    # Job 156355233960 discarded 2,518 misses on the GCS-only replay path.
+    # Separate replays from reviews and both from main. Never request a
     # writer credential for these jobs, even when a local level is available.
     if [[ "$("${SCCACHE_BIN}" --version)" == "sccache 0.21.0" ]]; then
       SCCACHE_LOCAL_DIR="${SCCACHE_LOCAL_DIR%/}/${GITHUB_EVENT_NAME}"
