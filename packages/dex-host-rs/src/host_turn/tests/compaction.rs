@@ -91,6 +91,16 @@ fn tools(workspace: &Path) -> HostTools {
 
 #[tokio::test]
 async fn long_turn_compacts_and_replays_exact_input_steer_and_raw_pairs() {
+    assert_long_turn("bob").await;
+}
+
+#[tokio::test]
+async fn a_new_speaker_sees_the_shared_text_without_private_steps_or_summary() {
+    assert_long_turn("alice").await;
+}
+
+// Bob always steers after the first tool call. Only the initial speaker varies.
+async fn assert_long_turn(initial_speaker: &str) {
     let dir = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -98,7 +108,7 @@ async fn long_turn_compacts_and_replays_exact_input_steer_and_raw_pairs() {
     let summaries = Arc::new(Mutex::new(Vec::new()));
     let request = HostTurn {
         thread: thread(),
-        principal: PrincipalId::new("alice"),
+        principal: PrincipalId::new(initial_speaker),
         turn: TurnId::new("one"),
         prompt: "Inspect only. Never publish without approval.\nKeep this exact input.".into(),
         attachments: vec!["exact-attachment.txt".into()],
@@ -121,6 +131,7 @@ async fn long_turn_compacts_and_replays_exact_input_steer_and_raw_pairs() {
     let mut projection = rehydrate(thread(), &initial);
     let mut parks = 0;
     let mut compacted = 0;
+    let mut at_compaction = None;
     let output = format!(
         "{}Late fact: evidence remains unverified.",
         "retrievable original evidence\n".repeat(1_100)
@@ -138,6 +149,7 @@ async fn long_turn_compacts_and_replays_exact_input_steer_and_raw_pairs() {
                 }
                 if matches!(*event, Event::Compaction { .. }) {
                     compacted += 1;
+                    at_compaction = Some(projection.clone());
                 }
             }
             Step::Observed(Observed::Text(_)) => {}
@@ -176,7 +188,30 @@ async fn long_turn_compacts_and_replays_exact_input_steer_and_raw_pairs() {
         3,
         "compaction preserves the three ordinary model calls"
     );
-    assert!(snapshots[1].history().iter().any(|entry| matches!(&entry.message, Message::Assistant { reasoning: Some(value), .. } if value == &reasoning())));
+    assert!(snapshots[0].history().contains(&original));
+    if initial_speaker == "bob" {
+        assert!(snapshots[1].history().iter().any(|entry| matches!(&entry.message, Message::Assistant { reasoning: Some(value), .. } if value == &reasoning())));
+    } else {
+        let mut shared = original.clone();
+        let Message::User { attachments, .. } = &mut shared.message else {
+            panic!("expected the initial user input");
+        };
+        assert!(!attachments.is_empty());
+        attachments.clear();
+        for request in &snapshots[1..] {
+            assert_eq!(request.acting_principal(), Some(&PrincipalId::new("bob")));
+            assert!(request.history().contains(&shared));
+            assert!(request.history().iter().any(|entry| matches!(
+                &entry.message,
+                Message::User { text, principal, .. }
+                    if text == "Exact correction: retain uncertainty; no writes." && principal.as_str() == "bob"
+            )));
+            assert!(request.history().iter().all(|entry| matches!(
+                &entry.message,
+                Message::User { attachments, .. } if attachments.is_empty()
+            )));
+        }
+    }
     let summary_inputs = summaries.lock().unwrap().clone();
     assert_eq!(
         summary_inputs.len(),
@@ -243,7 +278,13 @@ async fn long_turn_compacts_and_replays_exact_input_steer_and_raw_pairs() {
         "both complete raw results, including their late facts, reach summarization"
     );
     drop(summary_inputs);
-    let compacted = &snapshots[2];
+    // The durable projection retains the original input and summary even
+    // when the new speaker cannot receive them in a model request.
+    let compacted = if initial_speaker == "bob" {
+        &snapshots[2]
+    } else {
+        at_compaction.as_ref().expect("observed compaction")
+    };
     assert!(
         compacted.history().contains(&original),
         "principal, cursor, text and attachment identity remain exact"
