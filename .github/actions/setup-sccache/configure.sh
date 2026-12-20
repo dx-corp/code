@@ -7,8 +7,7 @@
 # Off-GCP runners use SCCACHE_LOCAL_DIR or Borg's owned SCCACHE_DIR when it
 # is absolute and writable (WSL: /var/cache/evalops-sccache, 40G default). GHA is only
 # selected when the caller explicitly permits that fallback.
-# A persistent host whose event may only read GCS uses its disk cache alone:
-# a read-only level makes a whole sccache 0.15 multi-level chain read-only.
+# GCE review jobs on 0.21.0 can write their own disk level while reading GCS.
 # Hard-fail only if GCS or local disk was selected and sccache then reports
 # a different Cache location.
 set -euo pipefail
@@ -324,39 +323,31 @@ fi
 
 echo "sccache selected backend=${SCCACHE_BACKEND}"
 
-# A persistent host that may write the shared bucket (a push to main) keeps its
-# own disk cache as level 0 in front of GCS (sccache 0.15 multi-level), so the
-# next job on the host reads what main compiled from disk.
-#
-# Every other event reads GCS only, and sccache 0.15 treats a chain with any
-# read-only level as read-only as a whole (MultiLevelStorage::check, then the
-# server wraps the chain in ReadOnlyStorage): the disk level is never written
-# either, and every miss is a cache write error. Pull-request jobs on such a
-# host then recompile the same crates on every run. They use the persistent
-# disk cache alone instead, which they can read and write and which main's
-# jobs on the same host also fill. Only an explicit SCCACHE_LOCAL_DIR or
-# Borg's owned cache qualifies here; ephemeral fallback dirs are chosen only
-# after GCS fails.
-#
-# A GCE drone is the exception: the queen creates it for at most 12 hours and
-# its disk starts empty, so its own cache missed 366 of 376 lookups in a
-# pull-request merge-gate on 2026-12-10. There a read-only job reads main's
-# objects from the regional bucket alone and leaves the disk to main's jobs.
+# Job 156220146715 had 1,100 misses and saved none. In sccache 0.21.0
+# MultiLevelStorage::check permits a writable disk with a read-only remote.
+# Older versions made the entire chain read-only. Keep their GCS-only path.
 gcs_disk_l0=false
 if [[ "${SCCACHE_BACKEND}" == "gcs" ]] && local_disk_ready; then
   if [[ "${gcs_rw_mode}" == "READ_WRITE" ]]; then
     gcs_disk_l0=true
-    echo "sccache multi-level: L0 disk ${SCCACHE_LOCAL_DIR}, L1 gcs ${SCCACHE_GCS_BUCKET_NAME} (${gcs_rw_mode})"
-  elif [[ -n "${gce_identity}" ]]; then
-    echo "sccache regional gcs ${SCCACHE_GCS_BUCKET_NAME} alone (${gcs_rw_mode}): a GCE drone's disk cache starts empty"
-  else
+  elif [[ -z "${gce_identity}" ]]; then
     SCCACHE_BACKEND="local"
-    echo "sccache persistent disk ${SCCACHE_LOCAL_DIR} alone: a read-only GCS level would make the whole chain read-only"
     echo "sccache selected backend=${SCCACHE_BACKEND}"
+  elif [[ "${GITHUB_EVENT_NAME:-}" == pull_request || "${GITHUB_EVENT_NAME:-}" == merge_group ]]; then
+    # Keep review objects outside the key space main reads. Never request a
+    # writer credential for these jobs, even when a local level is available.
+    if [[ "$("${SCCACHE_BIN}" --version)" == "sccache 0.21.0" ]]; then
+      SCCACHE_LOCAL_DIR="${SCCACHE_LOCAL_DIR%/}/${GITHUB_EVENT_NAME}"
+      if local_disk_ready; then
+        gcs_disk_l0=true
+      fi
+    fi
   fi
 fi
 
-if [[ "${SCCACHE_BACKEND}" == "gcs" && "${gcs_rw_mode}" == "READ_ONLY" ]]; then
+if [[ "${gcs_disk_l0}" == true ]]; then
+  echo "sccache multi-level: L0 disk ${SCCACHE_LOCAL_DIR}, L1 gcs ${SCCACHE_GCS_BUCKET_NAME} (${gcs_rw_mode})"
+elif [[ "${SCCACHE_BACKEND}" == "gcs" && "${gcs_rw_mode}" == "READ_ONLY" ]]; then
   echo "::notice::sccache GCS is read-only for this event; misses are not saved, and sccache reports rejected post-miss uploads as Cache write errors. Only pushes to main populate this shared cache."
 fi
 
