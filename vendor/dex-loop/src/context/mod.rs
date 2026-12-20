@@ -1320,7 +1320,8 @@ impl Context {
             | Event::ThinkingDelta { .. }
             | Event::CompactionAttempted
             | Event::CompactionEvidenceComplete { .. }
-            | Event::ToolProgress { .. } => {}
+            | Event::ToolProgress { .. }
+            | Event::WorkUpdate { .. } => {}
             Event::ModelAttemptFailed { .. } => {}
             Event::Usage(usage) => self.usage += *usage,
             Event::ModelStepCompleted {

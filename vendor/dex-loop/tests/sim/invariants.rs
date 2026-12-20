@@ -77,6 +77,7 @@ fn kind_str(event: &Event) -> &'static str {
         Event::CodeModeCallsProposed { .. } => "code_mode_calls_proposed",
         Event::ToolStarted { .. } => "tool_started",
         Event::ToolProgress { .. } => "tool_progress",
+        Event::WorkUpdate { .. } => "work_update",
         Event::ToolsExposed { .. } => "tools_exposed",
         Event::ToolFinished { .. } => "tool_finished",
         Event::ApprovalRequested { .. } => "approval_requested",
