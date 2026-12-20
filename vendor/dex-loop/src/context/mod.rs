@@ -613,7 +613,9 @@ impl Context {
     }
 
     pub(crate) fn for_model(&self, mut remaining: crate::RemainingBudget) -> Self {
-        let mut ctx = self.clone();
+        // Scope history before any model adapter can prepare, size or enrich
+        // the request. Keep the complete context for replay and tool checks.
+        let mut ctx = self.principal_view().into_owned();
         if self.answer_continuation_started || self.stalled_call_refused() {
             remaining.answer_only = true;
             remaining.tool_steps = 0;

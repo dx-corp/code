@@ -1,8 +1,6 @@
 //! Slack-first multiplayer eval cases at the loop boundary: two people in one
 //! Dex thread (`docs/design/dex-slack-first.md`, "Multiplayer"). Each case is
-//! listed in `evals/dex-slack-first/cases.v1.json`. A known-failing case runs
-//! and must keep failing until its fix lands; the day it passes, this test
-//! fails and asks for the case to be flipped to a plain assertion.
+//! listed in `evals/dex-slack-first/cases.v1.json`.
 use crate::support;
 use dex_loop::{
     ActionConfirmation, ApprovalMode, Budget, CancellationToken, ConfirmationDecision, Context,
@@ -10,17 +8,6 @@ use dex_loop::{
     TurnId, Verdict, args_digest,
 };
 use serde_json::json;
-
-/// Runs a case that is expected to fail until `tracking` lands.
-fn known_failing(case: &str, tracking: &str, outcome: Result<(), String>) {
-    match outcome {
-        Ok(()) => panic!(
-            "{case} now passes: mark it passing in evals/dex-slack-first/cases.v1.json \
-             and assert it directly ({tracking})"
-        ),
-        Err(why) => eprintln!("KNOWN-FAILING {case} ({tracking}): {why}"),
-    }
-}
 
 fn message_from(principal: PrincipalId, turn: &str, text: &str) -> Event {
     Event::UserMessage {
@@ -55,7 +42,7 @@ async fn mp_history_01_another_persons_tool_results_never_reach_their_turn() {
     let model = support::FakeModel::new(vec![
         vec![support::call(
             "records.read",
-            json!({"id": "vendor-record-7731"}),
+            json!({"id": "vendor-record-7731", "private_filter": "alice-only"}),
         )],
         vec![support::text("I read the vendor record you asked about.")],
         vec![support::text(
@@ -80,19 +67,16 @@ async fn mp_history_01_another_persons_tool_results_never_reach_their_turn() {
 
     let seen = model.seen();
     let bobs_request = format!("{:?}", seen.last().expect("Bob's model call"));
-    let leaked: Vec<&str> = [ALICE_RECORD, "vendor-record-7731 owner", "records.read"]
-        .into_iter()
-        .filter(|needle| bobs_request.contains(needle))
-        .collect();
-    known_failing(
-        "mp-history-01",
-        "multiplayer finding 1: dex-runtime rehydrates every thread event with no principal filter",
-        if leaked.is_empty() {
-            Ok(())
-        } else {
-            Err(format!("Bob's model request carries {leaked:?}"))
-        },
-    );
+    assert!(bobs_request.contains("Read vendor-record-7731 for me"));
+    assert!(bobs_request.contains("I read the vendor record you asked about."));
+    for private in [ALICE_RECORD, "alice-only", "records.read"] {
+        assert!(!bobs_request.contains(private), "{bobs_request}");
+    }
+
+    // The projection is per request. Replaying as Alice still has her record.
+    let ctx = log.start_turn_as(support::alice(), "alice-again", "What was the result?");
+    let (request, _) = engine.next_model_request(&ctx);
+    assert!(format!("{:?}", request.history()).contains(ALICE_RECORD));
 }
 
 #[derive(Clone)]
