@@ -87,10 +87,11 @@ impl Model for ControlDuringRead {
                 }
             });
         }
-        let compacted = ctx
-            .history()
-            .iter()
-            .any(|entry| matches!(entry.message, Message::Summary { .. }));
+        // Measure the large history leaving the request. A summary of
+        // Alice's activity is private and cannot stand in for it for Bob.
+        let compacted = !ctx.history().iter().any(|entry| {
+            matches!(&entry.message, Message::Assistant { text, .. } if text.starts_with("historical analysis"))
+        });
         Some(RequestSize {
             input_units: if compacted { 1_000 } else { 10_000 },
             wire_bytes: if compacted { 2_000 } else { 20_000 },
@@ -185,6 +186,12 @@ async fn steer_during_before_size_read_restarts_comparable_measurement() {
         assert_eq!(measurement.principal, Some(bob()));
         assert!(measurement.history.iter().any(|message| matches!(message, Message::User { text, .. } if text == "Retain this newly admitted evidence exactly.")));
     }
+    assert!(
+        !measured[2]
+            .history
+            .iter()
+            .any(|message| matches!(message, Message::Summary { .. }))
+    );
     assert_eq!(measured[1].budget, measured[2].budget);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(ctx.usage().cost_micros, 13);

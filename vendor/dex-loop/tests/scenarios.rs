@@ -504,14 +504,10 @@ async fn steer_from_another_principal_is_checked_under_that_principal() {
             "final:Bob cannot update",
         ])
     );
+    // The log retains Alice's read. Bob sees only the shared messages.
     assert_eq!(
         view(&model.seen()[1]),
-        strings(&[
-            "user:check prod",
-            "assistant::[t1-1-0]",
-            "tool:t1-1-0:ok:out/t1-1-0",
-            "user:also update staging",
-        ])
+        strings(&["user:check prod", "user:also update staging"])
     );
     assert_eq!(
         tools.policy_checks(),

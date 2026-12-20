@@ -21,6 +21,10 @@ use serde::{Deserialize, Serialize};
 pub struct TurnAsker {
     /// The turn's principal. Must equal the `UserMessage` principal.
     pub principal_id: String,
+    /// Host-verified staff member in an internal account. Selects company
+    /// guidance only. Never admits tools, data or diagnostic access.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internal_staff: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<AskerFact>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -66,6 +70,27 @@ impl AskerFact {
 }
 
 impl TurnAsker {
+    /// The asker record for a channel turn: only the channel account the message
+    /// came from. `None` when a coordinate is missing or malformed, so a turn is
+    /// never refused for its asker record.
+    pub fn from_channel(
+        principal_id: &str,
+        provider_id: &str,
+        provider_workspace_id: &str,
+        user_id: &str,
+    ) -> Option<Self> {
+        let asker = Self {
+            principal_id: principal_id.to_owned(),
+            channel: Some(AskerChannel {
+                provider: provider_id.to_owned(),
+                provider_workspace_id: provider_workspace_id.to_owned(),
+                user_id: user_id.to_owned(),
+            }),
+            ..Default::default()
+        };
+        asker.validate(principal_id).ok().map(|()| asker)
+    }
+
     const MAX_TEXT: usize = 256;
 
     /// Refuses a record whose fields are empty, oversized, multi-line, or
@@ -128,9 +153,32 @@ impl TurnAsker {
 mod tests {
     use super::*;
 
+    /// Every channel turn names its provider to dex-runtime, and a missing
+    /// coordinate sends no record rather than one dex-runtime would refuse.
+    #[test]
+    fn a_channel_turn_s_asker_names_its_provider_or_is_omitted() {
+        let teams =
+            TurnAsker::from_channel("user-1", "microsoft-teams", "tenant-1", "29:abc").unwrap();
+        assert_eq!(teams.principal_id, "user-1");
+        let channel = teams.channel.as_ref().unwrap();
+        assert_eq!(
+            (
+                channel.provider.as_str(),
+                channel.provider_workspace_id.as_str(),
+                channel.user_id.as_str()
+            ),
+            ("microsoft-teams", "tenant-1", "29:abc")
+        );
+        assert!(teams.display_name.is_none() && teams.email.is_none());
+        assert!(TurnAsker::from_channel("user-1", "slack", "", "U1").is_none());
+        assert!(TurnAsker::from_channel("user-1", "slack", "T1", "").is_none());
+        assert!(TurnAsker::from_channel("user-1", "slack", "T1", "U 1").is_none());
+    }
+
     fn asker() -> TurnAsker {
         TurnAsker {
             principal_id: "user-1".into(),
+            internal_staff: false,
             display_name: Some(AskerFact::new("Ada Lovelace", "workspace_member")),
             email: Some(AskerFact::new("ada@example.com", "workspace_member")),
             workspace_role: Some(AskerFact::new("admin", "identity_role")),
@@ -175,6 +223,18 @@ mod tests {
         let mut bad = asker();
         bad.workspace_role = Some(AskerFact::new("admin", ""));
         assert!(bad.validate("user-1").is_err());
+    }
+
+    #[test]
+    fn old_asker_records_have_no_company_guidance() {
+        let old = serde_json::json!({"principal_id":"user-1"});
+        let mut record: TurnAsker = serde_json::from_value(old.clone()).unwrap();
+        assert!(!record.internal_staff);
+        assert_eq!(serde_json::to_value(&record).unwrap(), old);
+        record.internal_staff = true;
+        let replay: TurnAsker =
+            serde_json::from_value(serde_json::to_value(&record).unwrap()).unwrap();
+        assert_eq!(replay, record);
     }
 
     #[test]
