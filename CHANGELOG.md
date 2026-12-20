@@ -51,6 +51,22 @@ versioning when releases are cut.
   and keep scheduled public runs inert so public publishing stays downstream of
   the internal source-of-truth release.
 
+## [0.10.119] - 2026-12-20
+
+### Changed
+
+- Log npm's trusted-publishing exchange on release publish (#34324). <!-- maestro-release-note:bdc25aadb4f4 -->
+- Refresh bundled model catalog (#33698). <!-- maestro-release-note:6588cb1256f0 -->
+
+### Fixed
+
+- Compile dex-host against the new ActionConfirmation (#34311). <!-- maestro-release-note:9970024fe397 -->
+- Patch Wasmtime in all four affected lockfiles (#34127). <!-- maestro-release-note:d6a3a897b4b0 -->
+- Route Linux ARM64 builds to the heavy lane (#34064). <!-- maestro-release-note:54bbdf63ac83 -->
+- Keep screenshot explanations in the current Dex conversation (#33458). <!-- maestro-release-note:75e81f8b9c82 -->
+- Keep evidence uploads on the reviewed destination (#33481). <!-- maestro-release-note:e390a2bed323 -->
+- Watchdog covers the dispatch-only public release mirror (#33454). <!-- maestro-release-note:65acc03e0602 -->
+
 ## [0.10.118] - 2026-12-16
 
 ### Added
