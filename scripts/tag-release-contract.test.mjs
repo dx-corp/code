@@ -39,7 +39,7 @@ test("internal tag-release dispatches public-release-mirror after creating a tag
 	assert.match(mirrorWorkflow, /needs\.mirror-release\.result == 'success'/);
 	assert.match(mirrorWorkflow, /maestro-release\.yml\/dispatches/);
 	assert.match(internalWorkflow, /curl --config - --fail-with-body/);
-	assert.match(internalWorkflow, /"publish_npm":"false"/);
+	assert.doesNotMatch(internalWorkflow, /publish_npm|npm_dry_run/);
 	assert.match(internalWorkflow, /resolve-maestro-version-commit\.py/);
 	assert.match(internalWorkflow, /tag-target-sha: \$\{\{ steps\.tag-target\.outputs\.commit \}\}/);
 	const apexCheck = internalWorkflow.indexOf("python3 evals/dex-customer-readiness/test_measure.py");
