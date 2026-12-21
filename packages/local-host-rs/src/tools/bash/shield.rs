@@ -1083,37 +1083,33 @@ mod tests {
         );
     }
 
-    /// The process environment without the repository, index and config
-    /// overrides `check` refuses, restored on drop. A CI runner or sandbox may
-    /// inject `GIT_CONFIG_*` (for example proxy settings); the end-to-end bash
-    /// test reads the real process environment, so it must not inherit them.
-    struct AmbientGitOverrides(Vec<(String, std::ffi::OsString)>);
-
-    impl AmbientGitOverrides {
-        fn remove() -> Self {
-            let removed: Vec<_> = std::env::vars_os()
-                .filter_map(|(name, value)| Some((name.into_string().ok()?, value)))
-                .filter(|(name, _)| name.starts_with("GIT_"))
-                .collect();
-            for (name, _) in &removed {
-                std::env::remove_var(name);
-            }
-            Self(removed)
-        }
-    }
-
-    impl Drop for AmbientGitOverrides {
-        fn drop(&mut self) {
-            for (name, value) in self.0.drain(..) {
-                std::env::set_var(name, value);
-            }
-        }
-    }
-
     #[tokio::test]
     async fn bash_tool_blocks_before_creating_the_commit() {
-        let _lock = crate::config::test_process_env_lock_async().await;
-        let _ambient = AmbientGitOverrides::remove();
+        // The real Bash tool refuses ambient repository and config overrides.
+        // Clearing them in-process can leave concurrent Git commands with a
+        // GIT_CONFIG_COUNT but only some of its keys and values.
+        const CHILD: &str = "MAESTRO_BASH_SHIELD_TEST_CHILD";
+        const TEST: &str =
+            "tools::bash::shield::tests::bash_tool_blocks_before_creating_the_commit";
+        if std::env::var(CHILD).as_deref() != Ok(TEST) {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args(["--exact", TEST, "--nocapture"])
+                .env(CHILD, TEST);
+            for (name, _) in std::env::vars_os() {
+                if name.to_string_lossy().starts_with("GIT_") {
+                    child.env_remove(name);
+                }
+            }
+            let output = child.output().expect("run isolated Bash shield test");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "isolated Bash shield test failed: {stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
         let root = repo();
         stage(root.path(), &token());
         let tool = super::super::BashTool::new(root.path().display().to_string());
