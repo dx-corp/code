@@ -104,3 +104,36 @@ async fn shutdown_preempts_and_drops_attachment_loading() {
         "shutdown must drop the in-flight attachment future"
     );
 }
+
+#[tokio::test]
+async fn auth_refresh_waiter_resumes_only_after_usable_credentials_change() {
+    let root = tempfile::tempdir().expect("auth root");
+    let auth_path = root.path().join("auth.json");
+    let host = runtime_test_host_handle();
+    let refreshed = br#"{"auth_mode":"apikey","OPENAI_API_KEY":"refreshed"}"#;
+    let resumed = wait_for_codex_auth_refresh(
+        &host,
+        &auth_path,
+        &CancellationToken::new(),
+        &CancellationToken::new(),
+        Duration::from_secs(1),
+        || std::fs::write(&auth_path, refreshed).expect("sign in immediately on prompt"),
+    )
+    .await;
+    assert!(resumed);
+
+    // The test host accepts any nonempty file. Rewriting the same bytes
+    // or replacing them with an empty file must not resume the turn.
+    for contents in [refreshed.as_slice(), &[]] {
+        let resumed = wait_for_codex_auth_refresh(
+            &host,
+            &auth_path,
+            &CancellationToken::new(),
+            &CancellationToken::new(),
+            Duration::from_secs(1),
+            || std::fs::write(&auth_path, contents).expect("write auth fixture"),
+        )
+        .await;
+        assert!(!resumed);
+    }
+}

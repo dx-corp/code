@@ -2063,33 +2063,6 @@ async fn native_agent_projects_managed_gateway_receipt_without_signed_payload() 
 
 mod managed_gateway_renewal;
 
-#[tokio::test]
-async fn auth_refresh_waiter_resumes_only_after_usable_credentials_change() {
-    let root = tempfile::tempdir().expect("auth root");
-    let auth_path = root.path().join("auth.json");
-    let writer_path = auth_path.clone();
-    let writer = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        tokio::fs::write(
-            writer_path,
-            r#"{"auth_mode":"apikey","OPENAI_API_KEY":"refreshed"}"#,
-        )
-        .await
-        .expect("write refreshed auth");
-    });
-    let host = runtime_test_host_handle();
-    let resumed = wait_for_codex_auth_refresh(
-        &host,
-        &auth_path,
-        &CancellationToken::new(),
-        &CancellationToken::new(),
-        Duration::from_secs(1),
-    )
-    .await;
-    writer.await.unwrap();
-    assert!(resumed);
-}
-
 #[test]
 fn codex_completion_usage_maps_nested_app_server_payload() {
     let usage = codex_token_usage_from_completion(&json!({

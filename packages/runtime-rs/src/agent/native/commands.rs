@@ -968,17 +968,19 @@ impl NativeAgentRunner {
                                         .as_deref()
                                         .map(|name| format!(" --profile {name}"))
                                         .unwrap_or_default();
-                                    let _ = self.event_tx.send(FromAgent::Status {
-                                        message: format!(
-                                            "Codex sign-in needs attention. Run `deixic-code codex login{profile_arg} --force`; this prompt will resume after sign-in."
-                                        ),
-                                    });
                                     if wait_for_codex_auth_refresh(
                                         &self.tool_executor,
                                         &auth.auth_path,
                                         &cancel_token,
                                         &shutdown_token,
                                         Duration::from_mins(5),
+                                        || {
+                                            let _ = self.event_tx.send(FromAgent::Status {
+                                                message: format!(
+                                                    "Codex sign-in needs attention. Run `deixic-code codex login{profile_arg} --force`; this prompt will resume after sign-in."
+                                                ),
+                                            });
+                                        },
                                     )
                                     .await
                                     {
