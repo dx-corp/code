@@ -34,14 +34,16 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 CRATE="${1:-}"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# The virtual manifest selects every Maestro member. --all also traverses
+# path dependencies in the platform workspace and their vendored sources.
+cargo fmt --check
 
 if [[ -n "$CRATE" ]]; then
-  cargo fmt --all -- --check
   cargo clippy --workspace --all-targets --locked -- -D warnings
   cargo test -p "$CRATE" --locked
   echo "PR checks passed for crate '$CRATE' (clippy ran workspace-wide)."
 else
-  cargo fmt --all -- --check
   cargo clippy --workspace --all-targets --locked -- -D warnings
   cargo test --workspace --locked
   echo "PR checks passed for the workspace."
