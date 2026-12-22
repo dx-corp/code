@@ -375,10 +375,15 @@ rm -f "${SCCACHE_SERVER_UDS}"
 # CARGO_* variable. sccache 0.21 strips these base directories from both and
 # leaves CARGO_TARGET_DIR and CARGO_BUILD_* out of the key; with 0.15 any
 # difference in those paths missed every crate. A Cargo home set after this
-# step is not covered; its registry crates then miss as before.
+# step is not covered; its registry crates then miss as before. A drone also
+# gives each slot its own CARGO_INSTALL_ROOT, which rustc never reads but which
+# made every key belong to one slot.
 sccache_basedirs="${GITHUB_WORKSPACE}"
 if [[ "${CARGO_HOME:-}" == /* && "${CARGO_HOME}" != *:* && "${CARGO_HOME%/}" != "${GITHUB_WORKSPACE%/}" ]]; then
   sccache_basedirs="${sccache_basedirs}:${CARGO_HOME%/}"
+fi
+if [[ "${CARGO_INSTALL_ROOT:-}" == /* && "${CARGO_INSTALL_ROOT}" != *:* ]]; then
+  sccache_basedirs="${sccache_basedirs}:${CARGO_INSTALL_ROOT%/}"
 fi
 
 # The repository's sqlx query-data wrapper keeps the RUSTC_WRAPPER slot, the
