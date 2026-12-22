@@ -9,6 +9,22 @@
       "effectiveAt": "2027-01-01T00:00:00Z",
       "before": { "input": 0.75, "output": 3.75, "cache_read": 0.075, "input_audio": 0.75 },
       "after": { "input": 1.5, "output": 7.5, "cache_read": 0.15, "input_audio": 1.5 }
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "source": "https://cloud.google.com/model-garden/pricing",
+      "reason": "models.dev published the January increase in December. Keep the current standard rates until the published change takes effect.",
+      "effectiveAt": "2027-01-01T00:00:00Z",
+      "before": { "input": 0.75, "output": 3.75, "cache_read": 0.075, "input_audio": 0.75 },
+      "after": { "input": 1.5, "output": 7.5, "cache_read": 0.15, "input_audio": 1.5 }
+    },
+    {
+      "id": "gemini-flash-latest",
+      "source": "https://cloud.google.com/model-garden/pricing",
+      "reason": "models.dev published the January increase in December. Keep the current standard rates until the published change takes effect.",
+      "effectiveAt": "2027-01-01T00:00:00Z",
+      "before": { "input": 0.75, "output": 3.75, "cache_read": 0.075, "input_audio": 0.75 },
+      "after": { "input": 1.5, "output": 7.5, "cache_read": 0.15, "input_audio": 1.5 }
     }
   ],
   "corrections": [
