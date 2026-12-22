@@ -1,5 +1,5 @@
 {
-  "generated_at": 1797917355,
+  "generated_at": 1797918999,
   "source": "https://models.dev/api.json+https://openrouter.ai/api/v1/models",
   "vendor_corrections": [
     {
@@ -1096,14 +1096,14 @@
         "high"
       ],
       "cost": {
-        "input": 1.5,
-        "output": 7.5,
-        "cache_read": 0.15,
-        "input_audio": 1.5
+        "input": 0.75,
+        "output": 3.75,
+        "cache_read": 0.075,
+        "input_audio": 0.75
       },
       "verification": {
-        "state": "catalog",
-        "source": "models.dev"
+        "state": "verified",
+        "source": "https://cloud.google.com/model-garden/pricing"
       }
     },
     {
@@ -1250,14 +1250,14 @@
         "high"
       ],
       "cost": {
-        "input": 1.5,
-        "output": 7.5,
-        "cache_read": 0.15,
-        "input_audio": 1.5
+        "input": 0.75,
+        "output": 3.75,
+        "cache_read": 0.075,
+        "input_audio": 0.75
       },
       "verification": {
-        "state": "catalog",
-        "source": "models.dev"
+        "state": "verified",
+        "source": "https://cloud.google.com/model-garden/pricing"
       }
     },
     {
