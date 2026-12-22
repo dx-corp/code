@@ -528,6 +528,29 @@ function loadVendorCorrections(configPath = VENDOR_CORRECTIONS_PATH) {
 	return parsed.corrections ?? [];
 }
 
+// An aggregator can publish a future price early. Only adjust the announced
+// rates, and let upstream own later changes once the effective date passes.
+function applyScheduledRates(models, configPath, generatedAt) {
+	const { scheduledRates = [] } = JSON.parse(readFileSync(configPath, "utf8"));
+	for (const { id, effectiveAt, source, before, after } of scheduledRates) {
+		const start = Date.parse(effectiveAt);
+		if (!Number.isFinite(start) || !id || !source?.startsWith("https://")) {
+			throw new Error(`invalid scheduled rate for ${id}`);
+		}
+		assertRates(before, id);
+		assertRates(after, id);
+		if (generatedAt >= start) continue;
+		const model = models.find((row) => row.id === id);
+		if (!model?.cost) continue;
+		for (const [key, future] of Object.entries(after)) {
+			if (model.cost[key] === future && Object.hasOwn(before, key)) {
+				model.cost[key] = before[key];
+				model.verification = { state: "verified", source };
+			}
+		}
+	}
+}
+
 /** The snapshot lists a vendor-published row may be added to. */
 const ADDITION_LISTS = ["models", "embedding_models"];
 
@@ -889,7 +912,9 @@ function parseArgs(argv) {
 async function main() {
 	const args = parseArgs(process.argv.slice(2));
 
+	const generatedAt = Date.now();
 	if (args.verifyConfig) {
+		applyScheduledRates([], args.vendorCorrections, generatedAt);
 		const corrections = loadVendorCorrections(args.vendorCorrections);
 		const additions = loadVendorAdditions(args.vendorCorrections);
 		console.log(
@@ -985,6 +1010,7 @@ async function main() {
 		}
 	}
 	dropUnreachableContextTiers(models);
+	applyScheduledRates(models, args.vendorCorrections, generatedAt);
 
 	const corrections = loadVendorCorrections(args.vendorCorrections);
 	const { applied, noops, missing } = applyVendorCorrections(models, corrections);
@@ -1031,7 +1057,7 @@ async function main() {
 	embeddingModels.sort(byProviderThenId);
 
 	const snapshot = {
-		generated_at: Math.floor(Date.now() / 1000),
+		generated_at: Math.floor(generatedAt / 1000),
 		source: `${MODELS_DEV_API_URL}+${OPENROUTER_MODELS_API_URL}`,
 		// The corrections that actually changed something this run. Recording
 		// them here is what lets a checker verify every correction is still

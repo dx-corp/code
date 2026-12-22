@@ -88,6 +88,8 @@ pub struct AnthropicRequestCapabilities {
 /// pins it row by row and `capability_matrix_covers_every_anthropic_model_in_the_bundled_catalog`
 /// forces a new catalog model to be classified here before it ships.
 const ALWAYS_ON_THINKING_FAMILIES: &[&str] = &[
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-opus-5-5",
     "claude-fable-5",
     "claude-mythos-5",
@@ -688,6 +690,8 @@ const PROVIDER_CHOSEN_BOUNDARIES: &[CacheBoundaryKind] = &[CacheBoundaryKind::Pr
 const ANTHROPIC_CACHE_TABLE: &[(&str, u32, u32)] = &[
     ("claude-fable-5-1", 512, 25),
     ("claude-mythos-5-1", 512, 25),
+    ("claude-opus-5-6", 512, 50),
+    ("claude-sonnet-5-6", 512, 50),
     ("claude-opus-5-5", 512, 50),
     ("claude-opus-5", 512, 100),
     ("claude-fable-5", 512, 100),
@@ -1050,6 +1054,11 @@ mod tests {
             "gpt-4.1"
         ));
 
+        for model in ["claude-opus-5-6", "claude-sonnet-5-6"] {
+            let cache = cache_capability(Some("anthropic"), model);
+            assert_eq!(cache.minimum_cacheable_tokens, Some(512));
+            assert_eq!(cache.read_rate_millis, Some(50));
+        }
         let opus = cache_capability(Some("anthropic"), "claude-opus-5-5");
         assert_eq!(opus.minimum_cacheable_tokens, Some(512));
         assert_eq!(opus.read_rate_millis, Some(50));
@@ -1270,6 +1279,18 @@ mod tests {
         (
             "claude-haiku-5-5",
             AnthropicThinkingMode::Adaptive,
+            false,
+            true,
+        ),
+        (
+            "claude-opus-5-6",
+            AnthropicThinkingMode::AlwaysOn,
+            false,
+            true,
+        ),
+        (
+            "claude-sonnet-5-6",
+            AnthropicThinkingMode::AlwaysOn,
             false,
             true,
         ),
@@ -1571,6 +1592,12 @@ mod tests {
             .into_iter()
             .map(|(id, ..)| id)
             .collect();
+        // A request family can ship before the daily refresh picks it up.
+        // Only snapshots from before the 2026-12-21 launch may lack these IDs.
+        // https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6
+        let generated_at = bundled_catalog()["generated_at"]
+            .as_u64()
+            .expect("catalog timestamp");
         let mut unknown = Vec::new();
         for family in ALWAYS_ON_THINKING_FAMILIES
             .iter()
@@ -1582,7 +1609,9 @@ mod tests {
             let exempted = UNCATALOGUED_ANTHROPIC_FAMILIES
                 .iter()
                 .any(|(exempt, _)| exempt == family);
-            if !in_catalog && !exempted {
+            let predates_release = generated_at < 1_797_811_200
+                && matches!(*family, "claude-opus-5-6" | "claude-sonnet-5-6");
+            if !in_catalog && !exempted && !predates_release {
                 unknown.push(*family);
             }
         }
