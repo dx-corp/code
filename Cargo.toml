@@ -200,7 +200,7 @@ aws-smithy-xml-v062 = { package = "aws-smithy-xml", path = "vendor/aws-smithy-xm
 aws-smithy-schema-v020 = { package = "aws-smithy-schema", path = "vendor/aws-smithy-schema-0.2.0" }
 tokio-websockets = { path = "vendor/tokio-websockets-0.10.1" }
 zip = { path = "vendor/zip-9.0.5" }
-rquickjs-core = { path = "vendor/rquickjs-core-0.13.0" }
+rquickjs-core = { path = "vendor/rquickjs-core-0.15.0" }
 zstd = { path = "vendor/zstd-0.13.3" }
 zstd-safe = { path = "vendor/zstd-safe-7.2.4" }
 zstd-sys = { path = "vendor/zstd-sys-2.0.16+zstd.1.5.7" }
