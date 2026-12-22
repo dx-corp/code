@@ -460,10 +460,23 @@ mod tests {
     fn catalogued_models_bill_at_their_published_rates() {
         let pricing = ModelPricing::default();
 
+        // Google's standard rates double on 2027-01-01. A bundled snapshot
+        // keeps the price in effect when it was published, even on later runs.
+        // https://aistudio.google.com/docs/pricing#gemini-3.6-flash
+        let (flash_input, flash_output) = if bundled_catalog()["generated_at"]
+            .as_u64()
+            .expect("catalog timestamp")
+            >= 1_798_761_600
+        {
+            (1.5, 7.5)
+        } else {
+            (0.75, 3.75)
+        };
+
         // None of these had an add_tier call; every one billed at the $3/$15
         // Sonnet 4 default before the catalog became authoritative.
         for (model, input, output) in [
-            ("gemini-3.6-flash", 0.75, 3.75),
+            ("gemini-3.6-flash", flash_input, flash_output),
             ("gpt-5", 1.25, 10.0),
             ("gpt-6-astra", 10.0, 50.0),
         ] {
@@ -489,16 +502,20 @@ mod tests {
         assert!((routed.cache_read_per_million - direct.cache_read_per_million).abs() < 0.001);
     }
 
+    fn bundled_catalog() -> serde_json::Value {
+        serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../local-host-rs/src/model_catalog_data.json"
+        )))
+        .expect("bundled catalog parses")
+    }
+
     #[test]
     fn every_catalogued_model_has_published_rates() {
         // The generated snapshot is the single source; this fails when a model
         // lands in it without cost, which is what would silently put it back
         // on the $3/$15 default.
-        let catalog: serde_json::Value = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../local-host-rs/src/model_catalog_data.json"
-        )))
-        .expect("bundled catalog parses");
+        let catalog = bundled_catalog();
 
         let mut missing = Vec::new();
         let mut open_weights = Vec::new();

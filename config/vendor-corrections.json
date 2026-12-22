@@ -1,6 +1,16 @@
 {
   "schemaVersion": "maestro.vendor-corrections.v1",
   "note": "Documented vendor facts that override or add to what models.dev or OpenRouter report. Both of those are third-party aggregators, and both have been wrong or missing. Every entry cites the vendor's own page. A correction whose upstream now agrees, or an addition upstream now carries unchanged, is dead weight and scripts/ci/test-vendor-corrections.py fails until it is deleted.",
+  "scheduledRates": [
+    {
+      "id": "gemini-3.6-flash",
+      "source": "https://aistudio.google.com/docs/pricing#gemini-3.6-flash",
+      "reason": "models.dev published the January increase in December. Keep the current standard rates until the published change takes effect.",
+      "effectiveAt": "2027-01-01T00:00:00Z",
+      "before": { "input": 0.75, "output": 3.75, "cache_read": 0.075, "input_audio": 0.75 },
+      "after": { "input": 1.5, "output": 7.5, "cache_read": 0.15, "input_audio": 1.5 }
+    }
+  ],
   "corrections": [
     {
       "id": "anthropic/claude-sonnet-4.5",

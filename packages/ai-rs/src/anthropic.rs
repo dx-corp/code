@@ -1127,7 +1127,12 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
         // Claude Opus 5.5 returns 400 for `thinking: {"type": "disabled"}` at
         // every effort level, so the UI's Off setting must omit the field
         // rather than disable thinking the way it does on Opus 5.
-        for model in ["claude-opus-5-5", "anthropic/claude-opus-5-5"] {
+        for model in [
+            "claude-opus-5-5",
+            "anthropic/claude-opus-5-5",
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+        ] {
             let body = client
                 .build_request_body(
                     &[],

@@ -1719,10 +1719,10 @@ mod tests {
         );
     }
 
-    /// survives a regeneration.
+    /// Check the bundled rows against https://platform.claude.com/docs/en/models/overview.
     #[test]
     fn anthropic_context_windows_match_the_published_list() {
-        const ONE_MILLION: [&str; 12] = [
+        const ONE_MILLION: &[&str] = &[
             "claude-haiku-5-5",
             "claude-fable-5",
             "claude-fable-5-1",
@@ -1732,9 +1732,11 @@ mod tests {
             "claude-opus-4-8",
             "claude-opus-5",
             "claude-opus-5-5",
+            "claude-opus-5-6",
             "claude-sonnet-4-6",
             "claude-sonnet-5",
             "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
         ];
 
         let mut wrong = Vec::new();
