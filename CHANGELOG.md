@@ -51,6 +51,14 @@ versioning when releases are cut.
   and keep scheduled public runs inert so public publishing stays downstream of
   the internal source-of-truth release.
 
+## [0.10.120] - 2026-12-21
+
+### Changed
+
+- Delete four failing scheduled workflows (#34665). <!-- maestro-release-note:c44a57feb0af -->
+- Isolate the Bash shield fixture from concurrent Git commands (#34593). <!-- maestro-release-note:aec53649f3cb -->
+- Distinguish shared turn history from durable compaction replay (#34522). <!-- maestro-release-note:780144427bf8 -->
+
 ## [0.10.119] - 2026-12-20
 
 ### Changed
