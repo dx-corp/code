@@ -154,7 +154,10 @@ fn execute(
             if stop.is_cancelled() { return Err("cancelled".into()); }
             if Instant::now() >= expires { return Err("deadline exceeded".into()); }
             if let Some(error) = overflow.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() { return Err(error); }
-            while ctx.execute_pending_job() {
+            // One job at a time: jobs can schedule jobs, so cancellation and the
+            // deadline are checked after each. A job that threw has run; the
+            // script's own promise carries any failure it has to report.
+            while ctx.try_execute_pending_job().unwrap_or(true) {
                 if stop.is_cancelled() || Instant::now() >= expires { return Err("cancelled or deadline exceeded".into()); }
             }
             if let Some(error) = overflow.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() { return Err(error); }

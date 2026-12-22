@@ -115,22 +115,21 @@ with authorized tenant coordinates and the existing gateway configuration.
 
 ## Dependency review history
 
-`Cargo.toml` pins the native engine to `rquickjs` 0.13.0. The following
-archive-review record describes the original admission; its expiry does not
-establish current build approval. Consult the current supply chain policy
-before a build.
+`Cargo.toml` pins the native engine to `rquickjs` 0.15.0, which bundles
+QuickJS-ng 0.18.0. Version 0.15.0 fixes the engine defects in RUSTSEC-2026-0709.
+The [source review](../../../../rust/supply-chain/reviews/rquickjs-0.13.0-to-0.15.0.md)
+records the archive checksums, what was read and what was not. The
+`rquickjs-sys` build-script admission is in
+`security/rust-dependency-admission.toml`. Consult the current supply chain
+policy before a build.
 
-The original review recorded publication on September 8, 2026 and applied
-the repository's fourteen-day dependency cooling period. Independent
-archive review verified the three package checksums in both Cargo locks.
-The exact `rquickjs-sys` build-script admission expires October 17, 2026.
 With default features disabled, native builds compile the bundled QuickJS C
 sources through `cc` and use bundled bindings. The optional WASI SDK download helper,
 `bindgen`, and dynamic loader are outside this native integration.
-The reviewed `rquickjs-sys` archive SHA-256 is
-`53d0aaff245bed1c6f3c39e477fb6b98d710d9d298bfec7c8dfc589bed0e5cef`;
-its build script SHA-256 is
-`d1e3edaaa8d404a6fe311b9128063594f84ad17bf4b0fc742aad750cae95731b`.
+
+`rquickjs-core` resolves to the repaired copy in
+`products/maestro/vendor/rquickjs-core-0.15.0`. Its public single-job step lets
+the VM check cancellation and the deadline after every queued job.
 
 ## Deferred tool compatibility
 

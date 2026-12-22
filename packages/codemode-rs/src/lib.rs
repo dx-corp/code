@@ -10,6 +10,8 @@ use tokio_util::sync::CancellationToken;
 
 mod catalog;
 mod discovery;
+#[cfg(test)]
+mod engine_regression_tests;
 mod helpers;
 mod models;
 mod output;
