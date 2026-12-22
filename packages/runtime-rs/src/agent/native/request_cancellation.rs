@@ -20,8 +20,12 @@ pub(super) async fn wait_for_codex_auth_refresh(
     request_cancel: &CancellationToken,
     shutdown_token: &CancellationToken,
     max_wait: Duration,
+    prompt: impl FnOnce(),
 ) -> bool {
+    // A sign-in completed as soon as the prompt appears must count as a
+    // change, even if it finishes before the first poll.
     let baseline = tokio::fs::read(auth_path).await.ok();
+    prompt();
     let wait = async {
         loop {
             tokio::time::sleep(Duration::from_millis(250)).await;
