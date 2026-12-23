@@ -1318,6 +1318,7 @@ mod tests {
             1,
             Event::CodeModeCallsProposed {
                 parent: parent.clone(),
+                libraries_used: Vec::new(),
                 calls: vec![ProposedCall::new(
                     nested.clone(),
                     ToolName::new(tool),
