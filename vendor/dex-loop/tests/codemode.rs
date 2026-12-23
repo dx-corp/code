@@ -66,6 +66,7 @@ impl Tools for OutcomeTools {
         }
     }
 }
+
 impl Tools for JsonTools {
     fn catalog(&self) -> &[ToolSpec] {
         self.0.catalog()
@@ -1042,6 +1043,58 @@ async fn an_invalid_script_call_is_taught_the_valid_shape() {
         output.contains("A valid call built from its schema"),
         "the script's refusal teaches the shape: {output}"
     );
+}
+
+/// Code-mode receives the admitted workspace-read schema unchanged, and a
+/// nested unknown-read refusal keeps its exact-name hint for the script.
+#[tokio::test]
+async fn a_nested_workspace_read_keeps_its_schema_and_unknown_read_hint() {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![script(
+            r#"
+        const tool = ALL_TOOLS.find(tool => tool.name === "dex.workspace_read");
+        text(JSON.stringify(tool.schema));
+        const [result] = await Promise.allSettled([
+          tools["dex.workspace_read"]({read:"ListControlTest", params:{}})
+        ]);
+        text(result.reason?.message ?? "expected a rejection");
+    "#,
+        )],
+        vec![text("done")],
+    ]);
+    let schema = json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["read"],
+        "properties": {
+            "read": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9 ._-]{0,79}$"},
+            "params": {"type": "object", "maxProperties": 32}
+        }
+    });
+    let workspace_read = ToolSpec {
+        schema: schema.clone(),
+        description: "Read page data using a catalog read name.".into(),
+        ..read_tool("dex.workspace_read")
+    };
+    let tools = FakeTools::new(vec![workspace_read]).error_result(
+        "dex.workspace_read",
+        "ListControlTest is not a page read. Did you mean ListControlTests? Call it by that exact name.",
+    );
+    let mut ctx = log.start_turn("t1", "compose");
+    assert_eq!(
+        engine(&log, &model, &tools, Budget::default())
+            .run(&mut ctx, &CancellationToken::new())
+            .await,
+        Ok(Exit::Done)
+    );
+    let (_, output) = outer_result(&log, "t1-1-0");
+    assert!(output.contains(&schema.to_string()), "schema: {output}");
+    assert!(
+        output.contains("ListControlTest is not a page read"),
+        "{output}"
+    );
+    assert!(output.contains("Did you mean ListControlTests"), "{output}");
 }
 
 /// A wrapper declares the union of its routes' fields. A direct call that

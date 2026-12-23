@@ -498,6 +498,7 @@ type Hook = Arc<dyn Fn(&ProposedCall) + Send + Sync>;
 #[derive(Default)]
 struct ToolState {
     inline_results: HashMap<String, String>,
+    error_results: HashMap<String, String>,
     verdicts: HashMap<String, Verdict>,
     principal_verdicts: HashMap<(String, PrincipalId), Verdict>,
     searches: HashMap<String, Vec<ToolName>>,
@@ -581,6 +582,13 @@ impl FakeTools {
         lock(&self.state)
             .inline_results
             .insert(tool.into(), text.into());
+        self
+    }
+
+    pub fn error_result(self, tool: &str, message: &str) -> Self {
+        lock(&self.state)
+            .error_results
+            .insert(tool.into(), message.into());
         self
     }
 
@@ -763,15 +771,24 @@ impl Tools for FakeTools {
         if let Some(hook) = hook {
             hook(call);
         }
-        let mut result = lock(&self.state)
-            .inline_results
-            .get(call.tool.as_str())
-            .map(|text| ToolResult {
-                outcome: Outcome::Succeeded,
-                output: Output::Text(text.clone()),
-                receipt: None,
-            })
-            .unwrap_or_else(|| output_for(&call.id));
+        let mut result = {
+            let state = lock(&self.state);
+            state
+                .error_results
+                .get(call.tool.as_str())
+                .map(|message| ToolResult::error(message.clone()))
+                .or_else(|| {
+                    state
+                        .inline_results
+                        .get(call.tool.as_str())
+                        .map(|text| ToolResult {
+                            outcome: Outcome::Succeeded,
+                            output: Output::Text(text.clone()),
+                            receipt: None,
+                        })
+                })
+                .unwrap_or_else(|| output_for(&call.id))
+        };
         let mut cancelled = false;
         if let Some(barrier) = barrier
             && tokio::time::timeout(Duration::from_secs(5), barrier.wait())

@@ -238,7 +238,7 @@ fn a_value_of_another_enum_of_the_same_kind_is_one_correction_to_retry() {
         refusal.to_string(),
         format!(
             "states[0] does not accept \"CONTROL_TEST_STATE_FAILING\". Did you mean FRAMEWORK_COVERAGE_STATE_FAILING? \
-             It takes only these exact values: {}. (Requirement roll-up state for one framework edition.)",
+             It takes values from: {}. (Requirement roll-up state for one framework edition.)",
             STATES[1..].join(", ")
         )
     );
@@ -317,6 +317,67 @@ fn an_ambiguous_or_unknown_value_is_refused_with_the_values_not_guessed() {
         assert!(!refusal.to_string().contains("UNSPECIFIED"), "{sent}");
         round_trips(&refusal);
     }
+}
+
+#[test]
+fn schema_aliases_case_variants_and_string_bounds_are_interpreted_safely() {
+    let schema = json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "states": {"type": "array", "items": {
+                "type": "string",
+                "enum": ["FRAMEWORK_COVERAGE_STATE_VERIFIED", "FRAMEWORK_COVERAGE_STATE_FAILING", "FRAMEWORK_COVERAGE_STATE_UNKNOWN"],
+                "x-enum-aliases": {
+                    "FRAMEWORK_COVERAGE_STATE_VERIFIED": ["pass", "passed", "passing"],
+                    "FRAMEWORK_COVERAGE_STATE_FAILING": ["fail", "failed", "failure"]
+                },
+                "description": "UNKNOWN includes never-run and indeterminate cases."
+            }},
+            "sla_state": {"type": "string", "enum": ["overdue", "due_soon", "within_sla", "no_sla"]},
+            "query": {"type": "string", "maxLength": 200}
+        }
+    });
+    let normalized = normalize(
+        &schema,
+        &args(json!({"states": "PASSING", "sla_state": "Due Soon"})),
+    )
+    .expect("clear alias, single list value, and case/spacing variant accepted");
+    assert_eq!(
+        normalized.args["states"],
+        json!(["FRAMEWORK_COVERAGE_STATE_VERIFIED"])
+    );
+    assert_eq!(normalized.args["sla_state"], "due_soon");
+    let rules: Vec<Rule> = normalized
+        .interpreted
+        .iter()
+        .map(|item| item.rule)
+        .collect();
+    assert!(rules.contains(&Rule::EnumAlias), "{rules:?}");
+    assert!(rules.contains(&Rule::OneAsList), "{rules:?}");
+    assert!(rules.contains(&Rule::EnumName), "{rules:?}");
+
+    let unclear = normalize(&schema, &args(json!({"states": ["not run"]})))
+        .expect_err("not run is narrower than UNKNOWN and is not silently widened");
+    assert!(
+        unclear
+            .to_string()
+            .contains("UNKNOWN includes never-run and indeterminate cases"),
+        "{unclear}"
+    );
+    assert_eq!(unclear.param_names(), ["states"]);
+
+    let query = "q".repeat(201);
+    let too_long = normalize(&schema, &args(json!({"query": query})))
+        .expect_err("query length bound is enforced");
+    assert!(too_long.to_string().contains("query has 201 characters"));
+    assert!(!too_long.to_string().contains(&"q".repeat(20)));
+    assert_eq!(too_long.param_names(), ["query"]);
+
+    let wrong_type = normalize(&schema, &args(json!({"query": ["control"]})))
+        .expect_err("query must be a string");
+    assert!(wrong_type.to_string().contains("query takes a string"));
+    assert_eq!(wrong_type.param_names(), ["query"]);
 }
 
 #[test]
