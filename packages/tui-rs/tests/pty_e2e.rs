@@ -18,6 +18,7 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -381,6 +382,7 @@ struct PtySession {
     _master: Box<dyn MasterPty + Send>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     output: Arc<Mutex<TerminalCapture>>,
+    skip_cursor_reply: Arc<AtomicBool>,
 }
 
 impl PtySession {
@@ -528,6 +530,8 @@ impl PtySession {
         ));
         let reader_output = Arc::clone(&output);
         let reader_writer = Arc::clone(&writer);
+        let skip_cursor_reply = Arc::new(AtomicBool::new(false));
+        let skip_next = Arc::clone(&skip_cursor_reply);
         std::thread::Builder::new()
             .name("pty-e2e-reader".to_owned())
             .spawn(move || {
@@ -558,7 +562,9 @@ impl PtySession {
                                 let mut writer =
                                     reader_writer.lock().unwrap_or_else(|e| e.into_inner());
                                 for _ in 0..query_count {
-                                    let _ = writer.write_all(cursor_report.as_bytes());
+                                    if !skip_next.swap(false, Ordering::Relaxed) {
+                                        let _ = writer.write_all(cursor_report.as_bytes());
+                                    }
                                 }
                                 for _ in 0..da_count {
                                     let _ = writer.write_all(DA_REPLY);
@@ -574,6 +580,7 @@ impl PtySession {
         Self {
             child,
             _master: pair.master,
+            skip_cursor_reply,
             writer,
             output,
         }
