@@ -696,6 +696,64 @@ impl dex_loop::FinalCheck for WaitingReviewer {
     }
 }
 
+fn work_updates(log: &FakeLog) -> Vec<String> {
+    log.events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::WorkUpdate { text } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A held answer shows nothing until its check ends. The person sees what Dex
+/// is doing instead, and never the draft.
+#[tokio::test]
+async fn a_held_answer_says_it_is_being_written_then_checked() {
+    let answer = "The GitHub re-read is queued. ".repeat(10);
+    let (half, rest) = answer.split_at(answer.len() / 2);
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![vec![text(half), text(rest)]]);
+    let tools = FakeTools::new(Vec::new());
+    let mut ctx = start(&log, TurnContentPolicy::default());
+    let exit = engine(&log, &model, &tools, budget())
+        .with_final_check(std::sync::Arc::new(QueuedNotDone))
+        .run(&mut ctx, &CancellationToken::new())
+        .await;
+    assert_eq!(exit, Ok(Exit::Done));
+    assert_eq!(
+        work_updates(&log),
+        [
+            "Writing your answer.",
+            "Checking the answer against your records."
+        ]
+    );
+    let events = log.events();
+    let checking = events
+        .iter()
+        .rposition(|event| matches!(event, Event::WorkUpdate { .. }))
+        .unwrap();
+    let shown = events
+        .iter()
+        .position(|event| matches!(event, Event::TextDelta { .. } | Event::Final { .. }))
+        .unwrap();
+    assert!(checking < shown, "the answer shows only after the check");
+}
+
+/// An answer shown as it is written needs no note about itself.
+#[tokio::test]
+async fn a_streamed_answer_writes_no_work_update() {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![vec![text(&"All four checks pass. ".repeat(20))]]);
+    let tools = FakeTools::new(Vec::new());
+    let mut ctx = start(&log, TurnContentPolicy::default());
+    let exit = engine(&log, &model, &tools, budget())
+        .run(&mut ctx, &CancellationToken::new())
+        .await;
+    assert_eq!(exit, Ok(Exit::Done));
+    assert!(work_updates(&log).is_empty());
+}
+
 #[tokio::test]
 async fn stopping_during_review_never_publishes_the_draft() {
     let log = FakeLog::default();

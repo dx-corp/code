@@ -125,7 +125,8 @@ The [event definitions](src/contracts/event.rs) describe the persisted log vocab
   `WorkUpdate`.
 - The engine writes model steps, text deltas, usage, tool lifecycle events,
   approval receipts, questions, client-tool requests, compaction, and terminal
-  events. `ToolFinished` records `succeeded`, `failed`, `running`, or `unknown`.
+  events. While it writes and checks an answer it holds back, it also writes a
+  fixed `WorkUpdate` line. `ToolFinished` records `succeeded`, `failed`, `running`, or `unknown`.
 
 ## Shared host recovery contracts
 
