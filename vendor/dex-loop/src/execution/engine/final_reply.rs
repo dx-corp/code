@@ -1,6 +1,6 @@
 //! Validation and publication of a turn’s terminal reply.
 
-use super::{Engine, Exit};
+use super::{Engine, Exit, progress};
 use crate::budget::BudgetAxis;
 use crate::compaction::Compactor;
 use crate::content_policy::{AuthoredContent, ContentPolicyScope, evaluate_content_policy};
@@ -340,6 +340,10 @@ where
             ctx.content_policy_repairs() >= REWRITES_BEFORE_SALVAGE || step > self.budget.max_steps;
         if try_salvage && !deferred {
             return Ok(None);
+        }
+        if deferred && !reply.trim().is_empty() {
+            let note = progress::work_update(progress::CHECKING_ANSWER);
+            self.emit(ctx, vec![note]).await?;
         }
         let remaining_wall = self.budget.wall.saturating_sub(started.elapsed());
         let result = tokio::select! {

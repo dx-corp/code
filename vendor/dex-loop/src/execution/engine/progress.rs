@@ -4,11 +4,54 @@
 //! with what it has, not with an error.
 
 use super::Engine;
+use crate::budget::BudgetAxis;
 use crate::compaction::Compactor;
 use crate::context::Context;
-use crate::event::{Outcome, Output, ProposedCall, ToolResult};
+use crate::event::{Event, Outcome, Output, ProposedCall, ToolResult};
 use crate::ports::{Effects, Log, Model, Tools};
 use crate::sanitize::Sanitizer;
+
+/// What a surface shows while an answer that is checked before it is shown is
+/// being written, then checked. Fixed lines: they say what Dex is doing and
+/// nothing about what it found.
+pub(super) const WRITING_ANSWER: &str = "Writing your answer.";
+pub(super) const CHECKING_ANSWER: &str = "Checking the answer against your records.";
+
+/// Text a step writes before it counts as an answer. A lead-in to a tool call
+/// is shorter, and a work update would stay over that call's own label.
+pub(super) const ANSWER_UNDERWAY_BYTES: usize = 200;
+
+pub(super) fn work_update(line: &str) -> Event {
+    Event::WorkUpdate {
+        text: line.to_owned(),
+    }
+}
+
+impl<L, M, T, E, S, C> Engine<L, M, T, E, S, C> {
+    pub(super) fn budget_message(&self, ctx: &Context, axis: BudgetAxis) -> String {
+        if ctx.model_usage_unresolved() && matches!(axis, BudgetAxis::Tokens | BudgetAxis::Cost) {
+            return "model usage is unavailable after an admitted call; reconcile it before further inference or effects".into();
+        }
+        let budget = &self.budget;
+        match axis {
+            BudgetAxis::Steps => format!(
+                "step budget exhausted: {} steps and the answer-only step after them",
+                budget.max_steps
+            ),
+            BudgetAxis::Tokens => format!(
+                "token budget exhausted: {} of {} tokens",
+                ctx.usage().tokens(),
+                budget.max_tokens
+            ),
+            BudgetAxis::Cost => format!(
+                "cost budget exhausted: {} of {} micros",
+                ctx.usage().cost_micros,
+                budget.max_cost_micros
+            ),
+            BudgetAxis::Wall => format!("wall budget exhausted: {:?}", budget.wall),
+        }
+    }
+}
 
 /// The error when the answer-only call proposed tools after the stall
 /// guard, not the no-progress detector, withheld them.

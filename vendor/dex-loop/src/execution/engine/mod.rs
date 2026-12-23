@@ -861,6 +861,7 @@ where
             .is_some_and(FinalCheck::defers_publication);
         let buffered = content_policy.is_some() || reply_check.is_some() || defer_publication;
         let mut visible_thinking = Vec::new();
+        let mut writing_shown = false;
         let mut controlled_bytes = 0usize;
         let mut calls = Vec::new();
         let mut failure = None;
@@ -950,6 +951,18 @@ where
                         }
                     }
                     StreamStep::Chunk(Ok(ModelChunk::Text(delta))) => {
+                        // Held text shows nothing until it is checked, so say
+                        // what is happening. A short lead-in to a tool call
+                        // is not an answer.
+                        if defer_publication
+                            && !writing_shown
+                            && calls.is_empty()
+                            && text.len() + delta.len() >= progress::ANSWER_UNDERWAY_BYTES
+                        {
+                            writing_shown = true;
+                            let note = progress::work_update(progress::WRITING_ANSWER);
+                            prefetch.reads.drive(self.log.append(&[note])).await?;
+                        }
                         if let Some(summary) = thinking.flush() {
                             if buffered {
                                 visible_thinking.push(summary);
@@ -2647,30 +2660,6 @@ where
             return Some(BudgetAxis::Cost);
         }
         self.budget.exhausted(ctx.step(), ctx.usage(), elapsed)
-    }
-
-    fn budget_message(&self, ctx: &Context, axis: BudgetAxis) -> String {
-        if ctx.model_usage_unresolved() && matches!(axis, BudgetAxis::Tokens | BudgetAxis::Cost) {
-            return "model usage is unavailable after an admitted call; reconcile it before further inference or effects".into();
-        }
-        let budget = &self.budget;
-        match axis {
-            BudgetAxis::Steps => format!(
-                "step budget exhausted: {} steps and the answer-only step after them",
-                budget.max_steps
-            ),
-            BudgetAxis::Tokens => format!(
-                "token budget exhausted: {} of {} tokens",
-                ctx.usage().tokens(),
-                budget.max_tokens
-            ),
-            BudgetAxis::Cost => format!(
-                "cost budget exhausted: {} of {} micros",
-                ctx.usage().cost_micros,
-                budget.max_cost_micros
-            ),
-            BudgetAxis::Wall => format!("wall budget exhausted: {:?}", budget.wall),
-        }
     }
 
     async fn finish(
