@@ -6,7 +6,7 @@
 //! - **Obvious variants are accepted and recorded.** An enum value in another
 //!   case or without its type prefix (`failing`, `FAILING`,
 //!   `framework_coverage_state_failing` for
-//!   `FRAMEWORK_COVERAGE_STATE_FAILING`), a field named in camelCase or in the
+//!   `FRAMEWORK_COVERAGE_STATE_FAILING`), a schema-declared enum alias, a field named in camelCase or in the
 //!   other number (`controlIds`, `state` for `states`), one value where a list
 //!   is declared, a number sent as text, and an ISO 8601 date or date-time
 //!   that is not in RFC 3339 form. Each becomes an [`Interpretation`] the
@@ -34,7 +34,7 @@
 //! `strsim`: a direct registry dependency needs a crate_universe repin of
 //! `bazel/crates.lock`, for twenty lines of code.
 
-use std::fmt;
+use std::{collections::BTreeSet, fmt};
 
 use serde_json::{Map, Value, json};
 
@@ -51,6 +51,8 @@ const MAX_SENT_CHARS: usize = 80;
 pub enum Rule {
     /// An enum value in another case or without its type prefix.
     EnumName,
+    /// A declared, schema-provided synonym for an enum value.
+    EnumAlias,
     /// A field named in camelCase, kebab-case or the other number.
     FieldName,
     /// One value where the schema declares a list.
@@ -76,6 +78,7 @@ impl Rule {
     pub fn label(self) -> &'static str {
         match self {
             Self::EnumName => "enum_name",
+            Self::EnumAlias => "enum_alias",
             Self::FieldName => "field_name",
             Self::OneAsList => "one_as_list",
             Self::NumberText => "number_text",
@@ -177,6 +180,12 @@ pub enum Problem {
         sent: Value,
         expected: String,
     },
+    /// A string exceeds the schema's declared `maxLength`.
+    StringTooLong {
+        path: String,
+        max_chars: usize,
+        sent_chars: usize,
+    },
 }
 
 impl Problem {
@@ -185,7 +194,7 @@ impl Problem {
         match self {
             Self::UnknownField { candidates, .. } => candidates.len() == 1,
             Self::UnknownValue { candidates, .. } => candidates.len() == 1,
-            Self::WrongType { .. } => false,
+            Self::WrongType { .. } | Self::StringTooLong { .. } => false,
         }
     }
 }
@@ -230,11 +239,7 @@ impl fmt::Display for Problem {
                         many.join(" or ")
                     )?,
                 }
-                write!(
-                    f,
-                    " It takes only these exact values: {}.",
-                    listed(accepted)
-                )?;
+                write!(f, " It takes values from: {}.", listed(accepted))?;
                 if let Some(description) = description {
                     write!(f, " ({description})")?;
                 }
@@ -245,6 +250,14 @@ impl fmt::Display for Problem {
                 sent,
                 expected,
             } => write!(f, "{path} takes {expected}, not {}.", kind(sent)),
+            Self::StringTooLong {
+                path,
+                max_chars,
+                sent_chars,
+            } => write!(
+                f,
+                "{path} has {sent_chars} characters; the maximum is {max_chars}."
+            ),
         }
     }
 }
@@ -276,6 +289,33 @@ impl ArgumentsInvalid {
             args: self.example.clone(),
             interpreted,
         })
+    }
+
+    /// The distinct top-level parameter names involved in the refusal. Only
+    /// identifier-shaped names are returned; values and arbitrary text are
+    /// never included.
+    #[must_use]
+    pub fn param_names(&self) -> Vec<String> {
+        let names: BTreeSet<String> = self
+            .problems
+            .iter()
+            .filter_map(|problem| {
+                let path = match problem {
+                    Problem::UnknownField { path, .. }
+                    | Problem::UnknownValue { path, .. }
+                    | Problem::WrongType { path, .. }
+                    | Problem::StringTooLong { path, .. } => path,
+                };
+                let name = path.split(['.', '[']).next()?;
+                let mut chars = name.chars();
+                let first = chars.next()?;
+                (name.len() <= 64
+                    && first.is_ascii_alphabetic()
+                    && chars.all(|character| character.is_ascii_alphanumeric() || character == '_'))
+                .then(|| name.to_owned())
+            })
+            .collect();
+        names.into_iter().collect()
     }
 }
 
@@ -545,6 +585,26 @@ impl Walk {
                 };
             }
         }
+        if has_type(schema, "string") {
+            let Value::String(text) = value else {
+                if matches!(value, Value::Null) && has_type(schema, "null") {
+                    return value.clone();
+                }
+                return self.wrong_type(path, value, "a string", json!(""));
+            };
+            if let Some(max_chars) = schema.get("maxLength").and_then(Value::as_u64) {
+                let max_chars = usize::try_from(max_chars).unwrap_or(usize::MAX);
+                let sent_chars = text.chars().count();
+                if sent_chars > max_chars {
+                    self.problems.push(Problem::StringTooLong {
+                        path: path.to_owned(),
+                        max_chars,
+                        sent_chars,
+                    });
+                    return json!("");
+                }
+            }
+        }
         value.clone()
     }
 
@@ -567,8 +627,9 @@ impl Walk {
         if accepted.iter().any(|value| value == text) {
             return value.clone();
         }
-        match resolve(text, accepted) {
+        match resolve(text, accepted, schema.get("x-enum-aliases")) {
             Resolution::Exact(found) => self.interpret(path, value, json!(found), Rule::EnumName),
+            Resolution::Alias(found) => self.interpret(path, value, json!(found), Rule::EnumAlias),
             Resolution::Near(candidates) => {
                 let example = candidates
                     .first()
@@ -628,6 +689,8 @@ impl Walk {
 enum Resolution {
     /// The value an obvious variant names.
     Exact(String),
+    /// A declared alias names this value.
+    Alias(String),
     /// The values it most likely means: none, one, or ambiguous.
     Near(Vec<String>),
 }
@@ -638,7 +701,7 @@ enum Resolution {
 /// `FRAMEWORK_COVERAGE_STATE_FAILING`: the sent words from the prefix's last
 /// word on), else the values at the least edit distance within a quarter of
 /// the value's length.
-fn resolve(text: &str, accepted: &[String]) -> Resolution {
+fn resolve(text: &str, accepted: &[String], aliases: Option<&Value>) -> Resolution {
     let key = words(text);
     let prefix = shared_prefix(accepted);
     let exact: Vec<&String> = accepted
@@ -653,6 +716,26 @@ fn resolve(text: &str, accepted: &[String]) -> Resolution {
     }
     if !exact.is_empty() {
         return Resolution::Near(exact.into_iter().cloned().collect());
+    }
+    let alias_matches: Vec<String> = aliases
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(Map::iter)
+        .filter(|(canonical, _)| accepted.iter().any(|value| value == *canonical))
+        .filter(|(_, values)| {
+            values.as_array().is_some_and(|aliases| {
+                aliases
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|alias| words(alias) == key)
+            })
+        })
+        .map(|(canonical, _)| canonical.clone())
+        .collect();
+    match alias_matches.as_slice() {
+        [one] => return Resolution::Alias(one.clone()),
+        [] => {}
+        many => return Resolution::Near(many.to_vec()),
     }
     if let Some(kind) = prefix
         .trim_end_matches('_')
