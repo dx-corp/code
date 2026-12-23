@@ -23,11 +23,7 @@ where
 
     /// A wrapper declared to the model for this turn. Dispatch resolution
     /// still uses the unfiltered wrapper so hidden routes receive a refusal.
-    pub(super) fn offered_wrapper(
-        &self,
-        ctx: &Context,
-        name: &ToolName,
-    ) -> Option<&crate::ToolWrapper> {
+    fn offered_wrapper(&self, ctx: &Context, name: &ToolName) -> Option<&crate::ToolWrapper> {
         self.tools
             .wrappers_for(ctx)
             .iter()
@@ -183,7 +179,7 @@ where
     /// Whether the model may call catalog tool `spec` this step: it is core,
     /// a search exposed it in this thread, a declared wrapper routes to it,
     /// or `act` reaches it without a search.
-    pub(super) fn reachable(&self, ctx: &Context, spec: &ToolSpec) -> bool {
+    fn reachable(&self, ctx: &Context, spec: &ToolSpec) -> bool {
         spec.core
             || ctx.exposed_tools().contains(&spec.name)
             || self.routed_by_wrapper(&spec.name)
