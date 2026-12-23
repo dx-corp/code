@@ -1,12 +1,18 @@
 use super::*;
 use crate::helpers::install_helpers;
 use crate::prelude::PRELUDE;
+use std::collections::{BTreeSet, HashSet};
 
 struct VmState {
     output: Arc<Mutex<output::OutputSink>>,
     store: Arc<Mutex<Store>>,
     summaries: Arc<Mutex<Vec<CallSummary>>>,
     misses: Arc<Mutex<Vec<String>>>,
+}
+
+struct LibraryState {
+    sources: Vec<CodeLibrary>,
+    used: Vec<LibraryUse>,
 }
 
 pub(crate) fn run(
@@ -16,11 +22,16 @@ pub(crate) fn run(
     stop: &CancellationToken,
     deadline: Duration,
     initial: Store,
+    libraries: Vec<CodeLibrary>,
 ) -> Report {
     let output = Arc::new(Mutex::new(output::OutputSink::default()));
     let current = Arc::new(Mutex::new(initial.clone()));
     let summaries = Arc::new(Mutex::new(Vec::new()));
     let misses = Arc::new(Mutex::new(Vec::new()));
+    let mut libraries = LibraryState {
+        sources: libraries,
+        used: Vec::new(),
+    };
     let result = validate_store(&initial)
         .and_then(|_| tools.validate_models())
         .and_then(|_| {
@@ -30,6 +41,7 @@ pub(crate) fn run(
                 events,
                 stop,
                 deadline,
+                &mut libraries,
                 VmState {
                     output: output.clone(),
                     store: current.clone(),
@@ -82,6 +94,7 @@ pub(crate) fn run(
         store_writes,
         calls,
         discovery_misses,
+        libraries_used: libraries.used,
     }
 }
 
@@ -91,6 +104,7 @@ fn execute(
     events: &mpsc::UnboundedSender<Event>,
     stop: &CancellationToken,
     deadline: Duration,
+    libraries: &mut LibraryState,
     state: VmState,
 ) -> Result<(), String> {
     let VmState {
@@ -101,6 +115,33 @@ fn execute(
     } = state;
     if code.trim().is_empty() || code.len() > 65_536 {
         return Err("script must contain 1 to 65536 bytes".into());
+    }
+    let selected = if libraries.sources.is_empty() {
+        Vec::new()
+    } else {
+        let referenced = identifiers(&code);
+        libraries
+            .sources
+            .iter()
+            .filter(|library| {
+                library
+                    .exports
+                    .iter()
+                    .any(|export| referenced.contains(export))
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut names = BTreeSet::new();
+    let mut exports = BTreeSet::new();
+    for library in &selected {
+        if library.name.is_empty() || !names.insert(library.name) {
+            return Err("first-party library names must be unique and nonempty".into());
+        }
+        for export in library.exports {
+            if !valid_identifier(export) || !exports.insert(*export) {
+                return Err("first-party library exports must be unique identifiers".into());
+            }
+        }
     }
     let expires = Instant::now() + deadline;
     let runtime = Runtime::new().map_err(|e| e.to_string())?;
@@ -144,6 +185,10 @@ fn execute(
         ctx.globals().set("__host_text", emit).map_err(|e| e.to_string())?;
         ctx.globals().set("__catalog", serde_json::to_string(&tools.iter().map(|tool| serde_json::json!({"name":tool.name})).collect::<Vec<_>>()).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         let respond: Function = ctx.eval(PRELUDE).map_err(|e| js_error(&ctx, e))?;
+        for library in selected {
+            libraries.used.push(library_use(library));
+            install_library(&ctx, library)?;
+        }
         let source = format!("(async function(){{{code}\n}})().then(value => value === undefined ? undefined : (typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value))))");
         let mut options = rquickjs::context::EvalOptions::default();
         options.filename = Some("codemode.js".into());
@@ -207,6 +252,145 @@ fn execute(
             respond.call::<_, ()>((serde_json::to_string(&settled).map_err(|e| e.to_string())?,)).map_err(|e| js_error(&ctx, e))?;
         }
     })
+}
+
+fn identifiers(source: &str) -> HashSet<&str> {
+    let bytes = source.as_bytes();
+    let mut found = HashSet::new();
+    let mut at = 0;
+    scan_code(source, bytes, &mut at, false, &mut found);
+    found
+}
+
+fn scan_code<'a>(
+    source: &'a str,
+    bytes: &[u8],
+    at: &mut usize,
+    stop_at_template_brace: bool,
+    found: &mut HashSet<&'a str>,
+) {
+    let mut brace_depth = 0;
+    while *at < bytes.len() {
+        match bytes[*at] {
+            b'/' if bytes.get(*at + 1) == Some(&b'/') => {
+                *at += 2;
+                while *at < bytes.len() && bytes[*at] != b'\n' {
+                    *at += 1;
+                }
+            }
+            b'/' if bytes.get(*at + 1) == Some(&b'*') => {
+                *at += 2;
+                while *at + 1 < bytes.len() && !(bytes[*at] == b'*' && bytes[*at + 1] == b'/') {
+                    *at += 1;
+                }
+                *at = (*at + 2).min(bytes.len());
+            }
+            quote @ (b'\'' | b'"') => skip_quoted(bytes, at, quote),
+            b'`' => scan_template(source, bytes, at, found),
+            b'{' if stop_at_template_brace => {
+                brace_depth += 1;
+                *at += 1;
+            }
+            b'}' if stop_at_template_brace => {
+                if brace_depth == 0 {
+                    *at += 1;
+                    return;
+                }
+                brace_depth -= 1;
+                *at += 1;
+            }
+            byte if identifier_start(byte) => {
+                let start = *at;
+                *at += 1;
+                while *at < bytes.len() && identifier_continue(bytes[*at]) {
+                    *at += 1;
+                }
+                found.insert(&source[start..*at]);
+            }
+            _ => *at += 1,
+        }
+    }
+}
+
+fn scan_template<'a>(source: &'a str, bytes: &[u8], at: &mut usize, found: &mut HashSet<&'a str>) {
+    *at += 1;
+    while *at < bytes.len() {
+        match bytes[*at] {
+            b'\\' => *at = (*at + 2).min(bytes.len()),
+            b'`' => {
+                *at += 1;
+                return;
+            }
+            b'$' if bytes.get(*at + 1) == Some(&b'{') => {
+                *at += 2;
+                scan_code(source, bytes, at, true, found);
+            }
+            _ => *at += 1,
+        }
+    }
+}
+
+fn skip_quoted(bytes: &[u8], at: &mut usize, quote: u8) {
+    *at += 1;
+    while *at < bytes.len() {
+        if bytes[*at] == b'\\' {
+            *at = (*at + 2).min(bytes.len());
+        } else if bytes[*at] == quote {
+            *at += 1;
+            return;
+        } else {
+            *at += 1;
+        }
+    }
+}
+
+fn identifier_start(byte: u8) -> bool {
+    byte == b'_' || byte == b'$' || byte.is_ascii_alphabetic()
+}
+
+fn identifier_continue(byte: u8) -> bool {
+    identifier_start(byte) || byte.is_ascii_digit()
+}
+
+fn valid_identifier(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes.next().is_some_and(identifier_start) && bytes.all(identifier_continue)
+}
+
+fn library_use(library: &CodeLibrary) -> LibraryUse {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+
+    let mut digest = String::from("sha256:");
+    for byte in Sha256::digest(library.source.as_bytes()) {
+        write!(digest, "{byte:02x}").expect("writing a digest to String cannot fail");
+    }
+    LibraryUse {
+        name: library.name.to_owned(),
+        digest,
+    }
+}
+
+fn install_library(ctx: &rquickjs::Ctx<'_>, library: &CodeLibrary) -> Result<(), String> {
+    let exports = library
+        .exports
+        .iter()
+        .map(|name| format!("{name}:{name}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let source = format!(
+        "(function(){{\n{}\n; return {{{exports}}};\n}})()",
+        library.source
+    );
+    let values: rquickjs::Object = ctx.eval(source).map_err(|error| js_error(ctx, error))?;
+    let globals = ctx.globals();
+    for name in library.exports {
+        let function: Function = values.get(*name).map_err(|error| js_error(ctx, error))?;
+        globals
+            .set(*name, function)
+            .map_err(|error| js_error(ctx, error))?;
+    }
+    Ok(())
 }
 
 fn js_error(ctx: &rquickjs::Ctx<'_>, error: rquickjs::Error) -> String {

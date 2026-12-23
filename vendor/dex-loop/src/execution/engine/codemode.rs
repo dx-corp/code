@@ -288,6 +288,7 @@ where
             cancel,
             deadline.saturating_duration_since(Instant::now()),
             ctx.codemode_store(&parent.principal),
+            self.tools.codemode_libraries().to_vec(),
         );
         let script_cancel = session.cancellation_token();
         let mut pending = PendingCalls::new();
@@ -325,6 +326,17 @@ where
                                 },
                             )
                             .await?;
+                    }
+                    if !report.libraries_used.is_empty() {
+                        self.emit(
+                            ctx,
+                            vec![Event::CodeModeCallsProposed {
+                                parent: parent.id.clone(),
+                                calls: Vec::new(),
+                                libraries_used: report.libraries_used.clone(),
+                            }],
+                        )
+                        .await?;
                     }
                     // The model reads this back: names it must send again stay
                     // as they are (production 2026-12-15: reads named by their
@@ -473,6 +485,7 @@ where
                         vec![Event::CodeModeCallsProposed {
                             parent: parent.id.clone(),
                             calls: proposals.clone(),
+                            libraries_used: Vec::new(),
                         }],
                     )
                     .await?;

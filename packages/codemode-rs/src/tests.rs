@@ -598,10 +598,11 @@ async fn failed_scripts_never_publish_store_writes() {
     initial.insert("cursor".into(), json!(2));
     let mut session = Session::start_with_store(
         "store('cursor',9); text(load('cursor')); throw new Error('stop');".into(),
-        tools(),
+        Catalog::new(tools()),
         &CancellationToken::new(),
         Duration::from_secs(2),
         initial,
+        Vec::new(),
     );
     let report = done(&mut session).await;
     assert!(report.error.is_some());
@@ -624,10 +625,11 @@ async fn successful_store_writes_survive_a_fresh_vm_and_delete_values() {
     report.store_writes.apply(&mut persisted).unwrap();
     let mut session = Session::start_with_store(
         "text(load('cursor')); store('cursor',undefined);".into(),
-        tools(),
+        Catalog::new(tools()),
         &CancellationToken::new(),
         Duration::from_secs(2),
         persisted.clone(),
+        Vec::new(),
     );
     let report = done(&mut session).await;
     assert_eq!(report.output, vec![r#"{"page":2}"#]);
@@ -881,4 +883,124 @@ async fn tools_call_keeps_an_explicit_null_argument() {
         )
         .unwrap();
     assert_eq!(done(&mut session).await.error, None);
+}
+
+#[tokio::test]
+async fn named_library_is_loaded_only_when_referenced_and_records_its_digest() {
+    const SOURCE: &str = "function sweep(job) { return job.value; }";
+    let library = CodeLibrary::new("soc2", SOURCE, &["sweep"]);
+    let mut session = Session::start_with_store(
+        "return await sweep({value:'library'});".into(),
+        Catalog::new(tools()),
+        &CancellationToken::new(),
+        Duration::from_secs(2),
+        Store::new(),
+        vec![library],
+    );
+    let report = done(&mut session).await;
+    assert_eq!(report.error, None);
+    assert_eq!(report.output, vec!["library"]);
+    assert_eq!(report.libraries_used.len(), 1);
+    assert_eq!(report.libraries_used[0].name, "soc2");
+    assert!(report.libraries_used[0].digest.starts_with("sha256:"));
+    assert_eq!(report.libraries_used[0].digest.len(), "sha256:".len() + 64);
+
+    let unused = CodeLibrary::new(
+        "soc2",
+        "throw new Error('unused library was evaluated'); function sweep() {}",
+        &["sweep"],
+    );
+    let mut session = Session::start_with_store(
+        "return 'ordinary script';".into(),
+        Catalog::new(tools()),
+        &CancellationToken::new(),
+        Duration::from_secs(2),
+        Store::new(),
+        vec![unused],
+    );
+    let report = done(&mut session).await;
+    assert_eq!(report.error, None);
+    assert_eq!(report.output, vec!["ordinary script"]);
+    assert!(report.libraries_used.is_empty());
+}
+
+#[tokio::test]
+async fn script_local_function_shadows_a_same_named_library_export() {
+    let library = CodeLibrary::new(
+        "soc2",
+        "function sweep() { return 'library'; } function interview() { return 'library'; }",
+        &["sweep", "interview"],
+    );
+    let mut session = Session::start_with_store(
+        "function sweep() { return interview(); } function interview() { return 'script'; } return sweep();".into(),
+        Catalog::new(tools()),
+        &CancellationToken::new(),
+        Duration::from_secs(2),
+        Store::new(),
+        vec![library],
+    );
+    let report = done(&mut session).await;
+    assert_eq!(report.error, None);
+    assert_eq!(report.output, vec!["script"]);
+    assert_eq!(report.libraries_used.len(), 1);
+}
+
+#[tokio::test]
+async fn ordinary_script_runs_with_no_first_party_libraries() {
+    let mut session = Session::start_with_store(
+        "return 'ordinary script';".into(),
+        Catalog::new(tools()),
+        &CancellationToken::new(),
+        Duration::from_secs(2),
+        Store::new(),
+        Vec::new(),
+    );
+    let report = done(&mut session).await;
+    assert_eq!(report.error, None);
+    assert_eq!(report.output, vec!["ordinary script"]);
+    assert!(report.libraries_used.is_empty());
+}
+
+#[tokio::test]
+async fn library_references_inside_template_expressions_are_loaded() {
+    let library = CodeLibrary::new(
+        "soc2",
+        "function sweep(job) { return job.value; }",
+        &["sweep"],
+    );
+    let mut session = Session::start_with_store(
+        "return `value:${await sweep({value:'template'})}`;".into(),
+        Catalog::new(tools()),
+        &CancellationToken::new(),
+        Duration::from_secs(2),
+        Store::new(),
+        vec![library],
+    );
+    let report = done(&mut session).await;
+    assert_eq!(report.error, None);
+    assert_eq!(report.output, vec!["value:template"]);
+}
+
+#[tokio::test]
+async fn server_library_source_does_not_consume_the_model_script_limit() {
+    let source = Box::leak(
+        format!(
+            "/*{}*/ function sweep() {{ return 'server library'; }}",
+            "x".repeat(65_536)
+        )
+        .into_boxed_str(),
+    );
+    let library = CodeLibrary::new("large", source, &["sweep"]);
+    assert_eq!(schema()["properties"]["code"]["maxLength"], 65_536);
+    let mut session = Session::start_with_store(
+        "return await sweep();".into(),
+        Catalog::new(tools()),
+        &CancellationToken::new(),
+        Duration::from_secs(2),
+        Store::new(),
+        vec![library],
+    );
+    let report = done(&mut session).await;
+    assert_eq!(report.error, None);
+    assert_eq!(report.output, vec!["server library"]);
 }

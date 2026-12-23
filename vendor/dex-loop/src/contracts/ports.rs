@@ -378,6 +378,12 @@ pub trait Tools: Send + Sync {
         None
     }
 
+    /// Server-owned libraries available to scripts. Their code is loaded only
+    /// when the submitted script references one of their exports.
+    fn codemode_libraries(&self) -> &'static [agent_codemode::CodeLibrary] {
+        &[]
+    }
+
     /// The catalog-declared facts a request card describes `name`'s change
     /// with. None means the action declares no connector surface; the card
     /// then describes the call from the spec's label alone.
