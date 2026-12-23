@@ -381,6 +381,75 @@ fn schema_aliases_case_variants_and_string_bounds_are_interpreted_safely() {
 }
 
 #[test]
+fn an_integer_value_is_kept_for_an_integer_or_string_schema() {
+    let schema = json!({
+        "type": "object",
+        "properties": {"id": {"type": ["integer", "string"]}}
+    });
+    let normalized = normalize(&schema, &args(json!({"id": 5})))
+        .expect("a JSON integer matches the declared integer alternative");
+    assert_eq!(normalized.args["id"], json!(5));
+    assert!(normalized.interpreted.is_empty());
+}
+
+#[test]
+fn a_text_number_is_normalized_for_an_integer_or_string_schema() {
+    let schema = json!({
+        "type": "object",
+        "properties": {"id": {"type": ["integer", "string"]}}
+    });
+    let normalized = normalize(&schema, &args(json!({"id": "5"})))
+        .expect("protobuf JSON also accepts an integer as decimal text");
+    assert_eq!(normalized.args["id"], json!(5));
+    assert_eq!(normalized.interpreted[0].rule, Rule::NumberText);
+}
+
+#[test]
+fn a_plain_string_keeps_null_as_an_unset_value() {
+    let schema = json!({
+        "type": "object",
+        "properties": {"page_token": {"type": "string"}}
+    });
+    let normalized = normalize(&schema, &args(json!({"page_token": null})))
+        .expect("null remains an unset optional string");
+    assert!(normalized.args["page_token"].is_null());
+    assert!(normalized.interpreted.is_empty());
+}
+
+#[test]
+fn other_mixed_scalar_and_nullable_types_remain_accepted() {
+    let schema = json!({
+        "type": "object",
+        "properties": {
+            "toggle": {"type": ["boolean", "string"]},
+            "toggle_text": {"type": ["boolean", "string"]},
+            "scalars": {"type": "array", "items": {"type": ["string", "number", "boolean"]}},
+            "nullable_string": {"type": ["string", "null"]},
+            "nullable_integer": {"type": ["integer", "null"]},
+            "nullable_number": {"type": ["number", "null"]},
+            "nullable_boolean": {"type": ["boolean", "null"]},
+            "nullable_array": {"type": ["array", "null"], "items": {"type": "string"}},
+            "nullable_object": {"type": ["object", "null"], "properties": {"value": {"type": "string"}}}
+        }
+    });
+    let sent = json!({
+        "toggle": true,
+        "toggle_text": "enabled",
+        "scalars": ["label", "5", 5, false],
+        "nullable_string": null,
+        "nullable_integer": null,
+        "nullable_number": null,
+        "nullable_boolean": null,
+        "nullable_array": null,
+        "nullable_object": null
+    });
+    let normalized = normalize(&schema, &args(sent.clone()))
+        .expect("each value matches one declared alternative or remains unset");
+    assert_eq!(Value::Object(normalized.args), sent);
+    assert!(normalized.interpreted.is_empty());
+}
+
+#[test]
 fn an_unknown_field_is_refused_with_the_nearest_field_never_dropped() {
     let refusal = refused(json!({"contol_ids": ["ctl-1"], "limit": 10}));
     assert_eq!(

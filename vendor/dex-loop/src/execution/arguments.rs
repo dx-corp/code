@@ -560,6 +560,9 @@ impl Walk {
                 };
             }
             if has_type(schema, "number") {
+                if has_type(schema, "string") {
+                    return value.clone();
+                }
                 let parsed = text
                     .trim()
                     .parse::<f64>()
@@ -587,7 +590,7 @@ impl Walk {
         }
         if has_type(schema, "string") {
             let Value::String(text) = value else {
-                if matches!(value, Value::Null) && has_type(schema, "null") {
+                if value.is_null() || matches_declared_type(schema, value) {
                     return value.clone();
                 }
                 return self.wrong_type(path, value, "a string", json!(""));
@@ -946,6 +949,28 @@ fn has_type(schema: &Value, name: &str) -> bool {
     match schema.get("type") {
         Some(Value::String(found)) => found == name,
         Some(Value::Array(types)) => types.iter().any(|found| found.as_str() == Some(name)),
+        _ => false,
+    }
+}
+
+fn matches_declared_type(schema: &Value, value: &Value) -> bool {
+    let matches = |name: &str| match (name, value) {
+        ("null", Value::Null)
+        | ("boolean", Value::Bool(_))
+        | ("object", Value::Object(_))
+        | ("array", Value::Array(_))
+        | ("string", Value::String(_))
+        | ("number", Value::Number(_)) => true,
+        ("integer", Value::Number(number)) => {
+            number.as_i64().is_some()
+                || number.as_u64().is_some()
+                || number.as_f64().is_some_and(|number| number.fract() == 0.0)
+        }
+        _ => false,
+    };
+    match schema.get("type") {
+        Some(Value::String(name)) => matches(name),
+        Some(Value::Array(types)) => types.iter().filter_map(Value::as_str).any(matches),
         _ => false,
     }
 }
