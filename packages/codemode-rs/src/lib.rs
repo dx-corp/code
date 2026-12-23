@@ -66,6 +66,37 @@ pub struct Call {
     pub name: String,
     pub args: Value,
 }
+
+/// A host-owned JavaScript library that may be loaded by a script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CodeLibrary {
+    pub name: &'static str,
+    pub source: &'static str,
+    pub exports: &'static [&'static str],
+}
+
+impl CodeLibrary {
+    #[must_use]
+    pub const fn new(
+        name: &'static str,
+        source: &'static str,
+        exports: &'static [&'static str],
+    ) -> Self {
+        Self {
+            name,
+            source,
+            exports,
+        }
+    }
+}
+
+/// The exact first-party library source loaded for one script run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryUse {
+    pub name: String,
+    pub digest: String,
+}
+
 pub type Reply = Vec<(usize, Result<Value, String>)>;
 pub enum Event {
     Calls {
@@ -104,6 +135,8 @@ pub struct Report {
     /// One note per discovery helper that found nothing in the admitted
     /// catalog, so a host can name its own way to widen that catalog.
     pub discovery_misses: Vec<String>,
+    /// First-party libraries evaluated for this script, with exact source digests.
+    pub libraries_used: Vec<LibraryUse>,
 }
 
 /// What a successful script that selected nothing returns in place of an
@@ -196,16 +229,24 @@ impl Session {
         cancel: &CancellationToken,
         deadline: Duration,
     ) -> Self {
-        Self::start_with_store(code, tools, cancel, deadline, Store::new())
+        Self::start_with_store(
+            code,
+            Catalog::new(tools),
+            cancel,
+            deadline,
+            Store::new(),
+            Vec::new(),
+        )
     }
     pub fn start_with_store(
         code: String,
-        tools: Vec<Tool>,
+        catalog: Catalog,
         cancel: &CancellationToken,
         deadline: Duration,
         store: Store,
+        libraries: Vec<CodeLibrary>,
     ) -> Self {
-        Self::start_with_catalog(code, Catalog::new(tools), cancel, deadline, store)
+        Self::start_with_catalog_and_libraries(code, catalog, cancel, deadline, store, libraries)
     }
     /// Reuse an immutable discovery snapshot across scripts without copying schemas.
     pub fn start_with_catalog(
@@ -214,6 +255,17 @@ impl Session {
         cancel: &CancellationToken,
         deadline: Duration,
         store: Store,
+    ) -> Self {
+        Self::start_with_catalog_and_libraries(code, catalog, cancel, deadline, store, Vec::new())
+    }
+
+    fn start_with_catalog_and_libraries(
+        code: String,
+        catalog: Catalog,
+        cancel: &CancellationToken,
+        deadline: Duration,
+        store: Store,
+        libraries: Vec<CodeLibrary>,
     ) -> Self {
         let (events_tx, events) = mpsc::unbounded_channel();
         let stop = cancel.child_token();
@@ -226,6 +278,7 @@ impl Session {
                 &worker_stop,
                 deadline.min(Duration::from_secs(60)),
                 store,
+                libraries,
             );
             // This child token belongs only to the script. Hosts use it to
             // stop losing reads; accepted effects still settle at their owner.

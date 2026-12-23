@@ -135,7 +135,7 @@ pub use voice::{
     WritingRules,
 };
 
-pub use agent_codemode::{ModelBinding, ModelOperation, OutputBlock};
+pub use agent_codemode::{CodeLibrary, ModelBinding, ModelOperation, OutputBlock};
 pub use codemode_output::validate_codemode_blocks;
 
 #[path = "context/grc_context.rs"]

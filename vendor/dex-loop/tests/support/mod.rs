@@ -994,7 +994,7 @@ pub fn shape(event: &Event) -> String {
         Event::ContentPolicyRepairRequested { step, .. } => format!("policy_repair:{step}"),
         Event::ModelUsageResolved { call } => format!("usage_resolved:{call}"),
         Event::ModelUsageUnresolved { call, .. } => format!("usage_unresolved:{call}"),
-        Event::CodeModeCallsProposed { parent, calls } => {
+        Event::CodeModeCallsProposed { parent, calls, .. } => {
             format!("script:{parent}:[{}]", ids(calls))
         }
         Event::ToolStarted { call, .. } => format!("started:{call}"),

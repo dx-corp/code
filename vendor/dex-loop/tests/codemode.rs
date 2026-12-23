@@ -267,7 +267,7 @@ async fn parallel_reads_then_serial_effects_project_only_selected_output() {
     ctx.observe(cursor, &compaction);
     assert_eq!(ctx.tool_evidence(), evidence);
     assert_eq!(log.rehydrate(), ctx);
-    assert!(log.events().iter().any(|event| matches!(event, Event::CodeModeCallsProposed { parent, calls } if parent.as_str() == "t1-1-0" && calls.len() == 2)));
+    assert!(log.events().iter().any(|event| matches!(event, Event::CodeModeCallsProposed { parent, calls, .. } if parent.as_str() == "t1-1-0" && calls.len() == 2)));
 }
 
 // Production 2026-10-31 (#18998): found tools stopped being declared to the
@@ -556,6 +556,7 @@ fn nested_journal_round_trip_rejects_tampered_arguments() {
             json!({"key":"a"}),
             alice(),
         )],
+        libraries_used: Vec::new(),
     };
     let mut payload = serde_json::to_value(&event).unwrap();
     assert_eq!(

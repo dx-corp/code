@@ -1272,6 +1272,9 @@ pub enum Event {
     CodeModeCallsProposed {
         parent: CallId,
         calls: Vec<ProposedCall>,
+        /// Exact first-party library versions loaded by this script, when any.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        libraries_used: Vec<agent_codemode::LibraryUse>,
     },
     /// Internal scratch write-ahead record. Published only by matching known success.
     CodeModeStorePrepared {

@@ -1416,7 +1416,7 @@ impl Context {
                     self.model_usage_unresolved = true;
                 }
             }
-            Event::CodeModeCallsProposed { parent, calls } => {
+            Event::CodeModeCallsProposed { parent, calls, .. } => {
                 // Only an accepted engine wrapper can parent script proposals.
                 if let Some(wrapper) = self.proposed_call(parent).cloned()
                     && wrapper.tool.as_str() == agent_codemode::TOOL_NAME

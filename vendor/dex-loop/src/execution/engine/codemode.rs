@@ -245,40 +245,42 @@ where
                 callable.push(entry.clone());
             }
         }
-        let catalog = callable
-            .into_iter()
-            .filter(|entry| {
-                !matches!(entry.executor, ExecutorKind::Client | ExecutorKind::User)
-                    && entry.name.as_str() != agent_codemode::TOOL_NAME
-                    && entry.name.as_str() != TOOLS_SEARCH
-                    && entry.name.as_str() != TOOLS_CALL
-                    && entry.name.as_str() != ACT
-            })
-            .map(|entry| {
-                // The wrapper's bare-`query` route finds tools for the
-                // conversation's next step, which a running script cannot
-                // call: its script declaration leads with that.
-                let (description, schema) = if self.routes_to_tool_search(&entry.name) {
-                    script_search_declaration(&entry.description, entry.schema)
-                } else {
-                    (entry.description, entry.schema)
-                };
-                agent_codemode::Tool {
-                    name: entry.name.to_string(),
-                    description,
-                    schema,
-                    output_schema: self.tools.codemode_output_schema(&entry.name),
-                    namespace: entry
-                        .name
-                        .as_str()
-                        .rsplit_once('.')
-                        .map(|(namespace, _)| namespace.to_owned()),
-                    namespace_instructions: None,
-                    model_operation: self.tools.codemode_model_operation(&entry.name),
-                    model_binding: self.tools.codemode_model_binding(&entry.name),
-                }
-            })
-            .collect();
+        let catalog = agent_codemode::Catalog::new(
+            callable
+                .into_iter()
+                .filter(|entry| {
+                    !matches!(entry.executor, ExecutorKind::Client | ExecutorKind::User)
+                        && entry.name.as_str() != agent_codemode::TOOL_NAME
+                        && entry.name.as_str() != TOOLS_SEARCH
+                        && entry.name.as_str() != TOOLS_CALL
+                        && entry.name.as_str() != ACT
+                })
+                .map(|entry| {
+                    // The wrapper's bare-`query` route finds tools for the
+                    // conversation's next step, which a running script cannot
+                    // call: its script declaration leads with that.
+                    let (description, schema) = if self.routes_to_tool_search(&entry.name) {
+                        script_search_declaration(&entry.description, entry.schema)
+                    } else {
+                        (entry.description, entry.schema)
+                    };
+                    agent_codemode::Tool {
+                        name: entry.name.to_string(),
+                        description,
+                        schema,
+                        output_schema: self.tools.codemode_output_schema(&entry.name),
+                        namespace: entry
+                            .name
+                            .as_str()
+                            .rsplit_once('.')
+                            .map(|(namespace, _)| namespace.to_owned()),
+                        namespace_instructions: None,
+                        model_operation: self.tools.codemode_model_operation(&entry.name),
+                        model_binding: self.tools.codemode_model_binding(&entry.name),
+                    }
+                })
+                .collect(),
+        );
         let deadline = self
             .call_expires_at(run_started)
             .min(Instant::now() + Duration::from_secs(60));
@@ -288,6 +290,7 @@ where
             cancel,
             deadline.saturating_duration_since(Instant::now()),
             ctx.codemode_store(&parent.principal),
+            self.tools.codemode_libraries().to_vec(),
         );
         let script_cancel = session.cancellation_token();
         let mut pending = PendingCalls::new();
@@ -325,6 +328,17 @@ where
                                 },
                             )
                             .await?;
+                    }
+                    if !report.libraries_used.is_empty() {
+                        self.emit(
+                            ctx,
+                            vec![Event::CodeModeCallsProposed {
+                                parent: parent.id.clone(),
+                                calls: Vec::new(),
+                                libraries_used: report.libraries_used.clone(),
+                            }],
+                        )
+                        .await?;
                     }
                     // The model reads this back: names it must send again stay
                     // as they are (production 2026-12-15: reads named by their
@@ -473,6 +487,7 @@ where
                         vec![Event::CodeModeCallsProposed {
                             parent: parent.id.clone(),
                             calls: proposals.clone(),
+                            libraries_used: Vec::new(),
                         }],
                     )
                     .await?;

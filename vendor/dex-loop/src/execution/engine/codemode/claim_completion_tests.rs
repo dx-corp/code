@@ -114,6 +114,7 @@ async fn script_completion_during_effect_claim_never_dispatches_the_queued_effec
             vec![Event::CodeModeCallsProposed {
                 parent: parent.id.clone(),
                 calls: proposals.clone(),
+                libraries_used: Vec::new(),
             }],
         )
         .await
