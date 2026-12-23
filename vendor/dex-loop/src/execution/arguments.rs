@@ -70,6 +70,9 @@ pub enum Rule {
     /// A field the routing wrapper offers for another route, which the
     /// tool this call routes to does not declare: left out ([`route`]).
     Dropped,
+    /// Such a field whose value is an object of the target's own fields:
+    /// those fields are used as if sent directly ([`route`]).
+    Lifted,
 }
 
 impl Rule {
@@ -86,6 +89,7 @@ impl Rule {
             Self::Suggested => "suggested",
             Self::SuggestedField => "suggested_field",
             Self::Dropped => "dropped",
+            Self::Lifted => "lifted",
         }
     }
 }
@@ -112,6 +116,12 @@ impl fmt::Display for Interpretation {
             Rule::Dropped => write!(
                 f,
                 "left out {} {}: the tool this call routes to does not take it",
+                self.path,
+                short(&self.sent)
+            ),
+            Rule::Lifted => write!(
+                f,
+                "used the fields of {} {} directly",
                 self.path,
                 short(&self.sent)
             ),
@@ -354,7 +364,9 @@ pub fn normalize(
 /// union of its routes' fields (`offered`), so a call may carry fields only
 /// another route takes: each field `offered` declares that a closed `target`
 /// does not declare, in any name variant, is left out and recorded as
-/// [`Rule::Dropped`]. The rest is [`normalize`]d against `target`; a field
+/// [`Rule::Dropped`], unless its value is an object holding only fields
+/// `target` declares and the call did not send, which are used
+/// ([`Rule::Lifted`]). The rest is [`normalize`]d against `target`; a field
 /// neither schema declares is refused or corrected there, never dropped.
 pub fn route(
     target: &Value,
@@ -373,7 +385,24 @@ pub fn route(
                 !declared.contains_key(field)
                     && !declared.keys().any(|name| same_field(field, name))
             });
-        if other_route {
+        let own_fields = value.as_object().filter(|inner| {
+            other_route
+                && !inner.is_empty()
+                && inner.keys().all(|name| {
+                    declared.is_some_and(|declared| declared.contains_key(name))
+                        && !args.contains_key(name)
+                        && !kept.contains_key(name)
+                })
+        });
+        if let Some(inner) = own_fields {
+            dropped.push(Interpretation {
+                path: field.clone(),
+                sent: value.clone(),
+                used: value.clone(),
+                rule: Rule::Lifted,
+            });
+            kept.extend(inner.clone());
+        } else if other_route {
             dropped.push(Interpretation {
                 path: field.clone(),
                 sent: value.clone(),
