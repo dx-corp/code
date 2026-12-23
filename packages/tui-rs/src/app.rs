@@ -146,7 +146,9 @@ use crate::session::{
 use crate::skills::{LoadedSkill, SkillLoadError, SkillLoader, SkillRegistry};
 use crate::state::{AppState, Message, MessageKind, MessageRole, QueueMode};
 use crate::sync_output::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
-use crate::terminal::{self, AppTerminalEvent, TerminalCapabilities, TerminalEventReader};
+use crate::terminal::{
+    self, AppTerminalEvent, InlineDraw, TerminalCapabilities, TerminalEventReader,
+};
 use crate::tools::{ToolExecutor, ToolRegistry};
 use chrono::{Datelike, Utc};
 
@@ -2906,10 +2908,8 @@ Always use tools when they would be helpful. Be concise and direct in your respo
         self.state
             .set_input_width(crate::components::composer_editor_width(width));
         if self.update_viewport_capabilities(height) {
-            // ratatui's inline viewport height is fixed at construction, so
-            // growing/shrinking it requires rebuilding the Terminal around
-            // the same device handle. Width-only changes are handled by
-            // ratatui's autoresize on the next draw.
+            // Height is fixed at construction. For width-only changes
+            // ratatui resizes automatically on the next draw.
             self.terminal = terminal::recreate_with_viewport(self.capabilities.viewport_height)?;
         }
         Ok(())
@@ -5062,7 +5062,7 @@ Always use tools when they would be helpful. Be concise and direct in your respo
         }
         let draw_result = self
             .terminal
-            .draw(|frame| {
+            .draw_inline(|frame| {
                 crate::localization::with_locale(state.locale, || {
                     let area = frame.area();
                     let workspace_trusted = state
@@ -5255,7 +5255,7 @@ Always use tools when they would be helpful. Be concise and direct in your respo
                     }
                 });
             })
-            .map(|_| ());
+            .context("Failed to draw the inline viewport");
         let sync_end_result = {
             let writer = self.terminal.backend_mut();
             state

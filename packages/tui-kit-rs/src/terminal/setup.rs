@@ -513,30 +513,80 @@ pub fn calculate_viewport(height: u16) -> (u16, u16) {
     (viewport_top, viewport_height)
 }
 
+// Crossterm 0.29 reports a missed cursor reply as Other. Ratatui asks for
+// the position before appending any lines, so only this failure can safely
+// restart inline viewport creation without scrolling the terminal twice.
+fn retry_cursor_probe<T>(mut probe: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    match probe() {
+        Err(error)
+            if error.kind() == io::ErrorKind::Other
+                && error.to_string()
+                    == "The cursor position could not be read within a normal duration" =>
+        {
+            probe()
+        }
+        result => result,
+    }
+}
+
+/// Drawing can observe a new terminal size before the resize event arrives.
+pub trait InlineDraw {
+    /// Retry the cursor query in Ratatui's automatic resize, before rendering.
+    fn draw_inline(&mut self, render: impl FnMut(&mut ratatui::Frame<'_>)) -> io::Result<()>;
+}
+
+impl InlineDraw for Terminal {
+    fn draw_inline(&mut self, mut render: impl FnMut(&mut ratatui::Frame<'_>)) -> io::Result<()> {
+        retry_cursor_probe(|| self.draw(&mut render).map(|_| ()))
+    }
+}
+
 /// Recreate the terminal with a new inline viewport height.
 ///
 /// ratatui's `Viewport::Inline(height)` fixes the height at construction, so
 /// the only way to grow or shrink the viewport after a terminal resize is to
 /// rebuild the `Terminal` around the same terminal device handle.
 pub fn recreate_with_viewport(viewport_height: u16) -> io::Result<Terminal> {
-    let tty = TTY
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .as_ref()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "terminal not initialized"))?
-        .try_clone()?;
-    let backend = CrosstermBackend::new(tty);
-    Terminal::with_options(
-        backend,
-        TerminalOptions {
-            viewport: Viewport::Inline(viewport_height),
-        },
-    )
+    retry_cursor_probe(|| {
+        let tty = TTY
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "terminal not initialized"))?
+            .try_clone()?;
+        let backend = CrosstermBackend::new(tty);
+        Terminal::with_options(
+            backend,
+            TerminalOptions {
+                viewport: Viewport::Inline(viewport_height),
+            },
+        )
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn viewport_probe_propagates_a_second_timeout_and_unrelated_errors() {
+        for (message, expected) in [
+            (
+                "The cursor position could not be read within a normal duration",
+                2,
+            ),
+            ("terminal write failed", 1),
+        ] {
+            let mut attempts = 0;
+            let error = retry_cursor_probe(|| {
+                attempts += 1;
+                Err::<(), _>(io::Error::other(message))
+            })
+            .unwrap_err();
+            assert_eq!(error.to_string(), message);
+            assert_eq!(attempts, expected);
+        }
+    }
 
     #[test]
     fn theme_reporting_discovers_before_enabling_and_queries_both_signals() {

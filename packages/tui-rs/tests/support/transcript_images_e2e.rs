@@ -156,6 +156,15 @@ fn assert_graphics_above_composer(session: &PtySession, terminal_rows: u16) {
 
 #[test]
 fn pty_transcript_images_resume_clip_resize_and_clear_for_overlay() {
+    exercise_transcript_resize(false);
+}
+
+#[test]
+fn pty_transcript_images_survive_a_lost_cursor_reply_during_resize() {
+    exercise_transcript_resize(true);
+}
+
+fn exercise_transcript_resize(skip_reply: bool) {
     let _serial = PTY_TEST_SERIAL
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -206,13 +215,18 @@ fn pty_transcript_images_resume_clip_resize_and_clear_for_overlay() {
         0,
         "resume preview must not need inference"
     );
-    save_graphics(&session, "transcript-image-visible");
+    if !skip_reply {
+        save_graphics(&session, "transcript-image-visible");
+    }
 
     let before_resize = {
         let mut capture = session.output.lock().unwrap();
         let checkpoint = capture.raw_bytes().len();
         // Resize the emulated screen before the child can issue its new DSR.
         capture.resize(20, 40);
+        session
+            .skip_cursor_reply
+            .store(skip_reply, Ordering::Relaxed);
         session
             ._master
             .resize(PtySize {
@@ -228,8 +242,11 @@ fn pty_transcript_images_resume_clip_resize_and_clear_for_overlay() {
     // Wait for the narrow transcript width (40 minus scrollbar and image indent),
     // then independently assert its vertical clipping below.
     wait_raw(&session, KITTY_PAINT, before_resize, Some(37));
+    assert!(!session.skip_cursor_reply.load(Ordering::Relaxed));
     assert_graphics_above_composer(&session, 20);
-    save_graphics(&session, "transcript-image-clipped");
+    if !skip_reply {
+        save_graphics(&session, "transcript-image-clipped");
+    }
 
     let before_overlay = session.output.lock().unwrap().raw_bytes().len();
     session.send_bytes_until(b"\x0b", "Commands", TURN_TIMEOUT);
@@ -245,6 +262,8 @@ fn pty_transcript_images_resume_clip_resize_and_clear_for_overlay() {
             .any(|part| part == b"\x1b_Ga=T"),
         "modal must not repaint images over its text"
     );
-    save_graphics(&session, "transcript-image-overlay");
+    if !skip_reply {
+        save_graphics(&session, "transcript-image-overlay");
+    }
     session.shutdown();
 }
