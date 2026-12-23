@@ -141,6 +141,7 @@ fn streaming_failure_projection_keeps_bounded_unicode_diagnostics() {
             status: CallStatus::Interrupted,
         }],
         discovery_misses: vec![],
+        libraries_used: vec![],
     };
     let content = report.content();
     assert!(content.len() <= 65_536);
