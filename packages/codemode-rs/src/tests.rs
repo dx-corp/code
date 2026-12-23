@@ -58,6 +58,44 @@ async fn large_catalog_discovers_and_calls_one_tool_without_loading_all_schemas(
 }
 
 #[tokio::test]
+async fn hidden_invocations_are_callable_but_absent_from_discovery() {
+    let catalog =
+        Catalog::new(tools()).with_hidden_invocations(vec!["dex.workspace_read".to_owned()]);
+    let mut session = Session::start_with_store(
+        "text(ALL_TOOLS.some(tool => tool.name === 'dex.workspace_read')); \
+         text(searchTools('workspace_read')); \
+         text(getToolSchema('dex.workspace_read') === null); \
+         text(await tools.dex_workspace_read({read:'catalog'}));"
+            .into(),
+        catalog,
+        &CancellationToken::new(),
+        Duration::from_secs(2),
+        Store::new(),
+        Vec::new(),
+    );
+    let (calls, reply) = match tokio::time::timeout(Duration::from_secs(3), session.next())
+        .await
+        .unwrap()
+        .unwrap()
+    {
+        Event::Calls { calls, reply } => (calls, reply),
+        Event::Done(report) => panic!("hidden invocation should reach the host: {report:?}"),
+    };
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].name, "dex.workspace_read");
+    assert_eq!(calls[0].args, json!({"read":"catalog"}));
+    reply
+        .send(vec![(calls[0].index, Ok(json!("refused with wake refs")))])
+        .unwrap();
+    let report = done(&mut session).await;
+    assert_eq!(report.error, None);
+    assert_eq!(report.output[0], "false");
+    assert!(!report.output[1].contains("dex.workspace_read"));
+    assert_eq!(report.output[2], "true");
+    assert_eq!(report.output[3], "refused with wake refs");
+}
+
+#[tokio::test]
 async fn lazy_catalog_metadata_preserves_values_identity_and_host_immutability() {
     let mut tool = tools().remove(0);
     tool.schema =

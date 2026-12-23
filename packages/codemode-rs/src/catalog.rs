@@ -47,6 +47,7 @@ pub struct Catalog {
     membership: Arc<HashSet<usize>>,
     namespaces: Arc<BTreeSet<String>>,
     models: Arc<Result<Vec<usize>, String>>,
+    hidden_invocations: Arc<[String]>,
     snapshot: String,
 }
 
@@ -70,10 +71,11 @@ impl Catalog {
                 schemas: Mutex::default(),
             }),
             members,
+            Vec::new().into(),
         )
     }
 
-    fn view(inner: Arc<Inner>, members: Vec<usize>) -> Self {
+    fn view(inner: Arc<Inner>, members: Vec<usize>, hidden_invocations: Arc<[String]>) -> Self {
         let mut names = HashMap::new();
         // Exact names take precedence over normalized aliases.
         for &index in &members {
@@ -107,6 +109,7 @@ impl Catalog {
             members: members.into(),
             namespaces: Arc::new(namespaces),
             models: Arc::new(model_indices),
+            hidden_invocations,
             // These tokens identify metadata, never authority. Include a process
             // identity so resumed callers cannot mix pages after a restart.
             snapshot: format!(
@@ -129,7 +132,19 @@ impl Catalog {
                 .copied()
                 .filter(|i| predicate(&self.inner.tools[*i]))
                 .collect(),
+            self.hidden_invocations.clone(),
         )
+    }
+
+    /// Bind host-owned refusal stubs without adding them to discovery or schema
+    /// surfaces. Every invocation still returns to the host for admission.
+    pub fn with_hidden_invocations(mut self, names: Vec<String>) -> Self {
+        self.hidden_invocations = names.into();
+        self
+    }
+
+    pub(crate) fn hidden_invocations(&self) -> &[String] {
+        &self.hidden_invocations
     }
 
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &Tool> {

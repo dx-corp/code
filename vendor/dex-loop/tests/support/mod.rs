@@ -523,6 +523,8 @@ struct ToolState {
 pub struct FakeTools {
     catalog: Arc<[ToolSpec]>,
     wrappers: Arc<[dex_loop::ToolWrapper]>,
+    system_wrappers: Option<Arc<[dex_loop::ToolWrapper]>>,
+    blocked_system_reads: Arc<[ToolName]>,
     act: bool,
     act_operations: Arc<[dex_loop::ActOperation]>,
     duplicates: Arc<[ToolName]>,
@@ -534,6 +536,8 @@ impl FakeTools {
         Self {
             catalog: catalog.into(),
             wrappers: Arc::from([]),
+            system_wrappers: None,
+            blocked_system_reads: Arc::from([]),
             act: false,
             act_operations: Arc::from([]),
             duplicates: Arc::from([]),
@@ -553,6 +557,18 @@ impl FakeTools {
     #[allow(dead_code)] // configured by the wrapper scenarios
     pub fn wrappers(mut self, wrappers: Vec<dex_loop::ToolWrapper>) -> Self {
         self.wrappers = wrappers.into();
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn system_wrappers(mut self, wrappers: Vec<dex_loop::ToolWrapper>) -> Self {
+        self.system_wrappers = Some(wrappers.into());
+        self
+    }
+
+    #[allow(dead_code)]
+    pub fn blocked_system_reads(mut self, names: &[&str]) -> Self {
+        self.blocked_system_reads = names.iter().map(|name| ToolName::new(*name)).collect();
         self
     }
 
@@ -713,6 +729,14 @@ impl Tools for FakeTools {
         &self.wrappers
     }
 
+    fn wrappers_for(&self, ctx: &Context) -> &[dex_loop::ToolWrapper] {
+        if ctx.system_turn().is_some() {
+            self.system_wrappers.as_deref().unwrap_or(&self.wrappers)
+        } else {
+            &self.wrappers
+        }
+    }
+
     fn act(&self) -> bool {
         self.act
     }
@@ -723,6 +747,25 @@ impl Tools for FakeTools {
 
     fn act_operations(&self) -> &[dex_loop::ActOperation] {
         &self.act_operations
+    }
+
+    fn codemode_refusal_invocations(&self, ctx: &Context) -> Vec<ToolName> {
+        if ctx.system_turn().is_some() {
+            self.blocked_system_reads.to_vec()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn spec_for(&self, ctx: &Context, name: &ToolName) -> Option<ToolSpec> {
+        if ctx.system_turn().is_some() && self.blocked_system_reads.contains(name) {
+            return None;
+        }
+        self.spec(name).cloned()
+    }
+
+    fn is_system_turn_page_read(&self, ctx: &Context, call: &ProposedCall) -> bool {
+        ctx.system_turn().is_some() && self.blocked_system_reads.contains(&call.tool)
     }
 
     async fn search(&self, _principal: &PrincipalId, query: &str) -> Vec<ToolName> {
@@ -771,7 +814,13 @@ impl Tools for FakeTools {
         if let Some(hook) = hook {
             hook(call);
         }
-        let mut result = {
+        let mut result = if call.principal.as_str().starts_with("system:")
+            && self.blocked_system_reads.contains(&call.tool)
+        {
+            ToolResult::error(
+                "system turn page read refused: available wake refs are [wake:control-test:declared]",
+            )
+        } else {
             let state = lock(&self.state);
             state
                 .error_results

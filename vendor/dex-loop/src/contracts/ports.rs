@@ -360,6 +360,13 @@ pub trait Tools: Send + Sync {
         &[]
     }
 
+    /// Declared wrappers for this turn. Hosts may narrow their model-facing
+    /// routes using immutable turn admission; dispatch still checks every
+    /// routed call.
+    fn wrappers_for(&self, _ctx: &Context) -> &[ToolWrapper] {
+        self.wrappers()
+    }
+
     /// Whether the engine declares `act`, the optional preview-then-submit
     /// path for changes. A change still runs directly, declared or through
     /// `tools.call`, with or without it.
@@ -376,6 +383,12 @@ pub trait Tools: Send + Sync {
 
     fn codemode_output_schema(&self, _name: &ToolName) -> Option<serde_json::Value> {
         None
+    }
+
+    /// Refusal-only names a script may invoke without exposing them through
+    /// `ALL_TOOLS`, `searchTools`, or schema discovery.
+    fn codemode_refusal_invocations(&self, _ctx: &Context) -> Vec<ToolName> {
+        Vec::new()
     }
 
     /// Server-owned libraries available to scripts. Their code is loaded only
@@ -438,6 +451,19 @@ pub trait Tools: Send + Sync {
 
     fn spec(&self, name: &ToolName) -> Option<&ToolSpec> {
         self.catalog().iter().find(|spec| &spec.name == name)
+    }
+
+    /// The model-facing catalog entry for this turn. The default preserves
+    /// the registry; hosts can omit a route without changing its executor.
+    fn spec_for(&self, _ctx: &Context, name: &ToolName) -> Option<ToolSpec> {
+        self.spec(name).cloned()
+    }
+
+    /// Whether a hidden system-turn page read must be dispatched only to its
+    /// local refusal handler, so the attempt is recorded rather than treated
+    /// as an unknown tool.
+    fn is_system_turn_page_read(&self, _ctx: &Context, _call: &ProposedCall) -> bool {
+        false
     }
 
     /// Catalog tools matching `query` that `principal` may use, best first.
