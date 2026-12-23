@@ -529,6 +529,15 @@ impl Context {
         self.acting.as_ref()
     }
 
+    /// The admitted non-person actor for a turn no person asked, such as a
+    /// proactive wake. A system principal is not a person-bound delegation.
+    pub fn system_turn(&self) -> Option<(&PrincipalId, &TurnId)> {
+        let turn = self.turn.as_ref()?;
+        let principal = self.authorized_principal.as_ref()?;
+        (principal.as_str().starts_with("system:") && self.acting.as_ref() == Some(principal))
+            .then_some((principal, turn))
+    }
+
     /// Tools `tools.search` exposed in this thread for the acting principal,
     /// in exposure order. They stay offered on the principal's later turns:
     /// tools render first in the prompt, so dropping them at a turn boundary

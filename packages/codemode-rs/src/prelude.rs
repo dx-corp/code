@@ -3,9 +3,11 @@ pub(crate) const PRELUDE: &str = r#"
   const call = globalThis.__host_call;
   const emit = globalThis.__host_text;
   const catalog = JSON.parse(globalThis.__catalog);
+  const hiddenInvocations = JSON.parse(globalThis.__hidden_invocations);
   delete globalThis.__host_call;
   delete globalThis.__host_text;
   delete globalThis.__catalog;
+  delete globalThis.__hidden_invocations;
   const search = globalThis.__host_search;
   const describe = globalThis.__host_describe;
   const describeNamespace = globalThis.__host_namespace;
@@ -68,6 +70,18 @@ pub(crate) const PRELUDE: &str = r#"
     for (const [field,get] of metadataGetters) Object.defineProperty(tool,field,{enumerable:true,get});
     tool.identifier = identifier;
     Object.freeze(tool);
+  }
+  for (const name of hiddenInvocations) {
+    if (exactNames.has(name)) throw new Error("hidden invocation shadows an admitted tool: " + name);
+    const invoke = args => new Promise((resolve, reject) => {
+      const index = call(name, JSON.stringify(args));
+      pending.set(index, { resolve, reject });
+    });
+    Object.defineProperty(tools, name, { value: invoke });
+    const alias = identifierOf(name);
+    if (alias !== name && !Object.prototype.hasOwnProperty.call(tools, alias)) {
+      Object.defineProperty(tools, alias, { value: invoke });
+    }
   }
   // Models often write a script call as tools.call({name, arguments}), the
   // shape of their own top-level call. Dispatch it to the same admitted

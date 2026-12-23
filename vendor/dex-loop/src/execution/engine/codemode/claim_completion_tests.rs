@@ -2,10 +2,249 @@
 use crate::test_support as support;
 
 use super::*;
-use crate::{CallId, Cursor, Lexicon};
+use crate::{
+    CallId, Cursor, ExecutorKind, GovernanceClass, Lexicon, ToolName, ToolSpec, ToolWrapper,
+    WrapperRoute,
+};
 use std::sync::Arc;
 use support::*;
 use tokio::sync::Notify;
+
+fn owner_read_spec(name: &str, schema: serde_json::Value) -> ToolSpec {
+    ToolSpec {
+        name: ToolName::new(name),
+        label: name.into(),
+        description: String::new(),
+        schema,
+        read_only: true,
+        core: true,
+        governance: GovernanceClass::Plain,
+        executor: ExecutorKind::InProcess,
+    }
+}
+
+fn read_wrapper(include_page_reads: bool) -> ToolWrapper {
+    let mut properties =
+        serde_json::Map::from_iter([("ref".into(), serde_json::json!({"type":"string"}))]);
+    let mut routes = vec![WrapperRoute {
+        field: "ref".into(),
+        value: None,
+        tool: ToolName::new("dex.read"),
+    }];
+    if include_page_reads {
+        properties.insert("read".into(), serde_json::json!({"type":"string"}));
+        routes.push(WrapperRoute {
+            field: "read".into(),
+            value: None,
+            tool: ToolName::new("dex.workspace_read"),
+        });
+    }
+    ToolWrapper {
+        spec: ToolSpec {
+            name: ToolName::new("read"),
+            label: "Reading".into(),
+            description: if include_page_reads {
+                "Read refs and workspace pages, including catalog".into()
+            } else {
+                "Read a returned ref".into()
+            },
+            schema: serde_json::json!({
+                "type":"object", "properties":properties, "additionalProperties":false
+            }),
+            read_only: true,
+            core: true,
+            governance: GovernanceClass::Plain,
+            executor: ExecutorKind::InProcess,
+        },
+        routes,
+    }
+}
+
+fn search_wrapper() -> ToolWrapper {
+    ToolWrapper {
+        spec: ToolSpec {
+            name: ToolName::new("search"),
+            label: "Searching".into(),
+            description: "Find tools by query".into(),
+            schema: serde_json::json!({
+                "type":"object",
+                "properties":{"query":{"type":"string"}},
+                "required":["query"],
+                "additionalProperties":false
+            }),
+            read_only: true,
+            core: true,
+            governance: GovernanceClass::Plain,
+            executor: ExecutorKind::InProcess,
+        },
+        routes: vec![WrapperRoute {
+            field: "query".into(),
+            value: None,
+            tool: ToolName::new(crate::TOOLS_SEARCH),
+        }],
+    }
+}
+
+fn page_read_tools() -> FakeTools {
+    FakeTools::new(vec![
+        owner_read_spec(
+            "dex.read",
+            serde_json::json!({
+                "type":"object", "properties":{"ref":{"type":"string"}},
+                "required":["ref"], "additionalProperties":false
+            }),
+        ),
+        owner_read_spec(
+            "dex.workspace_read",
+            serde_json::json!({
+                "type":"object", "properties":{"read":{"type":"string"}},
+                "required":["read"], "additionalProperties":false
+            }),
+        ),
+    ])
+    .wrappers(vec![read_wrapper(true), search_wrapper()])
+    .system_wrappers(vec![read_wrapper(false), search_wrapper()])
+    .blocked_system_reads(&["dex.workspace_read"])
+    .inline_result("dex.read", "wake ref content")
+    .inline_result("dex.workspace_read", "page content")
+    .search_result("workspace page", &["dex.workspace_read"])
+}
+
+#[tokio::test]
+async fn system_turn_hides_direct_and_nested_page_reads_but_keeps_wake_refs_and_people() {
+    let log = FakeLog::default();
+    let tools = page_read_tools();
+    let model = FakeModel::new(vec![
+        vec![
+            call("search", serde_json::json!({"query":"workspace page"})),
+            call("read", serde_json::json!({"ref":"wake:control-test"})),
+            call("read", serde_json::json!({"read":"ListControlTests"})),
+        ],
+        vec![text("done")],
+    ]);
+    let engine = Engine::new(
+        log.clone(),
+        model.clone(),
+        tools.clone(),
+        FakeEffects::default(),
+        Lexicon::default(),
+        Budget::default(),
+    );
+    let mut ctx = log.start_turn_as(
+        crate::PrincipalId::new("system:dex-proactive"),
+        "t1",
+        "self-started",
+    );
+    assert_eq!(
+        engine.run(&mut ctx, &CancellationToken::new()).await,
+        Ok(Exit::Done)
+    );
+    let offered = &model.offered()[0];
+    assert!(offered.iter().any(|name| name == "read"));
+    assert!(!offered.iter().any(|name| name == "dex.workspace_read"));
+    assert!(
+        model
+            .offered()
+            .iter()
+            .all(|tools| !tools.iter().any(|name| name == "dex.workspace_read"))
+    );
+    let evidence = ctx.tool_evidence();
+    assert!(evidence.iter().any(|entry| {
+        entry.call.tool.as_str() == crate::TOOLS_SEARCH
+            && matches!(&entry.result.output, Output::Text(text)
+                if !text.contains("dex.workspace_read"))
+    }));
+    assert!(evidence.iter().any(|entry| {
+        entry.call.tool.as_str() == "dex.read"
+            && entry.result.outcome == Outcome::Succeeded
+            && entry.result.output == Output::Text("wake ref content".into())
+    }));
+    assert!(evidence.iter().any(|entry| {
+        entry.call.tool.as_str() == "dex.workspace_read"
+            && entry.result.outcome == Outcome::Failed
+            && matches!(&entry.result.output, Output::Text(text)
+                if text.starts_with("system turn page read refused:")
+                    && text.contains("wake:control-test:declared"))
+    }));
+
+    let log = FakeLog::default();
+    let tools = page_read_tools();
+    let model = FakeModel::new(vec![
+        vec![call(
+            "codemode",
+            serde_json::json!({
+                "code":"const matches = await tools.search({query:'workspace page'}); text(matches); \
+                         const ref = await tools.read({ref:'wake:control-test'}); text(ref); \
+                         try { await tools.dex_workspace_read({read:'ListControlTests'}); } \
+                         catch (error) { text(error.message); }"
+            }),
+        )],
+        vec![text("done")],
+    ]);
+    let engine = Engine::new(
+        log.clone(),
+        model.clone(),
+        tools.clone(),
+        FakeEffects::default(),
+        Lexicon::default(),
+        Budget::default(),
+    );
+    let mut ctx = log.start_turn_as(
+        crate::PrincipalId::new("system:dex-proactive"),
+        "t2",
+        "nested self-started",
+    );
+    assert_eq!(
+        engine.run(&mut ctx, &CancellationToken::new()).await,
+        Ok(Exit::Done)
+    );
+    assert!(tools.runs().iter().any(|run| {
+        run.call.as_str().ends_with(":codemode:2")
+            && run.args.get("read").and_then(serde_json::Value::as_str) == Some("ListControlTests")
+    }));
+    assert!(ctx.tool_evidence().iter().any(|entry| {
+        entry.call.tool.as_str() == crate::TOOLS_SEARCH
+            && matches!(&entry.result.output, Output::Text(text)
+                if !text.contains("dex.workspace_read"))
+    }));
+    assert!(ctx.tool_evidence().iter().any(|entry| {
+        entry.call.tool.as_str() == "dex.workspace_read"
+            && entry.result.outcome == Outcome::Failed
+            && matches!(&entry.result.output, Output::Text(text)
+                if text.starts_with("system turn page read refused:")
+                    && text.contains("wake:control-test:declared"))
+    }));
+
+    let log = FakeLog::default();
+    let tools = page_read_tools();
+    let model = FakeModel::new(vec![
+        vec![call("read", serde_json::json!({"read":"ListControlTests"}))],
+        vec![text("done")],
+    ]);
+    let engine = Engine::new(
+        log.clone(),
+        model.clone(),
+        tools.clone(),
+        FakeEffects::default(),
+        Lexicon::default(),
+        Budget::default(),
+    );
+    let mut ctx = log.start_turn("t3", "person asked");
+    assert_eq!(
+        engine.run(&mut ctx, &CancellationToken::new()).await,
+        Ok(Exit::Done)
+    );
+    assert!(
+        model.offered()[0]
+            .iter()
+            .any(|name| name == "dex.workspace_read")
+    );
+    assert!(ctx.tool_evidence().iter().any(|entry| {
+        entry.call.tool.as_str() == "dex.workspace_read"
+            && entry.result.outcome == Outcome::Succeeded
+            && entry.result.output == Output::Text("page content".into())
+    }));
+}
 
 #[derive(Clone)]
 struct GatedEffectClaim {

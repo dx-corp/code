@@ -41,6 +41,10 @@ core or already-discovered tools; Maestro preserves its allowed-tool set and
 profile restrictions. Conversational questions and confirmations use direct
 tool calls. Recursive scripts are unavailable.
 
+Hosts may bind refusal-only invocation names that are omitted from `ALL_TOOLS`,
+`searchTools`, and schema lookup. Calls still return through the host bridge;
+these names do not grant execution authority.
+
 `searchTools` includes parameter names and descriptions. `describeTool` renders
 bounded property guidance with its declaration. `describeNamespace` accepts
 unambiguous namespace aliases and returns bounded server instructions only on

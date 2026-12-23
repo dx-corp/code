@@ -25,6 +25,7 @@ mod policy_gate;
 mod progress;
 mod question_choices;
 mod questions;
+mod system_turn;
 mod transitions;
 pub use codemode::{IDLE_SCRIPTS_NOTICE, RUN_REFERENCE, run_reference};
 pub use transitions::TurnPhase;
@@ -1548,6 +1549,23 @@ where
                 .open_step()
                 .and_then(|step| step.states.get(index))
                 .cloned();
+            if matches!(&state, Some(CallState::Todo)) {
+                let mut dispatch = system_turn::SystemTurnDispatchContext {
+                    calls: &calls,
+                    wave: &mut wave,
+                    cancel,
+                    run_started,
+                    prefetch,
+                };
+                match self
+                    .refuse_system_page_read(ctx, call, &mut dispatch)
+                    .await?
+                {
+                    system_turn::SystemPageReadDispatch::NotPageRead => {}
+                    system_turn::SystemPageReadDispatch::Finished => continue,
+                    system_turn::SystemPageReadDispatch::Stop => break,
+                }
+            }
             // Check the resolved target before any special dispatch (including
             // act and run) or replay of a started call.
             if ctx.interaction_mode() == crate::InteractionMode::Plan
@@ -2373,9 +2391,8 @@ where
             // A routed tool is declared through its wrapper; listing it again
             // would offer two names for one call.
             .filter(|name| !self.routed_by_wrapper(name))
-            .filter_map(|name| self.tools.spec(name))
+            .filter_map(|name| self.tools.spec_for(ctx, name))
             .filter(|spec| self.interaction_allows_spec(ctx, spec))
-            .cloned()
             .collect();
         let listing = if matches.is_empty() {
             format!("no tools match {query:?}")
@@ -2484,7 +2501,7 @@ where
             )
             .chain(
                 self.tools
-                    .wrappers()
+                    .wrappers_for(ctx)
                     .iter()
                     .filter(|wrapper| {
                         wrapper
@@ -2505,38 +2522,9 @@ where
                             && spec.name.as_str() != TOOLS_CALL
                             && self.interaction_allows_spec(ctx, spec)
                     })
-                    .cloned(),
+                    .filter_map(|spec| self.tools.spec_for(ctx, &spec.name)),
             )
             .collect()
-    }
-
-    /// A tool the model was offered. Calls to anything else are unknown.
-    fn offered_spec(&self, ctx: &Context, name: &ToolName) -> Option<ToolSpec> {
-        if !ctx.interaction_mode().tools_allowed() {
-            return None;
-        }
-        if name.as_str() == agent_codemode::TOOL_NAME {
-            return ctx
-                .interaction_mode()
-                .allows_effects()
-                .then(|| codemode::spec(self.searcher()));
-        }
-        if name == &self.search.name {
-            return Some(self.search.clone());
-        }
-        if name.as_str() == TOOLS_CALL {
-            return Some(self.call_spec());
-        }
-        if let Some(act) = self.act_spec().filter(|act| &act.name == name) {
-            return ctx.interaction_mode().allows_effects().then_some(act);
-        }
-        if let Some(wrapper) = self.wrapper(name) {
-            return Some(wrapper.spec.clone());
-        }
-        self.tools
-            .spec(name)
-            .filter(|spec| self.reachable(ctx, spec) && self.interaction_allows_spec(ctx, spec))
-            .cloned()
     }
 
     /// A `tools.call` as the model made it, as the call it names when the

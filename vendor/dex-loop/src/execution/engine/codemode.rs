@@ -215,14 +215,14 @@ where
         let mut callable = self.offered(ctx);
         for route in self
             .tools
-            .wrappers()
+            .wrappers_for(ctx)
             .iter()
             .flat_map(|wrapper| &wrapper.routes)
         {
             if callable.iter().all(|entry| entry.name != route.tool)
-                && let Some(entry) = self.tools.spec(&route.tool)
+                && let Some(entry) = self.tools.spec_for(ctx, &route.tool)
             {
-                callable.push(entry.clone());
+                callable.push(entry);
             }
         }
         // So are `act`'s operations: `act` is the model's preview step,
@@ -236,51 +236,52 @@ where
             if callable.iter().any(|entry| &entry.name == name) {
                 continue;
             }
-            if let Some(entry) = self
-                .tools
-                .catalog()
-                .iter()
-                .find(|entry| &entry.name == name)
-            {
-                callable.push(entry.clone());
+            if let Some(entry) = self.tools.spec_for(ctx, name) {
+                callable.push(entry);
             }
         }
-        let catalog = agent_codemode::Catalog::new(
-            callable
-                .into_iter()
-                .filter(|entry| {
-                    !matches!(entry.executor, ExecutorKind::Client | ExecutorKind::User)
-                        && entry.name.as_str() != agent_codemode::TOOL_NAME
-                        && entry.name.as_str() != TOOLS_SEARCH
-                        && entry.name.as_str() != TOOLS_CALL
-                        && entry.name.as_str() != ACT
-                })
-                .map(|entry| {
-                    // The wrapper's bare-`query` route finds tools for the
-                    // conversation's next step, which a running script cannot
-                    // call: its script declaration leads with that.
-                    let (description, schema) = if self.routes_to_tool_search(&entry.name) {
-                        script_search_declaration(&entry.description, entry.schema)
-                    } else {
-                        (entry.description, entry.schema)
-                    };
-                    agent_codemode::Tool {
-                        name: entry.name.to_string(),
-                        description,
-                        schema,
-                        output_schema: self.tools.codemode_output_schema(&entry.name),
-                        namespace: entry
-                            .name
-                            .as_str()
-                            .rsplit_once('.')
-                            .map(|(namespace, _)| namespace.to_owned()),
-                        namespace_instructions: None,
-                        model_operation: self.tools.codemode_model_operation(&entry.name),
-                        model_binding: self.tools.codemode_model_binding(&entry.name),
-                    }
-                })
-                .collect(),
-        );
+        let catalog_tools = callable
+            .into_iter()
+            .filter(|entry| {
+                !matches!(entry.executor, ExecutorKind::Client | ExecutorKind::User)
+                    && entry.name.as_str() != agent_codemode::TOOL_NAME
+                    && entry.name.as_str() != TOOLS_SEARCH
+                    && entry.name.as_str() != TOOLS_CALL
+                    && entry.name.as_str() != ACT
+            })
+            .map(|entry| {
+                // The wrapper's bare-`query` route finds tools for the
+                // conversation's next step, which a running script cannot
+                // call: its script declaration leads with that.
+                let (description, schema) = if self.routes_to_tool_search(&entry.name) {
+                    script_search_declaration(&entry.description, entry.schema)
+                } else {
+                    (entry.description, entry.schema)
+                };
+                agent_codemode::Tool {
+                    name: entry.name.to_string(),
+                    description,
+                    schema,
+                    output_schema: self.tools.codemode_output_schema(&entry.name),
+                    namespace: entry
+                        .name
+                        .as_str()
+                        .rsplit_once('.')
+                        .map(|(namespace, _)| namespace.to_owned()),
+                    namespace_instructions: None,
+                    model_operation: self.tools.codemode_model_operation(&entry.name),
+                    model_binding: self.tools.codemode_model_binding(&entry.name),
+                }
+            })
+            .collect();
+        let hidden_invocations = self
+            .tools
+            .codemode_refusal_invocations(ctx)
+            .into_iter()
+            .map(|name| name.to_string())
+            .collect();
+        let catalog =
+            agent_codemode::Catalog::new(catalog_tools).with_hidden_invocations(hidden_invocations);
         let deadline = self
             .call_expires_at(run_started)
             .min(Instant::now() + Duration::from_secs(60));
@@ -493,6 +494,24 @@ where
                     .await?;
 
                     for (request, call) in calls.iter().zip(&proposals) {
+                        if self.tools.is_system_turn_page_read(ctx, call) {
+                            let result = match tokio::time::timeout_at(
+                                deadline,
+                                self.tools.run(ctx.thread(), call, cancel),
+                            )
+                            .await
+                            {
+                                Ok(result) => result,
+                                Err(_) => ToolResult::error("not run: tool call deadline expired"),
+                            };
+                            self.finish(ctx, call, result.clone()).await?;
+                            let _ = reply.send(vec![(
+                                request.index,
+                                self.codemode_response(ctx, call, result, cancel, deadline)
+                                    .await,
+                            )]);
+                            continue;
+                        }
                         let Some(entry) = self.offered_spec(ctx, &call.tool).filter(|entry| {
                             self.wrapper(&entry.name).is_none()
                                 && entry.name.as_str() != agent_codemode::TOOL_NAME

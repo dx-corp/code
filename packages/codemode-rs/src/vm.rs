@@ -184,6 +184,7 @@ fn execute(
         ctx.globals().set("__host_call", bridge).map_err(|e| e.to_string())?;
         ctx.globals().set("__host_text", emit).map_err(|e| e.to_string())?;
         ctx.globals().set("__catalog", serde_json::to_string(&tools.iter().map(|tool| serde_json::json!({"name":tool.name})).collect::<Vec<_>>()).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        ctx.globals().set("__hidden_invocations", serde_json::to_string(tools.hidden_invocations()).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
         let respond: Function = ctx.eval(PRELUDE).map_err(|e| js_error(&ctx, e))?;
         for library in selected {
             libraries.used.push(library_use(library));

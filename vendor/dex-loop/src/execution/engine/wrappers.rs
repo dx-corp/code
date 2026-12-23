@@ -21,6 +21,47 @@ where
             .find(|wrapper| &wrapper.spec.name == name)
     }
 
+    /// A wrapper declared to the model for this turn. Dispatch resolution
+    /// still uses the unfiltered wrapper so hidden routes receive a refusal.
+    pub(super) fn offered_wrapper(
+        &self,
+        ctx: &Context,
+        name: &ToolName,
+    ) -> Option<&crate::ToolWrapper> {
+        self.tools
+            .wrappers_for(ctx)
+            .iter()
+            .find(|wrapper| &wrapper.spec.name == name)
+    }
+
+    /// A tool the model was offered. Calls to anything else are unknown.
+    pub(super) fn offered_spec(&self, ctx: &Context, name: &ToolName) -> Option<ToolSpec> {
+        if !ctx.interaction_mode().tools_allowed() {
+            return None;
+        }
+        if name.as_str() == agent_codemode::TOOL_NAME {
+            return ctx
+                .interaction_mode()
+                .allows_effects()
+                .then(|| codemode::spec(self.searcher()));
+        }
+        if name == &self.search.name {
+            return Some(self.search.clone());
+        }
+        if name.as_str() == TOOLS_CALL {
+            return Some(self.call_spec());
+        }
+        if let Some(act) = self.act_spec().filter(|act| &act.name == name) {
+            return ctx.interaction_mode().allows_effects().then_some(act);
+        }
+        if let Some(wrapper) = self.offered_wrapper(ctx, name) {
+            return Some(wrapper.spec.clone());
+        }
+        self.tools
+            .spec_for(ctx, name)
+            .filter(|spec| self.reachable(ctx, spec) && self.interaction_allows_spec(ctx, spec))
+    }
+
     /// `args` of a proposed call to `name` as the engine runs them, with
     /// what it interpreted (`crate::arguments`). A call a wrapper routed
     /// (`offered` is the wrapper's schema) leaves out fields only another
