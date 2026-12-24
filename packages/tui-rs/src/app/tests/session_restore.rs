@@ -221,8 +221,7 @@ async fn resumed_continuation_survives_the_next_compaction() {
     crate::credential_mode::install_test_identity_env();
     std::env::set_var("MAESTRO_HOME", temp.path());
     std::env::set_var("OPENAI_API_KEY", "fixture");
-    // Resume reauthorizes the saved model. Serve one real streaming response
-    // locally so the normal post-response compaction boundary is exercised.
+    // Resume reauthorizes the saved model. Serve one local streaming response.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
     std::env::set_var("OPENAI_BASE_URL", &base_url);
@@ -310,20 +309,25 @@ async fn resumed_continuation_survives_the_next_compaction() {
         .await
         .unwrap();
     let continuation = tokio::time::timeout(Duration::from_secs(20), async {
+        // Restored history can compact before the first provider request.
+        // Shutting down at that point can leave the local server waiting.
+        let mut first = None;
         while let Some(event) = events.recv().await {
             match event {
                 FromAgent::Compaction {
                     continuation: Some(record),
                     ..
-                } => return record,
-                FromAgent::TurnCompleted { .. } => panic!("large restored history did not compact"),
+                } if first.is_none() => first = Some(record),
+                FromAgent::TurnCompleted { .. } => {
+                    return first.expect("large restored history did not compact");
+                }
                 FromAgent::Error { message, .. } | FromAgent::ProviderError { message, .. } => {
                     panic!("{message}")
                 }
                 _ => {}
             }
         }
-        panic!("agent closed before compaction");
+        panic!("agent closed before the resumed turn finished");
     })
     .await
     .unwrap();
