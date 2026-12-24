@@ -219,6 +219,9 @@ where
     }
 
     pub(super) fn unknown_tool(&self, name: &ToolName) -> ToolResult {
+        if let Some(reason) = self.tools.unavailable_reason(name) {
+            return ToolResult::error(reason);
+        }
         ToolResult::error(format!(
             "unknown tool: {name}; use {} to find tools",
             model_tool_name(self.searcher()),

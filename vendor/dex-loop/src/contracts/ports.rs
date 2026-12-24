@@ -449,6 +449,10 @@ pub trait Tools: Send + Sync {
         std::future::ready(Ok(None))
     }
 
+    fn unavailable_reason(&self, _name: &ToolName) -> Option<String> {
+        None
+    }
+
     fn spec(&self, name: &ToolName) -> Option<&ToolSpec> {
         self.catalog().iter().find(|spec| &spec.name == name)
     }
