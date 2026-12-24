@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +22,7 @@ function monoContextTest(name, run) {
 	test(name, { skip: standaloneProjection && "Mono named build contexts are not part of the standalone image" }, run);
 }
 
-function runChecker(dockerfile, cargoManifest = sourceCargoManifest, { transitive = false, standalone = standaloneProjection, viaVendor = false, crossWorkspace = false, codemodeDependencies = "", platformCrate = false } = {}) {
+function runChecker(dockerfile, cargoManifest = sourceCargoManifest, { transitive = false, standalone = standaloneProjection, viaVendor = false, crossWorkspace = false, codemodeDependencies = "", platformCrate = false, linkedPlatform = false } = {}) {
 	const directory = mkdtempSync(join(tmpdir(), "maestro-docker-runtime-"));
 	const fixtureRoot = join(directory, "products/maestro");
 	mkdirSync(fixtureRoot, { recursive: true });
@@ -53,10 +53,14 @@ function runChecker(dockerfile, cargoManifest = sourceCargoManifest, { transitiv
 	} else {
 		mkdirSync(join(directory, "rust"), { recursive: true });
 		writeFileSync(join(directory, "rust/Cargo.toml"),
-			`[workspace]\nresolver = "3"\nmembers = ["crates/dex/loop", "crates/managed-inference-contract"${platformCrate ? ', "crates/extra-client"' : ""}]\n`
+			`[workspace]\nresolver = "3"\nexclude = ["external"]\nmembers = ["crates/dex/loop", "crates/managed-inference-contract"${platformCrate ? ', "crates/extra-client"' : ""}]\n`
 			+ '[workspace.dependencies]\nmanaged-inference-contract = { path = "crates/managed-inference-contract" }\n'
 			+ (crossWorkspace ? 'agent-codemode = { path = "../products/maestro/packages/codemode-rs" }\n' : "")
-			+ (platformCrate ? 'extra-handle = { path = "../platform/extras/crates/extra-handle" }\n' : ""));
+			+ (platformCrate ? `extra-handle = { path = "${linkedPlatform ? "external" : ".."}/platform/extras/crates/extra-handle" }\n` : ""));
+		if (linkedPlatform) {
+			mkdirSync(join(directory, "rust/external"));
+			symlinkSync("../../platform", join(directory, "rust/external/platform"), "dir");
+		}
 		if (platformCrate) {
 			crate("rust/crates/extra-client", "extra-client", "[dependencies]\nextra-handle.workspace = true\n");
 			crate("platform/extras/crates/extra-handle", "extra-handle", "[workspace]\n");
@@ -355,6 +359,13 @@ monoContextTest("Docker runtime guard accepts a platform crate through its own b
 	assert.ok(withPlatformCrate.includes(handleCopy));
 	assert.match(runChecker(withPlatformCrate, sourceCargoManifest, { platformCrate: true }),
 		/Verified native-only Docker runtime contract\./);
+});
+
+monoContextTest("Docker runtime guard resolves the Rust external platform link before checking contexts", () => {
+	const options = { platformCrate: true, linkedPlatform: true };
+	assert.match(runChecker(withPlatformCrate, sourceCargoManifest, options), /Verified native-only Docker runtime contract/);
+	assert.throws(() => runChecker(withPlatformCrate.replace(handleCopy, ""), sourceCargoManifest, options),
+		/extra-handle \(COPY --from=extra-handle-source\) before cargo chef prepare/);
 });
 
 monoContextTest("Docker runtime guard rejects a platform crate that reaches the image any other way", () => {
