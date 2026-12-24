@@ -1,5 +1,5 @@
 {
-  "generated_at": 1797924225,
+  "generated_at": 1798097007,
   "source": "https://models.dev/api.json+https://openrouter.ai/api/v1/models",
   "vendor_corrections": [
     {
@@ -3111,9 +3111,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.034,
-        "output": 0.46,
-        "cache_read": 0.009
+        "input": 0.02,
+        "output": 0.1,
+        "cache_read": 0.018
       },
       "verification": {
         "state": "catalog",
@@ -3132,13 +3132,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
-        "output_tokens": 393216,
+        "output_tokens": 65536,
         "temperature": true
       },
       "cost": {
-        "input": 0.55,
-        "output": 1.4,
-        "cache_read": 0.077
+        "input": 0.21,
+        "output": 1.1,
+        "cache_read": 0.0021
       },
       "verification": {
         "state": "catalog",
@@ -3381,9 +3381,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.2298,
-        "output": 8.991,
-        "cache_read": 0.17205
+        "input": 0.3,
+        "output": 8,
+        "cache_read": 0.15
       },
       "verification": {
         "state": "catalog",
@@ -3605,9 +3605,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.11,
-        "output": 0.6,
-        "cache_read": 0.02
+        "input": 0.075,
+        "output": 0.25,
+        "cache_read": 0.015
       },
       "verification": {
         "state": "catalog",
@@ -5075,7 +5075,7 @@
       "cost": {
         "input": 0.2156,
         "output": 0.6468,
-        "cache_read": 0.00686
+        "cache_read": 0.0069
       },
       "status": "deprecated",
       "verification": {
@@ -5099,8 +5099,8 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.888188,
-        "output": 1.5082,
+        "input": 0.89,
+        "output": 1.5016,
         "cache_read": 0.2
       },
       "verification": {
@@ -5175,7 +5175,7 @@
       "cost": {
         "input": 0.098,
         "output": 0.294,
-        "cache_read": 0.00294
+        "cache_read": 0.0029
       },
       "verification": {
         "state": "catalog",
@@ -5194,12 +5194,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
-        "temperature": false
+        "output_tokens": 65536,
+        "temperature": true
       },
       "cost": {
-        "input": 0.3,
-        "output": 1.2,
-        "cache_read": 0.006
+        "input": 0.21,
+        "output": 1.1,
+        "cache_read": 0.0021
       },
       "verification": {
         "state": "catalog",
@@ -5221,9 +5222,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.034,
-        "output": 0.46,
-        "cache_read": 0.009
+        "input": 0.02,
+        "output": 0.1,
+        "cache_read": 0.018
       },
       "verification": {
         "state": "catalog",
@@ -5242,13 +5243,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
-        "output_tokens": 393216,
+        "output_tokens": 65536,
         "temperature": true
       },
       "cost": {
-        "input": 0.55,
-        "output": 1.4,
-        "cache_read": 0.077
+        "input": 0.21,
+        "output": 1.1,
+        "cache_read": 0.0021
       },
       "verification": {
         "state": "catalog",
@@ -5299,6 +5300,7 @@
         "output": 15,
         "cache_read": 0.3
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -6081,12 +6083,12 @@
         "reasoning": false,
         "streaming": true,
         "context_tokens": 131072,
+        "output_tokens": 16384,
         "temperature": true
       },
       "cost": {
-        "input": 0.04,
-        "output": 0.05,
-        "cache_read": 0.02
+        "input": 0.05,
+        "output": 0.1
       },
       "verification": {
         "state": "catalog",
@@ -6360,31 +6362,6 @@
       }
     },
     {
-      "id": "inclusionai/ling-3.0-flash",
-      "name": "inclusionAI: Ling 3.0 Flash",
-      "provider": "openrouter",
-      "description": "*Ling-3.0-flash* is a *124B-parameter Mixture-of-Experts (MoE) model*, with approximately *5.1B parameters activated…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 262144,
-        "output_tokens": 32768,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.021,
-        "output": 0.063,
-        "cache_read": 0.0042
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "inclusionai/ling-3.1-flash",
       "name": "inclusionAI: Ling 3.1 Flash",
       "provider": "openrouter",
@@ -6549,8 +6526,8 @@
         "temperature": false
       },
       "cost": {
-        "input": 3.2,
-        "output": 17.6
+        "input": 4,
+        "output": 22
       },
       "verification": {
         "state": "catalog",
@@ -7726,9 +7703,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.2298,
-        "output": 8.991,
-        "cache_read": 0.17205
+        "input": 0.3,
+        "output": 8,
+        "cache_read": 0.15
       },
       "verification": {
         "state": "catalog",
@@ -7848,54 +7825,6 @@
       "cost": {
         "input": 0.6,
         "output": 2.4,
-        "cache_read": 0.012
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "nousresearch/hermes-4-405b",
-      "name": "Nous: Hermes 4 405B",
-      "provider": "openrouter",
-      "description": "Hermes 4 is a large-scale reasoning model built on Meta-Llama-3.1-405B and released by Nous Research. It introduces a…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": false,
-        "vision": false,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 131072,
-        "temperature": true
-      },
-      "cost": {
-        "input": 1,
-        "output": 3,
-        "cache_read": 0.2
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "nvidia/nemotron-3-nano-30b-a3b",
-      "name": "NVIDIA: Nemotron 3 Nano 30B A3B",
-      "provider": "openrouter",
-      "description": "NVIDIA Nemotron 3 Nano 30B A3B is a small language MoE model with highest compute efficiency and accuracy for…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": false,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 262144,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.06,
-        "output": 0.24,
         "cache_read": 0.012
       },
       "verification": {
@@ -8913,10 +8842,10 @@
         "temperature": false
       },
       "cost": {
-        "input": 5,
-        "output": 30,
-        "cache_read": 0.5,
-        "cache_write": 6.25
+        "input": 5.5,
+        "output": 33,
+        "cache_read": 0.55,
+        "cache_write": 6.875
       },
       "verification": {
         "state": "catalog",
@@ -9729,6 +9658,29 @@
       }
     },
     {
+      "id": "particle-ai/particle-1:free",
+      "name": "Particle AI: Particle-1 (free)",
+      "provider": "openrouter",
+      "description": "Particle-1 is a token-efficient agentic coding model from Particle AI, post-trained on DeepSeek V4.1 Flash. It is…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0,
+        "output": 0
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "perceptron/perceptron-mk1",
       "name": "Perceptron: Perceptron Mk1",
       "provider": "openrouter",
@@ -10325,12 +10277,12 @@
         "reasoning": false,
         "streaming": true,
         "context_tokens": 262144,
+        "output_tokens": 16384,
         "temperature": true
       },
       "cost": {
-        "input": 0.1,
-        "output": 1.1,
-        "cache_read": 0.07
+        "input": 0.09,
+        "output": 1.1
       },
       "verification": {
         "state": "catalog",
@@ -10493,13 +10445,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 262144,
-        "output_tokens": 131072,
+        "output_tokens": 81920,
         "temperature": true
       },
       "cost": {
-        "input": 0.065,
-        "output": 0.75,
-        "cache_read": 0.0325
+        "input": 0.14,
+        "output": 1,
+        "cache_read": 0.05
       },
       "verification": {
         "state": "catalog",
@@ -10851,6 +10803,7 @@
         "output": 6,
         "cache_read": 0.25
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -10892,7 +10845,6 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 262144,
-        "output_tokens": 65536,
         "temperature": true
       },
       "cost": {
@@ -11442,8 +11394,8 @@
       }
     },
     {
-      "id": "scaledown/toolcall-fast:free",
-      "name": "ScaleDown: Toolcall Fast (free)",
+      "id": "scaledown/toolcall-fast",
+      "name": "ScaleDown: Toolcall Fast",
       "provider": "openrouter",
       "description": "Toolcall-Fast is the same Constrained Decoding Model (CDM) as ScaleDown Toolcall, with input capped at 100k tokens so…",
       "capabilities": {
@@ -11456,7 +11408,7 @@
         "temperature": false
       },
       "cost": {
-        "input": 0,
+        "input": 0.04,
         "output": 0
       },
       "verification": {
@@ -11670,13 +11622,37 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.035,
+        "output": 0.1405,
+        "cache_read": 0.0015
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "tencent/hy4.1-flash",
+      "name": "Tencent: Hy4.1 flash",
+      "provider": "openrouter",
+      "description": "Hy4.1 flash is an open-weight multimodal reasoning model from Tencent, with 12B active parameters, roughly a quarter…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
         "output_tokens": 65536,
         "temperature": true
       },
       "cost": {
-        "input": 0.07,
-        "output": 0.281,
-        "cache_read": 0.003
+        "input": 0.035,
+        "output": 0.1405,
+        "cache_read": 0.0015
       },
       "verification": {
         "state": "catalog",
@@ -12555,9 +12531,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.11,
-        "output": 0.6,
-        "cache_read": 0.02
+        "input": 0.075,
+        "output": 0.25,
+        "cache_read": 0.015
       },
       "verification": {
         "state": "catalog",
