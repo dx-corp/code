@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -163,16 +163,20 @@ try {
 		else if (!within(maestroRoot, pkg.manifest_path)) external.push(pkg.manifest_path);
 		for (const dependency of pkg.dependencies) {
 			if (!dependency.path) continue;
+			// Rust's external/ links point back to sibling workspaces. Resolve
+			// them before checking the build context or asking Cargo to load
+			// a manifest whose own paths are relative to that workspace.
+			const dependencyRoot = realpathSync(dependency.path);
 			if (
-				!within(maestroRoot, dependency.path) && !within(rustRoot, dependency.path)
-				&& !within(platformRoot, dependency.path)
+				!within(maestroRoot, dependencyRoot) && !within(rustRoot, dependencyRoot)
+				&& !within(platformRoot, dependencyRoot)
 			) {
 				throw new Error(`Unsupported external Docker dependency: ${dependency.path}`);
 			}
-			if (within(rustRoot, pkg.manifest_path) && within(maestroRoot, dependency.path)) {
-				rustToMaestro.add(dependency.path);
+			if (within(rustRoot, pkg.manifest_path) && within(maestroRoot, dependencyRoot)) {
+				rustToMaestro.add(dependencyRoot);
 			}
-			const manifest = resolve(dependency.path, "Cargo.toml");
+			const manifest = join(dependencyRoot, "Cargo.toml");
 			if (!packages.has(manifest)) loadPackages(manifest);
 			const target = packages.get(manifest);
 			if (!target) throw new Error(`Cargo omitted local dependency ${manifest}`);
