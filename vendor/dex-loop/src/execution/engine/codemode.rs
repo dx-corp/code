@@ -21,7 +21,7 @@ use super::*;
 use crate::{Output, ThreadId};
 
 /// The whole script reference: every helper, scratch state, models, images
-/// and schema paging. Dex declares [`run_summary`] on every step and keeps
+/// and schema paging. Dex declares `run_summary` on every step and keeps
 /// this behind a describe lookup of the tool by name, as `dex.read` does.
 pub const RUN_REFERENCE: &str = agent_codemode::DESCRIPTION;
 

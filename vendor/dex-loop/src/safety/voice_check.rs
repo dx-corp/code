@@ -63,7 +63,7 @@ pub enum Defect {
     /// with how many more there are.
     ManyAtOnce,
     /// An alert longer than three sentences, not counting one closing offer
-    /// line ("I'd <action> for <named records>. Want me to?").
+    /// line (`I'd <action> for <named records>. Want me to?`).
     LongAlert,
     /// A URL shown as itself: a link with no label, or a URL left in the
     /// prose, instead of the record's name with the link on it.
