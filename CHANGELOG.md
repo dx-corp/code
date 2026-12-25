@@ -51,6 +51,38 @@ versioning when releases are cut.
   and keep scheduled public runs inert so public publishing stays downstream of
   the internal source-of-truth release.
 
+## [0.10.121] - 2026-12-25
+
+### Added
+
+- Load SOC 2 procedure library server-side (#35125). <!-- maestro-release-note:5213e6026b71 -->
+
+### Changed
+
+- Give outside crates one path in every CI slot (#35466). <!-- maestro-release-note:1581e5fec40f -->
+- Refresh bundled model catalog (#35478). <!-- maestro-release-note:f76066f668c0 -->
+- Finish the resumed turn before shutting down after compaction (#35320). <!-- maestro-release-note:fd132c77fef6 -->
+- Include library usage in the nested chart proposal (#35158). <!-- maestro-release-note:08e08ad3f5cc -->
+- Bump @types/react in /apps/alexandria (#35116). <!-- maestro-release-note:e53fea10ef00 -->
+- Bump hono in /products/maestro/desktop (#35027). <!-- maestro-release-note:ec63080961f9 -->
+- Bump axios in /products/maestro/desktop (#35025). <!-- maestro-release-note:d9a53aa849ff -->
+- Refresh bundled model catalog (#34934). <!-- maestro-release-note:0034aec3e32b -->
+- Refresh bundled model catalog (#34923). <!-- maestro-release-note:def0c5e4b3df -->
+- Refresh bundled model catalog (#34919). <!-- maestro-release-note:cfc2408d29e3 -->
+
+### Fixed
+
+- Resolve external workspace links before Docker checks (#35597). <!-- maestro-release-note:adefade77b3c -->
+- Retry a lost cursor reply on terminal resize (#35309). <!-- maestro-release-note:23471cc8f129 -->
+- Sync desktop bridge React types in the pnpm lockfile (#35185). <!-- maestro-release-note:ee2c0fb8bde3 -->
+- Hide page reads in self-started turns (#35144). <!-- maestro-release-note:8d75f488b3ed -->
+- Make the script engine's own tests compile again (#35134). <!-- maestro-release-note:41550174dbb2 -->
+- Upgrade rquickjs to 0.15.0 for RUSTSEC-2026-0709 (#34983). <!-- maestro-release-note:f957b827f02e -->
+- Format the native workspace without walking external path dependencies (#34962). <!-- maestro-release-note:6d9757b05eec -->
+- Read the sign-in baseline before prompting for a refresh (#34947). <!-- maestro-release-note:7fe21f035445 -->
+- Apply January Flash prices only from their effective date (#34921). <!-- maestro-release-note:5fc3163971c8 -->
+- Unblock the Claude 5.6 catalog refresh (#34909). <!-- maestro-release-note:4371e9cdeacd -->
+
 ## [0.10.120] - 2026-12-21
 
 ### Changed
