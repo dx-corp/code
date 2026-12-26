@@ -1,5 +1,5 @@
 {
-  "generated_at": 1798183405,
+  "generated_at": 1798269730,
   "source": "https://models.dev/api.json+https://openrouter.ai/api/v1/models",
   "vendor_corrections": [
     {
@@ -5169,13 +5169,12 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
-        "output_tokens": 393216,
         "temperature": true
       },
       "cost": {
-        "input": 0.098,
-        "output": 0.294,
-        "cache_read": 0.0029
+        "input": 0.045,
+        "output": 0.25,
+        "cache_read": 0.0025
       },
       "verification": {
         "state": "catalog",
@@ -5790,7 +5789,7 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
-        "output_tokens": 32768,
+        "output_tokens": 65536,
         "temperature": true
       },
       "cost": {
@@ -6111,9 +6110,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.075,
-        "output": 0.225,
-        "cache_read": 0.0375
+        "input": 0.05625,
+        "output": 0.16875,
+        "cache_read": 0.028125
       },
       "verification": {
         "state": "catalog",
@@ -6185,7 +6184,7 @@
       },
       "cost": {
         "input": 0.069,
-        "output": 0.115,
+        "output": 0.116,
         "cache_read": 0.034
       },
       "verification": {
@@ -6988,6 +6987,7 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
+        "output_tokens": 262144,
         "temperature": true
       },
       "cost": {
@@ -7732,6 +7732,30 @@
         "input": 4,
         "output": 20,
         "cache_read": 0.4
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "moonshotai/kimi-k3.2-flash",
+      "name": "MoonshotAI: Kimi K3.2 Flash",
+      "provider": "openrouter",
+      "description": "Kimi K3.2 Flash is a fast, cost-efficient multimodal reasoning model from Moonshot AI, and the first Flash tier in the…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.3,
+        "output": 1.2,
+        "cache_read": 0.006
       },
       "verification": {
         "state": "catalog",
@@ -10472,13 +10496,12 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 262144,
-        "output_tokens": 81920,
         "temperature": true
       },
       "cost": {
-        "input": 0.45,
-        "output": 3,
-        "cache_read": 0.22
+        "input": 0.5,
+        "output": 3.6,
+        "cache_read": 0.3
       },
       "verification": {
         "state": "catalog",
@@ -10576,6 +10599,7 @@
       "cost": {
         "input": 0.3,
         "output": 1.8,
+        "cache_read": 0.03,
         "cache_write": 0.375
       },
       "verification": {
@@ -10676,6 +10700,7 @@
       "cost": {
         "input": 0.1875,
         "output": 1.125,
+        "cache_read": 0.01875,
         "cache_write": 0.234375
       },
       "verification": {
@@ -10701,6 +10726,7 @@
       "cost": {
         "input": 0.325,
         "output": 1.95,
+        "cache_read": 0.0325,
         "cache_write": 0.40625
       },
       "verification": {
@@ -10720,7 +10746,7 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1000000,
-        "output_tokens": 65536,
+        "output_tokens": 131072,
         "temperature": true
       },
       "cost": {
@@ -11655,6 +11681,31 @@
         "input": 0.035,
         "output": 0.1405,
         "cache_read": 0.0015
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "tencent/hy4.1-flash:tee",
+      "name": "Tencent: Hy4.1 flash (TEE)",
+      "provider": "openrouter",
+      "description": "Hy4.1 flash is an open-weight multimodal reasoning model from Tencent, with 12B active parameters, roughly a quarter…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.15,
+        "output": 0.6,
+        "cache_read": 0.015
       },
       "verification": {
         "state": "catalog",
