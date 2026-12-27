@@ -1,5 +1,5 @@
 {
-  "generated_at": 1798269730,
+  "generated_at": 1798356281,
   "source": "https://models.dev/api.json+https://openrouter.ai/api/v1/models",
   "vendor_corrections": [
     {
@@ -3342,31 +3342,6 @@
       }
     },
     {
-      "id": "~moonshotai/kimi-latest:tee",
-      "name": "MoonshotAI: Kimi Latest (TEE)",
-      "provider": "openrouter",
-      "description": "This model always redirects to the latest model in the Kimi family.",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 65535,
-        "temperature": true
-      },
-      "cost": {
-        "input": 2.3,
-        "output": 12,
-        "cache_read": 0.17411
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "~moonshotai/kimi-pro-latest",
       "name": "MoonshotAI: Kimi Pro Latest",
       "provider": "openrouter",
@@ -3402,12 +3377,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
-        "temperature": false
+        "output_tokens": 65535,
+        "temperature": true
       },
       "cost": {
-        "input": 4,
-        "output": 20,
-        "cache_read": 0.4
+        "input": 2.7,
+        "output": 13.5,
+        "cache_read": 0.27
       },
       "verification": {
         "state": "catalog",
@@ -3898,9 +3874,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.85,
-        "output": 2.65,
-        "cache_read": 0.028475
+        "input": 1.6,
+        "output": 5.05,
+        "cache_read": 0.0544
       },
       "verification": {
         "state": "catalog",
@@ -5007,6 +4983,31 @@
       }
     },
     {
+      "id": "deepseek/deepseek-v3.2:tee",
+      "name": "DeepSeek: DeepSeek V3.2 (TEE)",
+      "provider": "openrouter",
+      "description": "DeepSeek-V3.2 is a large language model designed to harmonize high computational efficiency with strong reasoning and…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": false,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 163840,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "cost": {
+        "input": 1.42,
+        "output": 4.7,
+        "cache_read": 0.2982
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "deepseek/deepseek-v4-flash",
       "name": "DeepSeek: DeepSeek V4 Flash 0423",
       "provider": "openrouter",
@@ -5148,9 +5149,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.13,
-        "output": 0.59,
-        "cache_read": 0.002
+        "input": 0.05,
+        "output": 0.24,
+        "cache_read": 0.018
       },
       "verification": {
         "state": "catalog",
@@ -5172,9 +5173,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.045,
-        "output": 0.25,
-        "cache_read": 0.0025
+        "input": 0.04,
+        "output": 0.3,
+        "cache_read": 0.0111
       },
       "verification": {
         "state": "catalog",
@@ -5193,13 +5194,12 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
-        "output_tokens": 65536,
-        "temperature": true
+        "temperature": false
       },
       "cost": {
-        "input": 0.21,
-        "output": 1.1,
-        "cache_read": 0.0021
+        "input": 0.3,
+        "output": 1.2,
+        "cache_read": 0.006
       },
       "verification": {
         "state": "catalog",
@@ -6058,12 +6058,12 @@
         "reasoning": false,
         "streaming": true,
         "context_tokens": 131072,
-        "output_tokens": 16384,
         "temperature": true
       },
       "cost": {
         "input": 0.08,
-        "output": 0.16
+        "output": 0.45,
+        "cache_read": 0.04
       },
       "verification": {
         "state": "catalog",
@@ -6183,9 +6183,8 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.069,
-        "output": 0.116,
-        "cache_read": 0.034
+        "input": 0.2,
+        "output": 0.4
       },
       "verification": {
         "state": "catalog",
@@ -6228,12 +6227,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 262144,
+        "output_tokens": 65536,
         "temperature": true
       },
       "cost": {
-        "input": 0.096,
-        "output": 0.296,
-        "cache_read": 0.05664
+        "input": 0.095,
+        "output": 0.29,
+        "cache_read": 0.05605
       },
       "verification": {
         "state": "catalog",
@@ -6863,12 +6863,38 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.29,
+        "output": 1.2,
+        "cache_read": 0.039
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "meta/muse-glimmer-1.5:tee",
+      "name": "Meta: Muse Glimmer 1.5 (TEE)",
+      "provider": "openrouter",
+      "description": "Muse Glimmer 1.5 is a 30B dense, open-weight multimodal model from Meta Superintelligence Labs, built for agentic and…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 1048576,
+        "output_tokens": 65536,
         "temperature": true
       },
       "cost": {
         "input": 0.3,
         "output": 1.2,
-        "cache_read": 0.04
+        "cache_read": 0.039
       },
       "verification": {
         "state": "catalog",
@@ -7339,8 +7365,7 @@
       },
       "cost": {
         "input": 0.5,
-        "output": 1.5,
-        "cache_read": 0.05
+        "output": 1.5
       },
       "verification": {
         "state": "catalog",
@@ -7414,6 +7439,31 @@
       "cost": {
         "input": 0.029,
         "output": 0.03
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "mistralai/mistral-nemo:tee",
+      "name": "Mistral: Mistral Nemo (TEE)",
+      "provider": "openrouter",
+      "description": "A 12B parameter model with a 128k token context length built by Mistral in collaboration with NVIDIA. The model is…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": false,
+        "reasoning": false,
+        "streaming": true,
+        "context_tokens": 131072,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.03,
+        "output": 0.03,
+        "cache_read": 0.015
       },
       "verification": {
         "state": "catalog",
@@ -7666,31 +7716,6 @@
       }
     },
     {
-      "id": "moonshotai/kimi-k3:tee",
-      "name": "MoonshotAI: Kimi K3 (TEE)",
-      "provider": "openrouter",
-      "description": "Kimi K3 is a 2.8T parameter open-weight multimodal reasoning model from Moonshot AI. It is suited for complex coding,…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 65535,
-        "temperature": true
-      },
-      "cost": {
-        "input": 2.3,
-        "output": 12,
-        "cache_read": 0.17411
-      },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "moonshotai/kimi-k3.1-pro",
       "name": "MoonshotAI: Kimi K3.1 Pro",
       "provider": "openrouter",
@@ -7726,12 +7751,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
-        "temperature": false
+        "output_tokens": 65535,
+        "temperature": true
       },
       "cost": {
-        "input": 4,
-        "output": 20,
-        "cache_read": 0.4
+        "input": 2.7,
+        "output": 13.5,
+        "cache_read": 0.27
       },
       "verification": {
         "state": "catalog",
@@ -9471,6 +9497,31 @@
       }
     },
     {
+      "id": "openai/gpt-oss-120b:tee",
+      "name": "OpenAI: gpt-oss-120b (TEE)",
+      "provider": "openrouter",
+      "description": "gpt-oss-120b is an open-weight, 117B-parameter Mixture-of-Experts (MoE) language model from OpenAI designed for…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": false,
+        "reasoning": true,
+        "streaming": true,
+        "context_tokens": 131072,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.12,
+        "output": 0.5,
+        "cache_read": 0.042
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "openai/gpt-oss-20b",
       "name": "OpenAI: gpt-oss-20b",
       "provider": "openrouter",
@@ -10160,9 +10211,33 @@
         "temperature": true
       },
       "cost": {
+        "input": 0.09,
+        "output": 0.3
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "qwen/qwen3-30b-a3b-instruct-2507:tee",
+      "name": "Qwen: Qwen3 30B A3B Instruct 2507 (TEE)",
+      "provider": "openrouter",
+      "description": "Qwen3-30B-A3B-Instruct-2507 is a 30.5B-parameter mixture-of-experts language model from Qwen, with 3.3B active…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": false,
+        "reasoning": false,
+        "streaming": true,
+        "context_tokens": 262144,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "cost": {
         "input": 0.1,
-        "output": 0.3,
-        "cache_read": 0.1
+        "output": 0.32,
+        "cache_read": 0.05
       },
       "verification": {
         "state": "catalog",
@@ -10292,6 +10367,31 @@
       }
     },
     {
+      "id": "qwen/qwen3-coder-next:tee",
+      "name": "Qwen: Qwen3 Coder Next (TEE)",
+      "provider": "openrouter",
+      "description": "Qwen3-Coder-Next is an open-weight causal language model optimized for coding agents and local development workflows.…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": false,
+        "reasoning": false,
+        "streaming": true,
+        "context_tokens": 262144,
+        "output_tokens": 65536,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.11,
+        "output": 0.8,
+        "cache_read": 0.0495
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
       "id": "qwen/qwen3-next-80b-a3b-instruct",
       "name": "Qwen: Qwen3 Next 80B A3B Instruct",
       "provider": "openrouter",
@@ -10357,6 +10457,31 @@
       "cost": {
         "input": 0.15,
         "output": 0.6
+      },
+      "verification": {
+        "state": "catalog",
+        "source": "openrouter"
+      }
+    },
+    {
+      "id": "qwen/qwen3-vl-30b-a3b-instruct:tee",
+      "name": "Qwen: Qwen3 VL 30B A3B Instruct (TEE)",
+      "provider": "openrouter",
+      "description": "Qwen3-VL-30B-A3B-Instruct is a multimodal model that unifies strong text generation with visual understanding for…",
+      "capabilities": {
+        "protocol": "openai-chat",
+        "tools": true,
+        "vision": true,
+        "reasoning": false,
+        "streaming": true,
+        "context_tokens": 262144,
+        "output_tokens": 16384,
+        "temperature": true
+      },
+      "cost": {
+        "input": 0.17,
+        "output": 0.65,
+        "cache_read": 0.085
       },
       "verification": {
         "state": "catalog",
@@ -10852,9 +10977,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.06,
-        "output": 1.96,
-        "cache_read": 0.059
+        "input": 0.04,
+        "output": 2.3,
+        "cache_read": 0.02
       },
       "verification": {
         "state": "catalog",
@@ -11703,9 +11828,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.15,
-        "output": 0.6,
-        "cache_read": 0.015
+        "input": 0.6,
+        "output": 2.4,
+        "cache_read": 0.06
       },
       "verification": {
         "state": "catalog",
@@ -12454,13 +12579,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 204800,
-        "output_tokens": 128000,
+        "output_tokens": 65535,
         "temperature": true
       },
       "cost": {
-        "input": 0.966,
-        "output": 3.036,
-        "cache_read": 0.1794
+        "input": 1.95,
+        "output": 6.2,
+        "cache_read": 0.312
       },
       "verification": {
         "state": "catalog",
@@ -12483,9 +12608,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 1.25,
-        "output": 4,
-        "cache_read": 0.2
+        "input": 1.95,
+        "output": 6.2,
+        "cache_read": 0.312
       },
       "verification": {
         "state": "catalog",
