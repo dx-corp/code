@@ -153,6 +153,18 @@ const TEST_IDENTITY_ACTIVE_BODY: &str = r#"{"active":true,"subject":"user-test",
 fn test_identity_introspect_response(request: &str) -> (u16, &'static str) {
     let first_line = request.lines().next().unwrap_or_default();
     let method_path = first_line.to_ascii_lowercase();
+    if method_path.starts_with("post ") && method_path.contains("/v1/tokens/refresh") {
+        if request.contains(r#""refresh_token":"rotated-refresh-token""#) {
+            return (
+                200,
+                r#"{"access_token":"desktop-rotated-token","refresh_token":"rotated-refresh-token","expires_in":3600,"organization_id":"org-test","workspace_id":"workspace-test","scope":"llm_gateway:invoke console:read console:write"}"#,
+            );
+        }
+        return (
+            200,
+            r#"{"access_token":"desktop-refreshed-token","refresh_token":"refresh-token","expires_in":3600,"organization_id":"org-test","workspace_id":"workspace-test","scope":"llm_gateway:invoke console:read console:write"}"#,
+        );
+    }
     if !method_path.starts_with("post ") || !method_path.contains("/v1/tokens/introspect") {
         return (404, r#"{"active":false}"#);
     }
@@ -173,6 +185,14 @@ fn test_identity_introspect_response(request: &str) -> (u16, &'static str) {
         Some("desktop-hosted-token") => (
             200,
             r#"{"active":true,"subject":"user-test","token_type":"access","organization_id":"org-test","workspace_id":"workspace-test","scopes":["llm_gateway:invoke","console:read","console:write"]}"#,
+        ),
+        Some("desktop-refreshed-token" | "desktop-rotated-token") => (
+            200,
+            r#"{"active":true,"subject":"user-test","token_type":"access","organization_id":"org-test","workspace_id":"workspace-test","scopes":["llm_gateway:invoke","console:read","console:write"]}"#,
+        ),
+        Some("desktop-other-user-token") => (
+            200,
+            r#"{"active":true,"subject":"user-other","token_type":"access","organization_id":"org-test","workspace_id":"workspace-test","scopes":["llm_gateway:invoke","console:read","console:write"]}"#,
         ),
         Some("desktop-readonly-token") => (
             200,
@@ -477,6 +497,43 @@ pub fn verified_current_identity_session() -> Result<PlatformSession> {
         crate::init_cli::load_current_evalops_snapshot()?
     };
     verify_live_identity_session(snapshot.as_ref(), &env)
+}
+
+/// Re-verify the current credential backing one already pinned human Identity
+/// session and require the signed principal and tenant to remain the same.
+/// Stored OAuth credentials keep their own Identity authority and may be
+/// refreshed, but a refreshed token is adopted only after live verification of
+/// the exact same principal, organization, and workspace. Expiry or revocation
+/// without a refreshable same-principal credential fails closed until the
+/// person explicitly reconnects the bridge.
+pub(crate) fn verified_identity_session_matches(
+    expected: &PlatformSession,
+) -> Result<PlatformSession> {
+    crate::safety::require_vendor_network()?;
+    // A bridge can outlive another Maestro process that refreshes, replaces,
+    // or removes the same login. Each authority recheck must read the current
+    // credential store rather than a snapshot cached in this process.
+    crate::init_cli::invalidate_evalops_credentials_cache();
+    let verified =
+        if let Some(refreshed) = refreshed_identity_session_for_capture(&expected.access_token)? {
+            refreshed
+        } else {
+            let env = std::env::vars().collect::<HashMap<String, String>>();
+            if platform_session_from(None, &env).is_some() {
+                verify_live_identity_session(None, &env)?
+            } else {
+                let snapshot =
+                    crate::init_cli::load_evalops_snapshot()?.context(IDENTITY_REQUIRED_MESSAGE)?;
+                verify_live_identity_session(Some(&snapshot), &env)?
+            }
+        };
+    anyhow::ensure!(
+        verified.organization_id == expected.organization_id
+            && verified.workspace_id == expected.workspace_id
+            && verified.user_id == expected.user_id,
+        "verified Identity principal or tenant differs from the pinned bridge session"
+    );
+    Ok(verified)
 }
 
 /// Verify a desktop-held access token without reading or replacing the CLI
@@ -1149,6 +1206,38 @@ pub fn setup_next_commands(
         ));
     }
     commands
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::test_identity_base_url;
+
+    pub(crate) fn write_test_identity_credentials(
+        home: &std::path::Path,
+        access_token: &str,
+    ) -> serde_json::Value {
+        let credentials = serde_json::json!({
+            "evalops": {
+                "type": "oauth",
+                "refresh": "refresh-token",
+                "access": access_token,
+                "expires": chrono::Utc::now().timestamp_millis() + 3_600_000,
+                "metadata": {
+                    "organizationId": "org-test",
+                    "workspaceId": "workspace-test",
+                    "userId": "user-test",
+                    "identityBaseUrl": test_identity_base_url()
+                }
+            }
+        });
+        std::fs::write(
+            home.join("oauth.json"),
+            serde_json::to_vec(&credentials).unwrap(),
+        )
+        .unwrap();
+        crate::init_cli::invalidate_evalops_credentials_cache();
+        credentials
+    }
 }
 
 #[cfg(test)]
@@ -1992,10 +2081,103 @@ mod tests {
         );
     }
 
+    struct CredentialCacheReset;
+
+    impl Drop for CredentialCacheReset {
+        fn drop(&mut self) {
+            crate::init_cli::invalidate_evalops_credentials_cache();
+        }
+    }
+
+    #[test]
+    fn pinned_identity_recheck_uses_the_stored_identity_authority() {
+        let _guard = crate::config::test_process_env_lock();
+        let _cache_reset = CredentialCacheReset;
+        let _restore = EnvRestore::capture(&[
+            "MAESTRO_HOME",
+            "MAESTRO_OAUTH_STORAGE_MODE",
+            ACCESS_TOKEN_ENV,
+            ACCESS_TOKEN_FILE_ENV,
+            ORG_ID_ENV,
+            WORKSPACE_ID_ENV,
+            "MAESTRO_IDENTITY_URL",
+            "EVALOPS_IDENTITY_URL",
+            crate::init_cli::TEST_IDENTITY_AUTHORITY_ENV,
+        ]);
+        let maestro_home = tempfile::tempdir().expect("maestro home");
+        std::env::set_var("MAESTRO_HOME", maestro_home.path());
+        std::env::set_var("MAESTRO_OAUTH_STORAGE_MODE", "file");
+        std::env::set_var(crate::init_cli::TEST_IDENTITY_AUTHORITY_ENV, "1");
+        for name in [
+            ACCESS_TOKEN_ENV,
+            ACCESS_TOKEN_FILE_ENV,
+            ORG_ID_ENV,
+            WORKSPACE_ID_ENV,
+            "MAESTRO_IDENTITY_URL",
+            "EVALOPS_IDENTITY_URL",
+        ] {
+            std::env::remove_var(name);
+        }
+        let credentials = test_support::write_test_identity_credentials(
+            maestro_home.path(),
+            "desktop-hosted-token",
+        );
+
+        let session = verified_current_identity_session().expect("stored session");
+        assert_eq!(session.user_id.as_deref(), Some("user-test"));
+        let repinned = verified_identity_session_matches(&session).expect("pinned session");
+        assert_eq!(repinned.user_id, session.user_id);
+
+        let mut externally_rotated = credentials.clone();
+        externally_rotated["evalops"]["access"] = serde_json::json!("externally-rotated-access");
+        externally_rotated["evalops"]["refresh"] = serde_json::json!("rotated-refresh-token");
+        externally_rotated["evalops"]["expires"] =
+            serde_json::json!(chrono::Utc::now().timestamp_millis() - 1_000);
+        std::fs::write(
+            maestro_home.path().join("oauth.json"),
+            serde_json::to_vec(&externally_rotated).unwrap(),
+        )
+        .unwrap();
+        let rotated = verified_identity_session_matches(&session)
+            .expect("externally rotated credential must be re-read");
+        assert_eq!(rotated.access_token, "desktop-rotated-token");
+        assert_eq!(rotated.user_id, session.user_id);
+
+        let mut expired = credentials.clone();
+        expired["evalops"]["expires"] =
+            serde_json::json!(chrono::Utc::now().timestamp_millis() - 1_000);
+        std::fs::write(
+            maestro_home.path().join("oauth.json"),
+            serde_json::to_vec(&expired).unwrap(),
+        )
+        .unwrap();
+        crate::init_cli::invalidate_evalops_credentials_cache();
+        let refreshed = verified_identity_session_matches(&session).expect("refreshed session");
+        assert_eq!(refreshed.access_token, "desktop-refreshed-token");
+        assert_eq!(refreshed.user_id, session.user_id);
+
+        let mut other_user = credentials.clone();
+        other_user["evalops"]["access"] = serde_json::json!("desktop-other-user-token");
+        other_user["evalops"]["metadata"]["userId"] = serde_json::json!("user-other");
+        std::fs::write(
+            maestro_home.path().join("oauth.json"),
+            serde_json::to_vec(&other_user).unwrap(),
+        )
+        .unwrap();
+        crate::init_cli::invalidate_evalops_credentials_cache();
+        assert!(
+            verified_identity_session_matches(&session).is_err(),
+            "a same-tenant credential for another subject must not replace the pinned principal"
+        );
+    }
+
     #[test]
     fn desktop_credential_is_live_verified_and_cannot_select_another_tenant() {
         let _guard = crate::config::test_process_env_lock();
         let _restore = EnvRestore::capture(&[
+            ACCESS_TOKEN_ENV,
+            ORG_ID_ENV,
+            WORKSPACE_ID_ENV,
             "MAESTRO_IDENTITY_URL",
             crate::init_cli::TEST_IDENTITY_AUTHORITY_ENV,
         ]);
@@ -2005,6 +2187,21 @@ mod tests {
             verified_desktop_identity_session("desktop-hosted-token", "org-test", "workspace-test")
                 .expect("matching desktop token");
         assert_eq!(session.user_id.as_deref(), Some("user-test"));
+        std::env::set_var(ACCESS_TOKEN_ENV, &session.access_token);
+        std::env::set_var(ORG_ID_ENV, &session.organization_id);
+        std::env::set_var(
+            WORKSPACE_ID_ENV,
+            session.workspace_id.as_deref().expect("workspace"),
+        );
+        let repinned = verified_identity_session_matches(&session).expect("pinned session");
+        assert_eq!(repinned.organization_id, session.organization_id);
+        assert_eq!(repinned.workspace_id, session.workspace_id);
+        let mut wrong_tenant = session.clone();
+        wrong_tenant.organization_id = "other-org".to_owned();
+        assert!(verified_identity_session_matches(&wrong_tenant).is_err());
+        let mut wrong_subject = session.clone();
+        wrong_subject.user_id = Some("other-user".to_owned());
+        assert!(verified_identity_session_matches(&wrong_subject).is_err());
         assert!(
             verified_desktop_identity_session(
                 "desktop-hosted-token",

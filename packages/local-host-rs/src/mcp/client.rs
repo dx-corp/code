@@ -1188,8 +1188,8 @@ impl McpClient {
         }
     }
 
-    /// Install the organization's MCP policy. Called once at session start
-    /// after the managed setup document is resolved.
+    /// Install the organization's current MCP policy after the managed setup
+    /// document is resolved.
     pub async fn set_managed_policy(&self, policy: Option<ManagedMcpPolicy>) {
         *self.managed_policy.write().await = policy;
     }
@@ -1198,7 +1198,10 @@ impl McpClient {
     ///
     /// The refusal names the policy version so an operator can tell which
     /// revision of the organization's configuration blocked the connection.
-    async fn enforce_managed_policy(&self, config: &McpServerConfig) -> Result<(), McpError> {
+    pub(crate) async fn enforce_managed_policy(
+        &self,
+        config: &McpServerConfig,
+    ) -> Result<(), McpError> {
         let guard = self.managed_policy.read().await;
         let Some(managed) = guard.as_ref() else {
             return Ok(());
@@ -1448,6 +1451,7 @@ impl McpClient {
             Self::resolve_prefixed_tool_with_connections(prefixed_name, &connections)?;
         drop(connections);
         let mut conn = conn.lock().await;
+        self.enforce_managed_policy(&conn.config).await?;
         conn.call_tool(&tool_name, arguments).await
     }
 
@@ -1462,6 +1466,7 @@ impl McpClient {
             Self::resolve_prefixed_tool_with_connections(prefixed_name, &connections)?;
         drop(connections);
         let mut conn = conn.lock().await;
+        self.enforce_managed_policy(&conn.config).await?;
         let result = conn.call_tool(&tool_name, arguments).await?;
         Ok((server_name, tool_name, result))
     }
@@ -1486,6 +1491,7 @@ impl McpClient {
             () = cancel.cancelled() => return Err(McpError::Cancelled),
             conn = conn.lock() => conn,
         };
+        self.enforce_managed_policy(&conn.config).await?;
         let result = conn
             .call_tool_cancellable(&tool_name, arguments, cancel)
             .await?;

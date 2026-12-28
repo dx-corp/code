@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use super::test_support::{protobuf_fixture, protobuf_server, protobuf_server_for};
 use super::*;
 use crate::sandbox_policy::NetworkAction;
 
@@ -743,110 +744,6 @@ fn managed_sandbox_policy_only_restricts_the_native_baseline() {
         ),
         Some(SandboxPolicy::ReadOnly)
     );
-}
-
-fn protobuf_fixture() -> wire::ManagedSetup {
-    wire::ManagedSetup {
-        version: u64::MAX,
-        issued_at: Some(prost_types::Timestamp {
-            seconds: 1_800_000_000,
-            nanos: 123,
-        }),
-        scope: Some(crate::public_protocol::Scope {
-            organization_id: "org-a".into(),
-            workspace_id: "workspace-a".into(),
-        }),
-        rules: vec![wire::ManagedRule {
-            id: "rule".into(),
-            title: "Review".into(),
-            body_markdown: "Read the runbook.".into(),
-            scope: 2,
-        }],
-        skills: vec![wire::ManagedSkillRef {
-            id: "triage".into(),
-            source: "catalog".into(),
-            version: "3".into(),
-            required: true,
-        }],
-        mcp: Some(wire::McpPolicy {
-            mode: 2,
-            servers: vec![wire::McpServerRef {
-                name: "docs".into(),
-                url_pattern: "https://docs.example.com/*".into(),
-                transport: "http".into(),
-            }],
-        }),
-        sandbox_policy_toml: "[network]\ndefault = \"deny\"\n".into(),
-    }
-}
-
-fn protobuf_server(body: Vec<u8>) -> (String, std::thread::JoinHandle<()>) {
-    protobuf_server_for(body, true)
-}
-
-fn protobuf_server_for(
-    body: Vec<u8>,
-    workspace_bound: bool,
-) -> (String, std::thread::JoinHandle<()>) {
-    use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
-    let address = listener.local_addr().expect("address");
-    let task = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().expect("request");
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .expect("timeout");
-        let mut request = Vec::new();
-        let header_end = loop {
-            let mut buffer = [0; 1024];
-            let count = stream.read(&mut buffer).expect("read");
-            assert!(count > 0);
-            request.extend_from_slice(&buffer[..count]);
-            if let Some(end) = request.windows(4).position(|part| part == b"\r\n\r\n") {
-                break end + 4;
-            }
-        };
-        let headers = String::from_utf8_lossy(&request[..header_end]).to_ascii_lowercase();
-        assert!(headers.starts_with("post /deixicpublic.v1.deixicpublicservice/getclientsetup "));
-        assert!(headers.contains("content-type: application/proto\r\n"));
-        assert!(headers.contains("accept: application/proto\r\n"));
-        assert!(headers.contains("authorization: bearer access-token\r\n"));
-        assert!(headers.contains("x-organization-id: org-a\r\n"));
-        if workspace_bound {
-            assert!(headers.contains("x-workspace-id: workspace-a\r\n"));
-        } else {
-            assert!(!headers.contains("x-workspace-id:"));
-        }
-        let length: usize = headers
-            .lines()
-            .find_map(|line| line.strip_prefix("content-length: "))
-            .expect("length")
-            .parse()
-            .expect("number");
-        while request.len() < header_end + length {
-            let mut buffer = [0; 1024];
-            let count = stream.read(&mut buffer).expect("body");
-            assert!(count > 0);
-            request.extend_from_slice(&buffer[..count]);
-        }
-        let expected: &[u8] = if workspace_bound {
-            b"\x0a\x14\x0a\x05org-a\x12\x0bworkspace-a"
-        } else {
-            b"\x0a\x07\x0a\x05org-a"
-        };
-        assert_eq!(&request[header_end..], expected);
-        // Decode the actual bytes crossing the HTTP boundary, not the request builder.
-        let decoded =
-            wire::GetManagedSetupRequest::decode(&request[header_end..]).expect("protobuf request");
-        assert_eq!(decoded.scope.as_ref().unwrap().organization_id, "org-a");
-        assert_eq!(
-            decoded.scope.as_ref().unwrap().workspace_id,
-            if workspace_bound { "workspace-a" } else { "" }
-        );
-        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/proto\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).expect("headers");
-        stream.write_all(&body).expect("response");
-    });
-    (format!("http://{address}"), task)
 }
 
 #[test]
