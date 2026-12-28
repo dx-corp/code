@@ -1206,14 +1206,10 @@ impl App {
         initial_prompt: Option<String>,
         model_override: Option<String>,
     ) -> Result<Self> {
-        let (mut terminal, mut capabilities) =
-            terminal::init().context("Failed to initialize terminal")?;
-        let mut terminal_events =
-            if uncurses_input_enabled(std::env::var_os("MAESTRO_UNCURSES_INPUT").as_deref()) {
-                TerminalEventReader::open().ok()
-            } else {
-                None
-            };
+        let (mut terminal, mut capabilities, mut terminal_events) = terminal::init_with_events(
+            uncurses_input_enabled(std::env::var_os("MAESTRO_UNCURSES_INPUT").as_deref()),
+        )
+        .context("Failed to initialize terminal")?;
         let startup = match startup::prepare_with_composer(
             &mut terminal,
             &mut capabilities,
@@ -2910,7 +2906,10 @@ Always use tools when they would be helpful. Be concise and direct in your respo
         if self.update_viewport_capabilities(height) {
             // Height is fixed at construction. For width-only changes
             // ratatui resizes automatically on the next draw.
-            self.terminal = terminal::recreate_with_viewport(self.capabilities.viewport_height)?;
+            self.terminal = terminal::recreate_with_viewport(
+                &self.terminal,
+                self.capabilities.viewport_height,
+            )?;
         }
         Ok(())
     }

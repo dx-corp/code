@@ -402,7 +402,7 @@ fn render_startup_shell(
     let size = terminal.size()?;
     let (top, height) = terminal::calculate_viewport(size.height);
     if capabilities.viewport_top != top || capabilities.viewport_height != height {
-        *terminal = terminal::recreate_with_viewport(height)?;
+        *terminal = terminal::recreate_with_viewport(terminal, height)?;
         capabilities.viewport_top = top;
         capabilities.viewport_height = height;
     }
