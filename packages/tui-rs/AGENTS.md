@@ -6,8 +6,7 @@ This document provides context for AI agents working on the Rust TUI codebase.
 
 Run from `products/maestro` in Mono. Follow the root
 [Rust build instructions](../../../../docs/development.md#rust-builds-for-agents):
-agents compile and test on dev-desktop through cargo-slot and select affected
-packages. Cargo uses the configured workspace target directory.
+select the affected packages. Cargo uses the configured workspace target directory.
 
 ```bash
 cargo build --locked --release -p maestro-tui --bin maestro-tui
