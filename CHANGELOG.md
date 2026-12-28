@@ -51,6 +51,24 @@ versioning when releases are cut.
   and keep scheduled public runs inert so public publishing stays downstream of
   the internal source-of-truth release.
 
+## [0.10.122] - 2026-12-28
+
+### Changed
+
+- Refresh bundled model catalog (#36952). <!-- maestro-release-note:d095cf291ccf -->
+- Allow local Rust builds and tests in existing cloud workspaces (#36926). <!-- maestro-release-note:59b69dd35cb7 -->
+- Give terminal screen waits a limit busy machines can meet (#36893). <!-- maestro-release-note:aa1e211bb8f3 -->
+- Bump vite in /platform/cerebro (#36247). <!-- maestro-release-note:e97695f58a79 -->
+- Refresh bundled model catalog (#36503). <!-- maestro-release-note:bc2928f5d9b4 -->
+- Bump @vitejs/plugin-react in /products/maestro/desktop (#36238). <!-- maestro-release-note:1fe572c0108a -->
+- Refresh bundled model catalog (#35960). <!-- maestro-release-note:28fe90f94ecf -->
+- Refresh bundled model catalog (#35705). <!-- maestro-release-note:d05a22bd7892 -->
+
+### Fixed
+
+- Preserve terminal input during cursor queries (#36903). <!-- maestro-release-note:375d35e340f7 -->
+- Record the zbus advisory and renew five lapsed ones (#36846). <!-- maestro-release-note:4eeeff1503fe -->
+
 ## [0.10.121] - 2026-12-25
 
 ### Added
