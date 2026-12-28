@@ -33,6 +33,9 @@ use portable_pty::{Child, CommandBuilder, MasterPty, PtySize};
 
 /// Generous ceiling for binary startup (first frame + agent init).
 const READY_TIMEOUT: Duration = Duration::from_mins(1);
+/// Ceiling for the screen to show typed text or a local panel. A busy machine
+/// can need seconds to draw it.
+const SCREEN_TIMEOUT: Duration = Duration::from_secs(30);
 /// Ceiling for a single agent turn against the local mock server.
 const TURN_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -1698,9 +1701,9 @@ fn pty_startup_composer_edits_before_managed_setup_finishes() {
     session.wait_for_text("Starting…", Duration::from_secs(5));
     let first_frame = started.elapsed();
     session.send_bytes(b"startup draft survives");
-    session.wait_for_text("startup draft survives", Duration::from_secs(2));
+    session.wait_for_text("startup draft survives", SCREEN_TIMEOUT);
     session.send_bytes(b"\r");
-    session.wait_for_text("press Enter when ready", Duration::from_secs(2));
+    session.wait_for_text("press Enter when ready", SCREEN_TIMEOUT);
     assert_eq!(
         mock.request_count(),
         0,
@@ -1768,16 +1771,16 @@ fn pty_cloud_startup_can_switch_to_discovered_local_model_before_identity() {
         );
         session.wait_for_text("local models available", Duration::from_secs(5));
         session.send_bytes("draft é survives".as_bytes());
-        session.wait_for_text("draft é survives", Duration::from_secs(2));
+        session.wait_for_text("draft é survives", SCREEN_TIMEOUT);
         session.send_bytes(b"\x10"); // configured default Ctrl+P
-        session.wait_for_text("Select Model", Duration::from_secs(2));
+        session.wait_for_text("Select Model", SCREEN_TIMEOUT);
         // A provider search also matches catalog recommendations. Select the
         // exact discovered route so the assertion exercises this mock runtime.
         session.send_bytes(format!("{provider}/gpt-4o").as_bytes());
-        session.wait_for_text(&format!("gpt-4o ({provider})"), Duration::from_secs(2));
+        session.wait_for_text(&format!("gpt-4o ({provider})"), SCREEN_TIMEOUT);
         session.send_bytes(b"\r");
         session.wait_for_text("gpt-4o · Local", Duration::from_secs(5));
-        session.wait_for_text("draft é survives", Duration::from_secs(2));
+        session.wait_for_text("draft é survives", SCREEN_TIMEOUT);
         assert_eq!(
             mock.request_count(),
             0,
@@ -1826,18 +1829,18 @@ fn pty_cloud_without_admission_does_not_initialize_configured_mcp() {
     // wait for its composer rather than a label in the dismissed walkthrough.
     session.wait_for_text("> ", Duration::from_secs(5));
     session.send_bytes("offline draft é stays".as_bytes());
-    session.wait_for_text("offline draft é stays", Duration::from_secs(2));
+    session.wait_for_text("offline draft é stays", SCREEN_TIMEOUT);
     assert!(!session.screen_text().contains("Guided setup"));
     session.send_bytes(b"\x0b"); // Ctrl+K, keeping the composer intact
-    session.wait_for_text("Search commands, files, sessions", Duration::from_secs(2));
+    session.wait_for_text("Search commands, files, sessions", SCREEN_TIMEOUT);
     session.send_bytes(b">model");
-    session.wait_for_text("/model", Duration::from_secs(2));
+    session.wait_for_text("/model", SCREEN_TIMEOUT);
     session.send_bytes(b"\r");
-    session.wait_for_text("Model and effort", Duration::from_secs(2));
+    session.wait_for_text("Model and effort", SCREEN_TIMEOUT);
     session.send_bytes(b"\r");
-    session.wait_for_text("Select Model", Duration::from_secs(2));
+    session.wait_for_text("Select Model", SCREEN_TIMEOUT);
     session.send_bytes(b"\x1b");
-    session.wait_for_text("offline draft é stays", Duration::from_secs(2));
+    session.wait_for_text("offline draft é stays", SCREEN_TIMEOUT);
     std::thread::sleep(Duration::from_millis(250));
     assert_eq!(
         mock.request_count(),
@@ -1859,12 +1862,12 @@ fn pty_startup_history_preserves_draft_and_stays_open_after_preparation() {
         PtySession::spawn_with_args(&mock, workdir.path(), &["--model", "openai/gpt-4o"]);
     session.wait_for_text("Starting…", Duration::from_secs(5));
     session.send_bytes(b"retained history draft");
-    session.wait_for_text("retained history draft", Duration::from_secs(2));
+    session.wait_for_text("retained history draft", SCREEN_TIMEOUT);
     session.send_bytes(b"\x1b\x12"); // Ctrl+Alt+R, matching the normal shell
-    session.wait_for_text("Sessions (", Duration::from_secs(2));
+    session.wait_for_text("Sessions (", SCREEN_TIMEOUT);
     release.send(()).unwrap();
     session.send_bytes(b"nonexistent history");
-    session.wait_for_text("No matching sessions", Duration::from_secs(2));
+    session.wait_for_text("No matching sessions", SCREEN_TIMEOUT);
     assert!(session.screen_text().contains("Sessions ("));
     session.send_bytes(b"\x1b");
     session.wait_for_text("retained history draft", Duration::from_secs(5));
@@ -1897,12 +1900,12 @@ fn pty_startup_resumes_local_history_without_cloud_preparation() {
     );
     session.wait_for_text("Starting…", Duration::from_secs(5));
     session.send_bytes(b"resume draft");
-    session.wait_for_text("resume draft", Duration::from_secs(2));
+    session.wait_for_text("resume draft", SCREEN_TIMEOUT);
     session.send_bytes(b"\x1b\x12");
     session.wait_for_text("PTY_FORK_SOURCE_READY", Duration::from_secs(5));
     session.send_bytes(b"\r");
     session.wait_for_text("gpt-4o · Local", Duration::from_secs(5));
-    session.wait_for_text("resume draft", Duration::from_secs(2));
+    session.wait_for_text("resume draft", SCREEN_TIMEOUT);
     assert_eq!(mock.request_count(), 0);
     session.send_bytes_until(b"\r", "RESUMED_LOCAL_DRAFT", TURN_TIMEOUT);
     assert_eq!(mock.request_count(), 1);
@@ -2057,7 +2060,7 @@ fn pty_fork_sigterm_exits_143_and_flushes_fork_session() {
         143,
         "registered SIGTERM path must return the conventional 128 + SIGTERM exit code"
     );
-    session.wait_for_text("[shutdown] received SIGTERM", Duration::from_secs(2));
+    session.wait_for_text("[shutdown] received SIGTERM", SCREEN_TIMEOUT);
 
     let fork_paths: Vec<_> = std::fs::read_dir(sessions_dir)
         .expect("list sessions after fork shutdown")
