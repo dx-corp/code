@@ -36,25 +36,28 @@ where
             Ok(r) => {
                 let id = &r["id"];
                 let params = &r["params"];
-                let result = match r["method"].as_str() {
-                    Some("initialize") if !initialized && params["protocolVersion"].is_string() => {
+                let result = match r["method"].as_str().unwrap_or_default() {
+                    "initialize" if !initialized && params["protocolVersion"].is_string() => {
                         initialized = true;
-                        let version = match params["protocolVersion"].as_str() {
-                            Some(
-                                v @ ("2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05"),
-                            ) => v,
-                            _ => "2025-06-18",
-                        };
+                        let version = params["protocolVersion"]
+                            .as_str()
+                            .filter(|v| {
+                                matches!(
+                                    *v,
+                                    "2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05"
+                                )
+                            })
+                            .unwrap_or("2025-06-18");
                         Ok(
                             json!({"protocolVersion":version,"capabilities":{"tools":{}},"serverInfo":{"name":"deixic-code","version":env!("CARGO_PKG_VERSION")}}),
                         )
                     }
-                    Some("ping") => Ok(json!({})),
+                    "ping" => Ok(json!({})),
                     _ if !initialized => Err((-32600, "Initialize first")),
-                    Some("tools/list") => dispatch(None)
+                    "tools/list" => dispatch(None)
                         .await
                         .map_err(|_| (-32603, "Catalog unavailable")),
-                    Some("tools/call") => {
+                    "tools/call" => {
                         let args = params
                             .get("arguments")
                             .cloned()
