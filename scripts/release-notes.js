@@ -369,10 +369,24 @@ export function collectReleaseNoteSubjects(
 	const output = execFileSync("git", ["log", "--no-merges", "--format=%s", range, "--", "."], {
 		encoding: "utf8",
 	});
+	const prefix = execFileSync("git", ["rev-parse", "--show-prefix"], {
+		encoding: "utf8",
+	}).trim();
 	return output
 		.split("\n")
 		.map((line) => line.trim())
-		.filter(Boolean);
+		.filter((line) => line && !isDependencyBumpOutside(line, prefix));
+}
+
+/**
+ * A dependency bump names the directory it is for. One for another product can
+ * still touch this workspace, but it is not a change to this product.
+ * @param {string} subject
+ * @param {string} prefix Workspace path in its repository, empty at the root.
+ */
+function isDependencyBumpOutside(subject, prefix) {
+	const directory = subject.match(/^chore\(deps[^)]*\): bump .+ in \/(\S*)/i)?.[1];
+	return directory !== undefined && !`${directory}/`.startsWith(prefix);
 }
 
 /**
