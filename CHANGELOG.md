@@ -58,7 +58,7 @@ versioning when releases are cut.
 - Refresh bundled model catalog (#36952). <!-- maestro-release-note:d095cf291ccf -->
 - Allow local Rust builds and tests in existing cloud workspaces (#36926). <!-- maestro-release-note:59b69dd35cb7 -->
 - Give terminal screen waits a limit busy machines can meet (#36893). <!-- maestro-release-note:aa1e211bb8f3 -->
-- Bump vite in /platform/cerebro (#36247). <!-- maestro-release-note:e97695f58a79 -->
+- Bump vite in a platform package (#36247). <!-- maestro-release-note:e97695f58a79 -->
 - Refresh bundled model catalog (#36503). <!-- maestro-release-note:bc2928f5d9b4 -->
 - Bump @vitejs/plugin-react in /products/maestro/desktop (#36238). <!-- maestro-release-note:1fe572c0108a -->
 - Refresh bundled model catalog (#35960). <!-- maestro-release-note:28fe90f94ecf -->
