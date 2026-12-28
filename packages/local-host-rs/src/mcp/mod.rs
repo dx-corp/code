@@ -61,6 +61,7 @@
 //! ```
 
 mod auth;
+mod bridge;
 mod client;
 mod config;
 mod http;
@@ -71,6 +72,7 @@ mod permissions;
 mod prompt_formatting;
 pub mod protocol;
 
+pub use bridge::serve;
 pub(crate) use client::McpApiCapabilities;
 pub use client::{ManagedMcpPolicy, McpClient, McpConnection, McpError, McpRuntimeEvent};
 pub use config::effective_user_config_path;
