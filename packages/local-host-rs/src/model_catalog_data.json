@@ -1,5 +1,5 @@
 {
-  "generated_at": 1798356281,
+  "generated_at": 1798442752,
   "source": "https://models.dev/api.json+https://openrouter.ai/api/v1/models",
   "vendor_corrections": [
     {
@@ -4687,8 +4687,8 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.1,
-        "output": 0.45
+        "input": 0.2,
+        "output": 0.9
       },
       "verification": {
         "state": "catalog",
@@ -5170,12 +5170,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
+        "output_tokens": 393216,
         "temperature": true
       },
       "cost": {
-        "input": 0.04,
-        "output": 0.3,
-        "cache_read": 0.0111
+        "input": 0.098,
+        "output": 0.294,
+        "cache_read": 0.0029
       },
       "verification": {
         "state": "catalog",
@@ -6110,9 +6111,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.05625,
-        "output": 0.16875,
-        "cache_read": 0.028125
+        "input": 0.075,
+        "output": 0.225,
+        "cache_read": 0.0375
       },
       "verification": {
         "state": "catalog",
@@ -6183,8 +6184,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.2,
-        "output": 0.4
+        "input": 0.069,
+        "output": 0.116,
+        "cache_read": 0.034
       },
       "verification": {
         "state": "catalog",
@@ -6377,9 +6379,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.075,
-        "output": 0.225,
-        "cache_read": 0.015
+        "input": 0.4,
+        "output": 1.2,
+        "cache_read": 0.08
       },
       "verification": {
         "state": "catalog",
@@ -7013,7 +7015,6 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
-        "output_tokens": 262144,
         "temperature": true
       },
       "cost": {
@@ -7995,9 +7996,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.025,
-        "output": 0.1,
-        "cache_read": 0.005
+        "input": 0.05,
+        "output": 0.16,
+        "cache_read": 0.01
       },
       "verification": {
         "state": "catalog",
@@ -10977,9 +10978,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.04,
-        "output": 2.3,
-        "cache_read": 0.02
+        "input": 0.06,
+        "output": 1.96,
+        "cache_read": 0.059
       },
       "verification": {
         "state": "catalog",
@@ -11128,8 +11129,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.02,
-        "output": 0.15
+        "input": 0.06,
+        "output": 0.36,
+        "cache_read": 0.003
       },
       "verification": {
         "state": "catalog",
