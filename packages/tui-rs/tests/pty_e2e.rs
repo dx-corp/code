@@ -386,6 +386,7 @@ struct PtySession {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     output: Arc<Mutex<TerminalCapture>>,
     skip_cursor_reply: Arc<AtomicBool>,
+    input_before_cursor_reply: Arc<Mutex<Option<Vec<u8>>>>,
 }
 
 impl PtySession {
@@ -535,6 +536,8 @@ impl PtySession {
         let reader_writer = Arc::clone(&writer);
         let skip_cursor_reply = Arc::new(AtomicBool::new(false));
         let skip_next = Arc::clone(&skip_cursor_reply);
+        let input_before_cursor_reply = Arc::new(Mutex::new(None::<Vec<u8>>));
+        let input_before_reply = Arc::clone(&input_before_cursor_reply);
         std::thread::Builder::new()
             .name("pty-e2e-reader".to_owned())
             .spawn(move || {
@@ -566,6 +569,18 @@ impl PtySession {
                                     reader_writer.lock().unwrap_or_else(|e| e.into_inner());
                                 for _ in 0..query_count {
                                     if !skip_next.swap(false, Ordering::Relaxed) {
+                                        // Deliberately interleave actual keyboard bytes
+                                        // before CPR on the same PTY. There is no
+                                        // resend or timing-dependent input injection.
+                                        if let Some(bytes) = input_before_reply
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner())
+                                            .take()
+                                        {
+                                            writer
+                                                .write_all(&bytes)
+                                                .expect("inject input during cursor query");
+                                        }
                                         let _ = writer.write_all(cursor_report.as_bytes());
                                     }
                                 }
@@ -584,6 +599,7 @@ impl PtySession {
             child,
             _master: pair.master,
             skip_cursor_reply,
+            input_before_cursor_reply,
             writer,
             output,
         }
@@ -1848,6 +1864,112 @@ fn pty_cloud_without_admission_does_not_initialize_configured_mcp() {
         "passive MCP initialization must wait for admission"
     );
     session.shutdown();
+}
+
+/// A cursor query must not steal a complete UTF-8 suffix from the app's
+/// protocol-aware event reader. The harness injects that suffix before the
+/// actual CPR, after a resize generates a DSR. Also exercise the legacy reader:
+/// the same bytes must be delivered once with either input owner.
+#[test]
+fn pty_cursor_query_preserves_input_from_the_active_reader() {
+    let _serial = PTY_TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    for input_mode in ["1", "0"] {
+        let mock = MockOpenAiServer::start(Vec::new());
+        let workdir = tempfile::tempdir().expect("temp workdir");
+        let mut session = PtySession::spawn_with_args_and_env(
+            &mock,
+            workdir.path(),
+            &["--model", "openai/gpt-4o"],
+            &[
+                ("MAESTRO_UNCURSES_INPUT", input_mode),
+                ("OPENAI_API_KEY", ""),
+                (maestro_tui::credential_mode::ACCESS_TOKEN_ENV, ""),
+                (maestro_tui::credential_mode::ORG_ID_ENV, ""),
+                (maestro_tui::credential_mode::WORKSPACE_ID_ENV, ""),
+                ("OLLAMA_BASE_URL", "http://127.0.0.1:9"),
+                ("LM_STUDIO_BASE_URL", "http://127.0.0.1:9/v1"),
+                ("LLAMA_CPP_BASE_URL", "http://127.0.0.1:9/v1"),
+            ],
+        );
+        // Only the live, completed frame may satisfy these checks. Historical
+        // snapshots would conceal a duplicate suffix or a later dropped input.
+        let wait_for_composer = |session: &PtySession, text: &str| {
+            let start = Instant::now();
+            loop {
+                let screen = session
+                    .output
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .completed_current_text();
+                if let Some(screen) = screen.filter(|s| s.contains(text)) {
+                    eprintln!(
+                        "reader={input_mode}: {text:?} on screen after {:?}",
+                        start.elapsed()
+                    );
+                    return screen;
+                }
+                assert!(
+                    start.elapsed() < Duration::from_secs(5),
+                    "reader={input_mode}: missing {text:?} on current composer:\n{}",
+                    session.screen_text()
+                );
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        };
+        session.wait_for_text("> ", Duration::from_secs(5));
+        session.send_bytes(b"offline query");
+        wait_for_composer(&session, "> offline query");
+
+        let mut during_query = " é during".as_bytes().to_vec();
+        if input_mode == "1" {
+            // An unrelated typed OSC 11 reply can arrive in the same read.
+            // It must stay a protocol event, not leak into the composer.
+            during_query.extend_from_slice(b"\x1b]11;rgb:aaaa/bbbb/cccc\x1b\\");
+        }
+        *session
+            .input_before_cursor_reply
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(during_query);
+        session
+            .output
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .resize(40, 110);
+        session
+            ._master
+            .resize(PtySize {
+                rows: 40,
+                cols: 110,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .expect("resize actual PTY to generate cursor query");
+        wait_for_composer(&session, "> offline query é during");
+        assert!(
+            session
+                .input_before_cursor_reply
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_none(),
+            "no actual DSR consumed the injected input"
+        );
+
+        // The after-query control detects duplicate, stranded or reordered
+        // bytes, rather than merely a substring ever appearing in history.
+        session.send_bytes(b" after");
+        let screen = wait_for_composer(&session, "> offline query é during after");
+        let composer = screen
+            .lines()
+            .find(|line| line.contains("> offline query"))
+            .unwrap();
+        assert_eq!(
+            composer.trim_matches(&['│', ' '][..]),
+            "> offline query é during after",
+            "reader={input_mode}: suffix must appear exactly once"
+        );
+        assert_eq!(mock.request_count(), 0, "no draft was submitted");
+        session.shutdown();
+    }
 }
 
 /// Browsing local history must remain possible while cloud setup is held.

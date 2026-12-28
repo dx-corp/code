@@ -30,8 +30,9 @@ use crossterm::event::{
     KeyModifiers as CrosstermKeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use std::collections::VecDeque;
-use std::io;
-use std::time::Duration;
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, Instant};
 use tokio_stream::StreamExt;
 use uncurses::event::{
     ColorScheme, Event as UncursesEvent, EventSource, Key as UncursesKey,
@@ -189,6 +190,17 @@ impl AppTerminalEvent {
 
 /// Synchronous uncurses event reader for the main render loop.
 pub struct TerminalEventReader {
+    inner: Arc<Mutex<TerminalInput>>,
+    waker: uncurses::event::Waker,
+}
+
+/// The backend may query the cursor, but it must read from the same parser as
+/// the app. A separate Crossterm cursor read can strand intervening keystrokes
+/// in Crossterm's event queue while this reader is active.
+#[derive(Clone)]
+pub(super) struct TerminalProbe(Weak<Mutex<TerminalInput>>);
+
+struct TerminalInput {
     source: EventSource<TtyInput>,
     state: EventConversionState,
 }
@@ -203,33 +215,43 @@ impl TerminalEventReader {
     /// Open the controlling terminal and create a protocol-aware event source.
     pub fn open() -> io::Result<Self> {
         let terminal = uncurses::terminal::Terminal::open()?;
+        let source = EventSource::new(terminal.input())?;
+        let waker = source.waker();
         Ok(Self {
-            source: EventSource::new(terminal.input())?,
-            state: EventConversionState::default(),
+            inner: Arc::new(Mutex::new(TerminalInput {
+                source,
+                state: EventConversionState::default(),
+            })),
+            waker,
         })
     }
 
     /// Cloneable handle that interrupts a blocking [`Self::poll`].
     pub fn waker(&self) -> uncurses::event::Waker {
-        self.source.waker()
+        self.waker.clone()
+    }
+
+    pub(super) fn probe(&self) -> TerminalProbe {
+        // The app reader owns the source; the backend must not keep it alive
+        // after prepare_terminal_restore drops it.
+        TerminalProbe(Arc::downgrade(&self.inner))
     }
 
     /// Poll for one application event.
-    ///
-    /// Query replies unsupported by the application are deliberately consumed
-    /// here rather than reinterpreted as user input.
+    /// Non-response events encountered by a terminal query are delivered first,
+    /// in arrival order, before new input from the source.
     pub fn poll(&mut self, timeout: Duration) -> io::Result<Option<AppTerminalEvent>> {
-        if self.state.pending.is_empty() && !self.source.poll(Some(timeout))? {
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|_| io::Error::other("terminal input lock poisoned"))?;
+        let TerminalInput { source, state } = &mut *inner;
+        if state.pending.is_empty() && !source.poll(Some(timeout))? {
             return Ok(None);
         }
 
-        while let Some(event) = self
-            .state
-            .pending
-            .pop_front()
-            .or_else(|| self.source.try_read())
-        {
-            if let Some(event) = self.state.convert_event(event) {
+        while let Some(event) = state.pending.pop_front().or_else(|| source.try_read()) {
+            if let Some(event) = state.convert_event(event) {
                 return Ok(Some(event));
             }
         }
@@ -237,7 +259,118 @@ impl TerminalEventReader {
     }
 }
 
+impl TerminalProbe {
+    /// Request the cursor through the sole event reader. Never switch readers
+    /// after a timeout: unmatched input must remain available to the app.
+    pub(super) fn cursor_position(
+        &self,
+        output: &mut impl Write,
+    ) -> io::Result<ratatui::layout::Position> {
+        let owner = self
+            .0
+            .upgrade()
+            .ok_or_else(|| io::Error::other("terminal input owner closed"))?;
+        let mut inner = owner
+            .lock()
+            .map_err(|_| io::Error::other("terminal input lock poisoned"))?;
+        let pending_before = inner.state.pending.len();
+        let position = inner
+            .query(output, b"\x1b[6n", |event| match event {
+                UncursesEvent::CursorPosition(pos) => {
+                    Some(ratatui::layout::Position::new(pos.x, pos.y))
+                }
+                _ => None,
+            })?
+            .ok_or_else(|| {
+                io::Error::other("The cursor position could not be read within a normal duration")
+            })?;
+        inner.state.discard_cursor_alias(position, pending_before);
+        Ok(position)
+    }
+
+    /// Kitty's support detection queries flags then DA1. Use the same reader
+    /// during initialization so early typed input is preserved as well.
+    pub(super) fn supports_keyboard_enhancement(
+        &self,
+        output: &mut impl Write,
+    ) -> io::Result<bool> {
+        let owner = self
+            .0
+            .upgrade()
+            .ok_or_else(|| io::Error::other("terminal input owner closed"))?;
+        let mut inner = owner
+            .lock()
+            .map_err(|_| io::Error::other("terminal input lock poisoned"))?;
+        let mut supported = false;
+        let response = inner.query(output, b"\x1b[?u\x1b[c", |event| match event {
+            UncursesEvent::KittyKeyboardEnhancements(_) => {
+                supported = true;
+                None
+            }
+            UncursesEvent::PrimaryDeviceAttributes(_) => Some(supported),
+            _ => None,
+        })?;
+        Ok(response.unwrap_or(supported))
+    }
+}
+
+impl TerminalInput {
+    /// The existing two-second protocol limit is independent of screen test
+    /// waits. Raw events received before or during the query are not parsed as
+    /// input replies: only the expected typed response completes the query.
+    fn query<T>(
+        &mut self,
+        output: &mut impl Write,
+        bytes: &[u8],
+        mut response: impl FnMut(&UncursesEvent) -> Option<T>,
+    ) -> io::Result<Option<T>> {
+        // Already decoded events predate this request and cannot satisfy it.
+        while let Some(event) = self.source.try_read() {
+            self.state.pending.push_back(event);
+        }
+        output.write_all(bytes)?;
+        output.flush()?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            while let Some(event) = self.source.try_read() {
+                if let Some(result) = response(&event) {
+                    return Ok(Some(result));
+                }
+                self.state.pending.push_back(event);
+            }
+            // Drain already-decoded events as a unit: an F3 alias and its
+            // corresponding CPR can arrive together at the deadline.
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                return Ok(None);
+            };
+            // A wake can interrupt poll before the deadline. Recompute the
+            // remaining budget rather than conflating that wake with a CPR.
+            let _ = self.source.poll(Some(remaining))?;
+        }
+    }
+}
+
 impl EventConversionState {
+    /// Uncurses 0.0.1 emits an adjacent F3 + CPR pair for the ambiguous
+    /// numbered CSI 1;<1..16>R encoding. While a DSR is outstanding, the
+    /// matched CPR is the response (as in Crossterm's numbered CSI parser).
+    /// Drop only that decoder-produced, matching F3 alias. Older genuine
+    /// F3 input and unrelated keys remain in the ordered backlog.
+    fn discard_cursor_alias(&mut self, position: ratatui::layout::Position, pending_before: usize) {
+        if position.y == 0
+            && position.x <= 15
+            && self.pending.len() > pending_before
+            && matches!(
+                self.pending.back(),
+                Some(UncursesEvent::KeyPress(key))
+                    if key.code == UncursesKeyCode::F(3)
+                        && key.modifiers.bits() == position.x
+            )
+        {
+            self.pending.pop_back();
+        }
+    }
+
     fn convert_event(&mut self, event: UncursesEvent) -> Option<AppTerminalEvent> {
         match event {
             UncursesEvent::KeyPress(key) => {
@@ -630,6 +763,44 @@ mod tests {
                 height: 42
             })
         ));
+    }
+
+    #[test]
+    fn matching_top_row_cursor_reply_consumes_only_its_f3_alias() {
+        let mut state = EventConversionState::default();
+        let real_f3 = UncursesKey::new(UncursesKeyCode::F(3), UncursesKeyModifiers::SHIFT);
+        state.pending.push_back(UncursesEvent::KeyPress(real_f3));
+        let pending_before = state.pending.len();
+        // CSI 1;2R is decoded as Shift-F3 then CPR(1, 0).
+        state
+            .pending
+            .push_back(UncursesEvent::KeyPress(UncursesKey::new(
+                UncursesKeyCode::F(3),
+                UncursesKeyModifiers::SHIFT,
+            )));
+        state.discard_cursor_alias(ratatui::layout::Position::new(1, 0), pending_before);
+        assert_eq!(state.pending.len(), 1);
+        assert!(
+            matches!(state.pending.front(), Some(UncursesEvent::KeyPress(key))
+            if key.code == UncursesKeyCode::F(3) && key.modifiers == UncursesKeyModifiers::SHIFT)
+        );
+        // No freshly queued alias, or a nonmatching position, cannot remove a key.
+        state.discard_cursor_alias(ratatui::layout::Position::new(1, 0), pending_before);
+        state.discard_cursor_alias(ratatui::layout::Position::new(1, 10), 0);
+        state.discard_cursor_alias(ratatui::layout::Position::new(5, 0), 0);
+        assert_eq!(state.pending.len(), 1);
+        state
+            .pending
+            .push_back(UncursesEvent::KeyPress(UncursesKey::new(
+                UncursesKeyCode::Char('x'),
+                UncursesKeyModifiers::empty(),
+            )));
+        state.discard_cursor_alias(ratatui::layout::Position::new(1, 0), pending_before);
+        assert_eq!(
+            state.pending.len(),
+            2,
+            "unrelated keyboard input stays queued"
+        );
     }
 
     #[test]

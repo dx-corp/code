@@ -1370,7 +1370,7 @@ fn new_test_app_with_platform_resolution(resolution: PlatformSessionResolution) 
         .expect("open fallback terminal");
     let viewport_height = 24;
     let viewport_top = 1;
-    let backend = ratatui::backend::CrosstermBackend::new(file);
+    let backend = crate::terminal::TerminalBackend::new(file);
     let terminal = ratatui::Terminal::with_options(
         backend,
         ratatui::TerminalOptions {

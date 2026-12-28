@@ -77,13 +77,14 @@ use crossterm::{
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement},
 };
-use ratatui::backend::CrosstermBackend;
 use ratatui::{TerminalOptions, Viewport};
 use uncurses::ansi::color::REQUEST_BACKGROUND_COLOR;
 use uncurses::ansi::mode::{self, Mode};
 use uncurses::ansi::status::REQUEST_LIGHT_DARK_REPORT;
 
 use crate::sync_output::EndSynchronizedUpdate;
+
+use super::{backend::TerminalBackend, events::TerminalEventReader};
 
 /// Global terminal device handle for terminal output.
 ///
@@ -105,10 +106,9 @@ const TERMINAL_DEVICE: &str = "/dev/tty";
 
 /// Type alias for our terminal backend.
 ///
-/// Uses `CrosstermBackend<File>` instead of the typical `CrosstermBackend<Stdout>`
-/// because we write to the terminal device rather than stdout. This allows
-/// stdin/stdout to be used for IPC communication with the TypeScript backend.
-pub type Terminal = ratatui::Terminal<CrosstermBackend<File>>;
+/// Writes to the terminal device rather than stdout, preserving stdin/stdout
+/// for IPC. Position queries share the protocol-aware reader when active.
+pub type Terminal = ratatui::Terminal<TerminalBackend>;
 
 /// Terminal capabilities detected during initialization.
 ///
@@ -196,6 +196,15 @@ pub fn check_tty() -> io::Result<()> {
 /// Uses a platform-specific terminal device (`/dev/tty` on Unix, `CONOUT$` on Windows)
 /// so that stdin/stdout can be used for IPC.
 pub fn init() -> io::Result<(Terminal, TerminalCapabilities)> {
+    let (terminal, capabilities, _) = init_with_events(false)?;
+    Ok((terminal, capabilities))
+}
+
+/// Initialize the terminal and, when requested and available, its single
+/// protocol-aware input owner before capability and cursor probes.
+pub fn init_with_events(
+    use_uncurses: bool,
+) -> io::Result<(Terminal, TerminalCapabilities, Option<TerminalEventReader>)> {
     // Surface a crash from the previous run before taking over the terminal.
     // This must run before `crash_handler::install` below, which truncates
     // the crash blob this check reads.
@@ -230,11 +239,30 @@ pub fn init() -> io::Result<(Terminal, TerminalCapabilities)> {
     let viewport_height = height.saturating_sub(2).max(10);
     let viewport_top = height.saturating_sub(viewport_height) + 1; // 1-indexed for ANSI
 
-    // Check capabilities before entering raw mode
-    let enhanced_keys = supports_keyboard_enhancement().unwrap_or(false);
-
-    // Enable raw mode
+    // Enter raw mode before probing; the same owner consumes query replies
+    // and preserves early keystrokes. The existing Crossterm path remains
+    // the sole reader when Uncurses cannot open or is disabled.
     enable_raw_mode()?;
+    let events = if use_uncurses {
+        TerminalEventReader::open().ok()
+    } else {
+        None
+    };
+    // Windows Crossterm queries cursor geometry through the console API and
+    // reports keyboard enhancement unsupported: neither operation reads the
+    // input stream. Retain that behavior instead of issuing an ANSI DSR to
+    // a console that may not support it.
+    let probe = if cfg!(windows) {
+        None
+    } else {
+        events.as_ref().map(TerminalEventReader::probe)
+    };
+    let enhanced_keys = match &probe {
+        Some(probe) => probe
+            .supports_keyboard_enhancement(&mut tty)
+            .unwrap_or(false),
+        None => supports_keyboard_enhancement().unwrap_or(false),
+    };
 
     // Enable bracketed paste
     execute!(tty, EnableBracketedPaste)?;
@@ -280,7 +308,7 @@ pub fn init() -> io::Result<(Terminal, TerminalCapabilities)> {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tty.try_clone()?);
 
     // Create the terminal with inline viewport mode
-    let backend = CrosstermBackend::new(tty);
+    let backend = TerminalBackend::with_probe(tty, probe);
     let terminal = Terminal::with_options(
         backend,
         TerminalOptions {
@@ -301,7 +329,7 @@ pub fn init() -> io::Result<(Terminal, TerminalCapabilities)> {
         let _ = crate::crash_handler::install(&crash_dir, env!("CARGO_PKG_VERSION"));
     }
 
-    Ok((terminal, capabilities))
+    Ok((terminal, capabilities, events))
 }
 
 /// Initialize a fallback terminal for non-interactive contexts.
@@ -325,7 +353,7 @@ pub fn init_fallback() -> io::Result<(Terminal, TerminalCapabilities)> {
     *TTY.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(file.try_clone()?);
 
-    let backend = CrosstermBackend::new(file);
+    let backend = TerminalBackend::new(file);
     let terminal = Terminal::with_options(
         backend,
         TerminalOptions {
@@ -546,7 +574,8 @@ impl InlineDraw for Terminal {
 /// ratatui's `Viewport::Inline(height)` fixes the height at construction, so
 /// the only way to grow or shrink the viewport after a terminal resize is to
 /// rebuild the `Terminal` around the same terminal device handle.
-pub fn recreate_with_viewport(viewport_height: u16) -> io::Result<Terminal> {
+pub fn recreate_with_viewport(previous: &Terminal, viewport_height: u16) -> io::Result<Terminal> {
+    let probe = previous.backend().probe();
     retry_cursor_probe(|| {
         let tty = TTY
             .lock()
@@ -554,7 +583,7 @@ pub fn recreate_with_viewport(viewport_height: u16) -> io::Result<Terminal> {
             .as_ref()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "terminal not initialized"))?
             .try_clone()?;
-        let backend = CrosstermBackend::new(tty);
+        let backend = TerminalBackend::with_probe(tty, probe.clone());
         Terminal::with_options(
             backend,
             TerminalOptions {
