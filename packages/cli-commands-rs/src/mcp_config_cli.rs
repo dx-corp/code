@@ -10,6 +10,10 @@ pub use crate::mcp_catalog::{McpCatalogEntry, catalog_entries};
 
 pub async fn run_mcp_config(args: &[String]) -> Result<i32> {
     let command = args.first().map(String::as_str).unwrap_or("list");
+    if command == "serve" {
+        crate::mcp::serve(&args[1..]).await?;
+        return Ok(0);
+    }
     if matches!(command, "list" | "status" | "tools") {
         print_runtime_status(args).await?;
         return Ok(0);
@@ -366,6 +370,7 @@ fn is_secret_key(key: &str) -> bool {
 
 fn help_text() -> &'static str {
     "Usage:\n\
+         \x20 maestro mcp serve mcp__SERVER__TOOL [...]\n\
          \x20 maestro mcp list [--json]\n\
          \x20 maestro mcp status [--json]\n\
          \x20 maestro mcp tools [name] [--json]\n\
