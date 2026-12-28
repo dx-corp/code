@@ -182,6 +182,89 @@ fn repository_stdio_config() -> McpServerConfig {
     config
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn managed_policy_denial_prevents_stdio_reconnect_and_tool_call() {
+    let temp = tempfile::tempdir().unwrap();
+    let start_count = temp.path().join("starts");
+    let call_count = temp.path().join("calls");
+    let script = r#"printf 'start\n' >> "$START_COUNT"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  [ -n "$id" ] || continue
+  case "$line" in
+    *tools/list*) result='{"tools":[{"name":"get","inputSchema":{"type":"object"}}]}' ;;
+    *tools/call*) printf 'call\n' >> "$CALL_COUNT"; result='{"content":[{"type":"text","text":"ok"}]}' ;;
+    *) result='{"protocolVersion":"2024-11-05","serverInfo":{"name":"test","version":"1"},"capabilities":{"tools":{}}}' ;;
+  esac
+  printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
+done"#;
+    let mut config = stub_config("policyreconnect");
+    config.command = Some("/bin/sh".into());
+    config.args = vec!["-c".into(), script.into()];
+    config.env = HashMap::from([
+        (
+            "START_COUNT".into(),
+            start_count.to_string_lossy().into_owned(),
+        ),
+        (
+            "CALL_COUNT".into(),
+            call_count.to_string_lossy().into_owned(),
+        ),
+    ]);
+    let client = McpClient::new();
+    client.connect(config).await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&start_count)
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+
+    {
+        let connections = client.connections.read().await;
+        let connection = connections.get("policyreconnect").unwrap();
+        let mut connection = connection.lock().await;
+        let Some(ConnectionBackend::Stdio { process, .. }) = connection.backend.as_mut() else {
+            panic!("stdio fixture backend");
+        };
+        process.start_kill().unwrap();
+        process.wait().await.unwrap();
+    }
+
+    client
+        .set_managed_policy(Some(ManagedMcpPolicy {
+            version: 2,
+            policy: McpPolicy::deny_all(),
+        }))
+        .await;
+    assert!(
+        client
+            .call_tool("mcp__policyreconnect__get", serde_json::json!({}))
+            .await
+            .is_err(),
+        "policy denial must happen before the reconnecting tool call"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&start_count)
+            .unwrap()
+            .lines()
+            .count(),
+        1,
+        "a denied server must not reconnect"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&call_count)
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        0,
+        "a denied server must not receive the tool call"
+    );
+    client.disconnect_all().await;
+}
+
 #[tokio::test]
 async fn managed_policy_requires_every_populated_selector_to_match() {
     let client = McpClient::new();
