@@ -1,5 +1,7 @@
 //! Safe, atomic MCP configuration mutations for `maestro mcp`.
 
+mod import;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -141,6 +143,11 @@ pub fn apply_mcp_config(args: &[String]) -> Result<String> {
         "list" | "status" | "tools" => Ok(
             "Runtime MCP status is available from the top-level maestro mcp command.".to_string(),
         ),
+        "import" => {
+            let home = dirs::home_dir().context("Could not resolve home directory")?;
+            let (destination, _) = target_path(&[], &cwd)?;
+            import::run(&home, &destination, &args[1..])
+        }
         "add" => add_unified(args, &cwd),
         "add-stdio" => {
             let name = required(args, 1, "server name")?;
@@ -381,6 +388,7 @@ fn help_text() -> &'static str {
          \x20 maestro mcp tool <name> <tool> on|off [--scope ...]\n\
          \x20 maestro mcp auth <name> [--client-id ID] [--oauth-scope SCOPE]\n\
          \x20 maestro mcp clear-auth <name>\n\
+         \x20 maestro mcp import <claude|cursor|codex> <name> [--apply]\n\
          \x20 maestro mcp registry list|add <name> [--scope ...]\n\
          \x20 maestro mcp permissions list [--json]\n\
          \x20 maestro mcp permissions revoke <server> [tool]\n\
