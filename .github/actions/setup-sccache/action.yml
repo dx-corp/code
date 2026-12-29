@@ -143,6 +143,11 @@ runs:
         SCCACHE_RUST_TOOLCHAIN: ${{ inputs.rust-toolchain }}
         SCCACHE_ALLOW_GHA_FALLBACK: ${{ inputs.allow-gha-fallback }}
       run: bash "${GITHUB_ACTION_PATH}/configure.sh"
+    # Runs when the job ends, so its log says how much the cache saved.
+    - name: Report cache use when the job ends
+      uses: gacts/run-and-post-run@598d7a875d5620e0457490555b5e18e46082aa47 # v1.4.4
+      with:
+        post: sccache --show-stats || true
     - name: Link prebuilt AWS-LC when the runner has one
       shell: bash
       run: bash "${GITHUB_ACTION_PATH}/../../../scripts/ci/aws-lc-system-env.sh"
