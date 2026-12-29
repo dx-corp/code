@@ -1,5 +1,5 @@
 {
-  "generated_at": 1798442752,
+  "generated_at": 1798529302,
   "source": "https://models.dev/api.json+https://openrouter.ai/api/v1/models",
   "vendor_corrections": [
     {
@@ -3108,12 +3108,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
+        "output_tokens": 393216,
         "temperature": true
       },
       "cost": {
-        "input": 0.02,
-        "output": 0.1,
-        "cache_read": 0.018
+        "input": 0.015,
+        "output": 0.06,
+        "cache_read": 0.0003
       },
       "verification": {
         "state": "catalog",
@@ -4687,8 +4688,8 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.2,
-        "output": 0.9
+        "input": 0.1,
+        "output": 0.45
       },
       "verification": {
         "state": "catalog",
@@ -5170,13 +5171,12 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
-        "output_tokens": 393216,
         "temperature": true
       },
       "cost": {
-        "input": 0.098,
-        "output": 0.294,
-        "cache_read": 0.0029
+        "input": 0.04,
+        "output": 0.3,
+        "cache_read": 0.0111
       },
       "verification": {
         "state": "catalog",
@@ -5219,12 +5219,13 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
+        "output_tokens": 393216,
         "temperature": true
       },
       "cost": {
-        "input": 0.02,
-        "output": 0.1,
-        "cache_read": 0.018
+        "input": 0.015,
+        "output": 0.06,
+        "cache_read": 0.0003
       },
       "verification": {
         "state": "catalog",
@@ -5360,33 +5361,6 @@
       }
     },
     {
-      "id": "google/gemini-2.5-pro-preview",
-      "name": "Google: Gemini 2.5 Pro Preview 06-05",
-      "provider": "openrouter",
-      "description": "Gemini 2.5 Pro is Google’s state-of-the-art AI model designed for advanced reasoning, coding, mathematics, and…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 65536,
-        "temperature": true
-      },
-      "cost": {
-        "input": 1.25,
-        "output": 10,
-        "cache_read": 0.125,
-        "cache_write": 0.375
-      },
-      "status": "deprecated",
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "google/gemini-3-flash-preview",
       "name": "Google: Gemini 3 Flash Preview",
       "provider": "openrouter",
@@ -5440,33 +5414,6 @@
       }
     },
     {
-      "id": "google/gemini-3-pro-image-preview",
-      "name": "Google: Nano Banana Pro (Gemini 3 Pro Image Preview)",
-      "provider": "openrouter",
-      "description": "Nano Banana Pro is Google’s most advanced image-generation and editing model, built on Gemini 3 Pro. It extends the…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": false,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 65536,
-        "output_tokens": 32768,
-        "temperature": true
-      },
-      "cost": {
-        "input": 2,
-        "output": 12,
-        "cache_read": 0.2,
-        "cache_write": 0.375
-      },
-      "status": "deprecated",
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
       "id": "google/gemini-3.1-flash-image",
       "name": "Google: Nano Banana 2 (Gemini 3.1 Flash Image)",
       "provider": "openrouter",
@@ -5479,30 +5426,6 @@
         "streaming": true,
         "context_tokens": 131072,
         "output_tokens": 32768,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.5,
-        "output": 3
-      },
-      "status": "deprecated",
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "google/gemini-3.1-flash-image-preview",
-      "name": "Google: Nano Banana 2 (Gemini 3.1 Flash Image Preview)",
-      "provider": "openrouter",
-      "description": "Gemini 3.1 Flash Image Preview, a.k.a. \"Nano Banana 2,\" is Google’s latest state of the art image generation and…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": false,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 65536,
         "temperature": true
       },
       "cost": {
@@ -5560,33 +5483,6 @@
         "input": 0.25,
         "output": 1.5
       },
-      "verification": {
-        "state": "catalog",
-        "source": "openrouter"
-      }
-    },
-    {
-      "id": "google/gemini-3.1-flash-lite-preview",
-      "name": "Google: Gemini 3.1 Flash Lite Preview",
-      "provider": "openrouter",
-      "description": "Gemini 3.1 Flash Lite Preview is Google's high-efficiency model optimized for high-volume use cases. It outperforms…",
-      "capabilities": {
-        "protocol": "openai-chat",
-        "tools": true,
-        "vision": true,
-        "reasoning": true,
-        "streaming": true,
-        "context_tokens": 1048576,
-        "output_tokens": 65536,
-        "temperature": true
-      },
-      "cost": {
-        "input": 0.25,
-        "output": 1.5,
-        "cache_read": 0.025,
-        "cache_write": 0.083333
-      },
-      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -6184,9 +6080,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.069,
-        "output": 0.116,
-        "cache_read": 0.034
+        "input": 0.063,
+        "output": 0.106,
+        "cache_read": 0.032
       },
       "verification": {
         "state": "catalog",
@@ -6432,6 +6328,7 @@
         "output": 0.9,
         "cache_read": 0.06
       },
+      "status": "deprecated",
       "verification": {
         "state": "catalog",
         "source": "openrouter"
@@ -6865,13 +6762,12 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
-        "output_tokens": 65536,
         "temperature": true
       },
       "cost": {
-        "input": 0.29,
+        "input": 0.3,
         "output": 1.2,
-        "cache_read": 0.039
+        "cache_read": 0.04
       },
       "verification": {
         "state": "catalog",
@@ -10161,12 +10057,12 @@
         "reasoning": false,
         "streaming": true,
         "context_tokens": 262144,
+        "output_tokens": 16384,
         "temperature": true
       },
       "cost": {
-        "input": 0.14,
-        "output": 0.8,
-        "cache_read": 0.05
+        "input": 0.09,
+        "output": 0.55
       },
       "verification": {
         "state": "catalog",
@@ -10309,8 +10205,8 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.15,
-        "output": 0.6
+        "input": 0.07,
+        "output": 0.28
       },
       "verification": {
         "state": "catalog",
@@ -11129,9 +11025,8 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.06,
-        "output": 0.36,
-        "cache_read": 0.003
+        "input": 0.02,
+        "output": 0.15
       },
       "verification": {
         "state": "catalog",
@@ -11630,7 +11525,7 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
-        "output_tokens": 64000,
+        "output_tokens": 65536,
         "temperature": true
       },
       "cost": {
