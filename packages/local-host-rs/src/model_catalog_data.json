@@ -1,5 +1,5 @@
 {
-  "generated_at": 1798529302,
+  "generated_at": 1798615449,
   "source": "https://models.dev/api.json+https://openrouter.ai/api/v1/models",
   "vendor_corrections": [
     {
@@ -3112,9 +3112,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.015,
-        "output": 0.06,
-        "cache_read": 0.0003
+        "input": 0.3,
+        "output": 1.2,
+        "cache_read": 0.006
       },
       "verification": {
         "state": "catalog",
@@ -4418,6 +4418,7 @@
         "cache_read": 0.3,
         "cache_write": 3.75
       },
+      "status": "deprecated",
       "verification": {
         "state": "verified",
         "source": "https://platform.claude.com/docs/en/build-with-claude/context-windows"
@@ -5101,9 +5102,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.89,
-        "output": 1.5069,
-        "cache_read": 0.2
+        "input": 0.9,
+        "output": 1.7,
+        "cache_read": 0.08
       },
       "verification": {
         "state": "catalog",
@@ -5223,9 +5224,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.015,
-        "output": 0.06,
-        "cache_read": 0.0003
+        "input": 0.3,
+        "output": 1.2,
+        "cache_read": 0.006
       },
       "verification": {
         "state": "catalog",
@@ -6080,9 +6081,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.063,
-        "output": 0.106,
-        "cache_read": 0.032
+        "input": 0.059,
+        "output": 0.098,
+        "cache_read": 0.029
       },
       "verification": {
         "state": "catalog",
@@ -11025,8 +11026,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.02,
-        "output": 0.15
+        "input": 0.06,
+        "output": 0.36,
+        "cache_read": 0.003
       },
       "verification": {
         "state": "catalog",
@@ -11675,9 +11677,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.035,
-        "output": 0.1405,
-        "cache_read": 0.0015
+        "input": 0.05,
+        "output": 0.2,
+        "cache_read": 0.003
       },
       "verification": {
         "state": "catalog",
@@ -11893,12 +11895,12 @@
         "reasoning": true,
         "streaming": true,
         "context_tokens": 1048576,
+        "output_tokens": 40960,
         "temperature": true
       },
       "cost": {
-        "input": 0.15,
-        "output": 0.5,
-        "cache_read": 0.03
+        "input": 0.19,
+        "output": 1.5
       },
       "verification": {
         "state": "catalog",
@@ -12530,9 +12532,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.62,
-        "output": 2.42,
-        "cache_read": 0.14
+        "input": 0.065,
+        "output": 5.2,
+        "cache_read": 0.055
       },
       "verification": {
         "state": "catalog",
@@ -12555,9 +12557,9 @@
         "temperature": true
       },
       "cost": {
-        "input": 0.45,
-        "output": 2,
-        "cache_read": 0
+        "input": 0.0774,
+        "output": 1.554,
+        "cache_read": 0.0765
       },
       "verification": {
         "state": "catalog",
