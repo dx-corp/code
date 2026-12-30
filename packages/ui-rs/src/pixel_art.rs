@@ -14,41 +14,42 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 /// One sprite: each string is a row; `#` is a filled pixel, `o` is a pixel of
-/// the signal dot, anything else is empty.
+/// Dex's point, anything else is empty.
 pub type Bitmap = &'static [&'static str];
 
-/// Dex on a 16 by 16 grid: the sheet silhouette with its fold on the right,
-/// the D-shaped aperture as a true cutout, and the signal dot. No hat.
+/// Dex's locator on a 16 by 16 grid: two corners in ink around the point,
+/// which is the signal.
 pub const DEX_SPRITE: Bitmap = &[
-    ".....#####......",
-    "...#########....",
-    "..###########...",
-    ".#############..",
-    ".##############.",
-    "################",
-    "###....########.",
-    "###.....##oo###.",
-    "###.....##oo###.",
-    "###.....#######.",
-    "###....########.",
-    "###############.",
-    "###############.",
-    "###############.",
-    "###############.",
-    ".###..###..###..",
+    "#########.......",
+    "#########.......",
+    "##..............",
+    "##..............",
+    "##..............",
+    "##...oooooo.....",
+    "##...oooooo.....",
+    "##...oooooo...##",
+    "##...oooooo...##",
+    ".....oooooo...##",
+    ".....oooooo...##",
+    "..............##",
+    "..............##",
+    "..............##",
+    ".......#########",
+    ".......#########",
 ];
 
-/// Dex on a 10 by 8 grid, for a four-row slot: the same sheet, fold,
-/// aperture and dot at half size.
+/// The locator on an 8 by 8 grid, for a four-row slot: the same two corners
+/// and point at half size. The pages have no sprite this small.
+#[rustfmt::skip]
 pub const DEX_SPRITE_SMALL: Bitmap = &[
-    "..#####...",
-    ".#######..",
-    "#########.",
-    "#...##o###",
-    "#...#####.",
-    "#########.",
-    "#########.",
-    ".##.##.##.",
+    "#####...",
+    "#.......",
+    "#.oooo..",
+    "#.oooo.#",
+    "#.oooo.#",
+    "..oooo.#",
+    ".......#",
+    "...#####",
 ];
 
 /// The requesting device: a small terminal with a prompt.
@@ -455,27 +456,11 @@ pub enum Tone {
     Ink,
     /// The same shapes when the flow has stopped.
     Dim,
-    /// The lit signal dot.
+    /// Dex's point, lit.
     Signal,
-    /// The dot and caption after success.
+    /// The point and caption after success.
     Success,
     Spark,
-    /// Dex's signal dot itself, lit. Without color it is a cutout, so it
-    /// stays apart from sparks and captions drawn in [`Tone::Signal`].
-    SignalDot,
-    /// Dex's signal dot after success; a cutout without color.
-    SuccessDot,
-}
-
-impl Tone {
-    /// The tone a sprite's `o` pixels take when the scene asks for `self`.
-    const fn dot(self) -> Self {
-        match self {
-            Self::Signal => Self::SignalDot,
-            Self::Success => Self::SuccessDot,
-            other => other,
-        }
-    }
 }
 
 /// Colors for one place the art is drawn, already reduced to what the
@@ -536,29 +521,29 @@ impl PixelPalette {
         self
     }
 
-    /// `None` is a hole. Without color the signal dot is a cutout, as it is
-    /// in the one-color brand mark, and every other pixel is ink: the
-    /// terminal's foreground in command output, or the caller's text color
-    /// (see [`Self::ink`]) where the caller paints its own background.
+    /// Without color every pixel is ink, the point included, as it is in the
+    /// one-color brand mark: the terminal's foreground in command output, or
+    /// the caller's text color (see [`Self::ink`]) where the caller paints
+    /// its own background.
     #[must_use]
-    pub fn color(&self, tone: Tone) -> Option<Color> {
+    pub const fn color(&self, tone: Tone) -> Color {
         match (self.depth, tone) {
-            (ColorDepth::Mono, Tone::SignalDot | Tone::SuccessDot) => None,
-            (ColorDepth::Mono, _) => Some(self.ink),
-            (_, Tone::Ink) => Some(self.ink),
-            (_, Tone::Dim) => Some(self.dim),
-            (_, Tone::Signal | Tone::SignalDot) => Some(self.signal),
-            (_, Tone::Success | Tone::SuccessDot) => Some(self.success),
-            (_, Tone::Spark) => Some(self.spark),
+            (ColorDepth::Mono, _) | (_, Tone::Ink) => self.ink,
+            (_, Tone::Dim) => self.dim,
+            (_, Tone::Signal) => self.signal,
+            (_, Tone::Success) => self.success,
+            (_, Tone::Spark) => self.spark,
         }
     }
 
     /// Style for a plain-text caption beside the art.
     #[must_use]
     pub fn text_style(&self, tone: Tone) -> Style {
-        match (self.depth, self.color(tone)) {
-            (ColorDepth::Mono, _) | (_, None) => Style::default(),
-            (_, Some(color)) => Style::default().fg(color).add_modifier(Modifier::BOLD),
+        match self.depth {
+            ColorDepth::Mono => Style::default(),
+            _ => Style::default()
+                .fg(self.color(tone))
+                .add_modifier(Modifier::BOLD),
         }
     }
 }
@@ -631,7 +616,7 @@ impl PixelCanvas {
             for (col, cell) in line.bytes().enumerate() {
                 let tone = match cell {
                     b'#' => Some(ink),
-                    b'o' => dot.map(Tone::dot),
+                    b'o' => dot,
                     _ => continue,
                 };
                 for dy in 0..scale {
@@ -660,10 +645,8 @@ impl PixelCanvas {
             .map(|row| {
                 let mut spans: Vec<Span<'static>> = Vec::new();
                 for x in 0..self.width {
-                    let top = self.pixel(x, row * 2).and_then(|tone| palette.color(tone));
-                    let bottom = self
-                        .pixel(x, row * 2 + 1)
-                        .and_then(|tone| palette.color(tone));
+                    let top = self.pixel(x, row * 2).map(|tone| palette.color(tone));
+                    let bottom = self.pixel(x, row * 2 + 1).map(|tone| palette.color(tone));
                     let (symbol, style) = match (top, bottom) {
                         (None, None) => (' ', Style::default()),
                         (Some(top), None) => ('▀', Style::default().fg(top)),
@@ -697,7 +680,7 @@ impl PixelCanvas {
 pub enum DexScene {
     /// Dex alone, signal lit.
     Idle,
-    /// Dex alone with the signal unlit: the off half of a blink.
+    /// The corners alone, with the point unlit: the off half of a blink.
     Blink,
     /// Dex waits beside a padlock.
     SignIn,
@@ -894,41 +877,46 @@ mod tests {
     }
 
     #[test]
-    fn dex_keeps_the_mark_sheet_aperture_dot_and_no_hat() {
-        // The aperture is a cutout on the left, the dot sits to its right.
-        assert_eq!(&DEX_SPRITE[7][3..8], ".....");
-        assert_eq!(&DEX_SPRITE[7][10..12], "oo");
-        // Three feet along the hem; the crown is a plain arc.
-        assert_eq!(DEX_SPRITE[15], ".###..###..###..");
-        assert_eq!(DEX_SPRITE[0], ".....#####......");
+    fn dex_is_a_point_between_two_corners_at_both_sizes() {
         let mono = PixelPalette::new(Surface::Dark, ColorDepth::Mono);
-        let rows =
-            text(&PixelCanvas::sprite(DEX_SPRITE, 1, Tone::Ink, Some(Tone::Signal)).lines(&mono));
+        let rows = |bitmap| {
+            text(&PixelCanvas::sprite(bitmap, 1, Tone::Ink, Some(Tone::Signal)).lines(&mono))
+        };
+        // Without color the point is ink, as in the one-color brand mark.
         assert_eq!(
-            rows,
+            rows(DEX_SPRITE),
             [
-                "   ▄▄█████▄▄    ",
-                " ▄███████████▄  ",
-                "▄██████████████▄",
-                "███    ▀██▀▀███ ",
-                "███     ██▄▄███ ",
-                "███▄▄▄▄████████ ",
-                "███████████████ ",
-                "▀███▀▀███▀▀███▀ ",
+                "█████████       ",
+                "██              ",
+                "██   ▄▄▄▄▄▄     ",
+                "██   ██████   ▄▄",
+                "▀▀   ██████   ██",
+                "     ▀▀▀▀▀▀   ██",
+                "              ██",
+                "       █████████",
             ]
         );
+        assert_eq!(
+            rows(DEX_SPRITE_SMALL),
+            ["█▀▀▀▀   ", "█ ████ ▄", "▀ ████ █", "   ▄▄▄▄█"]
+        );
+        // The second corner is the first one turned half way round.
+        for bitmap in [DEX_SPRITE, DEX_SPRITE_SMALL] {
+            let turned: Vec<String> = bitmap
+                .iter()
+                .rev()
+                .map(|row| row.chars().rev().collect())
+                .collect();
+            assert_eq!(turned, bitmap);
+        }
     }
 
     #[test]
     fn a_dot_beside_ink_is_two_colors_in_one_cell() {
         let palette = PixelPalette::new(Surface::Dark, ColorDepth::TrueColor);
         let lines =
-            PixelCanvas::sprite(DEX_SPRITE, 1, Tone::Ink, Some(Tone::Signal)).lines(&palette);
-        let dot = lines[3]
-            .spans
-            .iter()
-            .find(|span| span.style.bg.is_some())
-            .expect("the dot shares a cell with ink above it");
+            PixelCanvas::sprite(&["##.", "oo."], 1, Tone::Ink, Some(Tone::Signal)).lines(&palette);
+        let dot = &lines[0].spans[0];
         assert_eq!(dot.content, "▀▀");
         assert_eq!(dot.style.fg, Some(Color::Rgb(0xf5, 0xf4, 0xf7)));
         assert_eq!(dot.style.bg, Some(Color::Rgb(0x8f, 0x83, 0xff)));
@@ -945,21 +933,13 @@ mod tests {
     #[test]
     fn colors_step_down_with_the_terminal() {
         let signal = |depth| PixelPalette::new(Surface::Light, depth).color(Tone::Signal);
-        assert_eq!(
-            signal(ColorDepth::TrueColor),
-            Some(Color::Rgb(0x68, 0x57, 0xfe))
-        );
-        assert_eq!(signal(ColorDepth::Ansi256), Some(Color::Indexed(63)));
-        assert_eq!(signal(ColorDepth::Ansi16), Some(Color::LightMagenta));
-        // Without color, sparks and captions keep their shape in the text
-        // color; only Dex's own dot becomes a cutout.
-        assert_eq!(signal(ColorDepth::Mono), Some(Color::Reset));
-        assert_eq!(
-            PixelPalette::new(Surface::Light, ColorDepth::Mono).color(Tone::SignalDot),
-            None
-        );
+        assert_eq!(signal(ColorDepth::TrueColor), Color::Rgb(0x68, 0x57, 0xfe));
+        assert_eq!(signal(ColorDepth::Ansi256), Color::Indexed(63));
+        assert_eq!(signal(ColorDepth::Ansi16), Color::LightMagenta);
+        // Without color, every shape keeps its form in the text color.
+        assert_eq!(signal(ColorDepth::Mono), Color::Reset);
         let mono = PixelPalette::new(Surface::Light, ColorDepth::Mono);
-        assert_eq!(mono.color(Tone::Ink), Some(Color::Reset));
+        assert_eq!(mono.color(Tone::Ink), Color::Reset);
         assert_eq!(mono.text_style(Tone::Success), Style::default());
         assert_eq!(nearest_indexed((0x80, 0x80, 0x80)), 244);
         assert_eq!(nearest_indexed((0, 0, 0)), 16);
@@ -1018,13 +998,10 @@ mod tests {
     #[test]
     fn the_terminal_palette_draws_ink_in_the_terminals_own_foreground() {
         let dark = PixelPalette::for_terminal(ColorDepth::TrueColor, None);
-        assert_eq!(dark.color(Tone::Ink), Some(Color::Reset));
-        assert_eq!(dark.color(Tone::Signal), Some(Color::Rgb(0x8f, 0x83, 0xff)));
+        assert_eq!(dark.color(Tone::Ink), Color::Reset);
+        assert_eq!(dark.color(Tone::Signal), Color::Rgb(0x8f, 0x83, 0xff));
         let light = PixelPalette::for_terminal(ColorDepth::TrueColor, Some("0;15"));
-        assert_eq!(
-            light.color(Tone::Signal),
-            Some(Color::Rgb(0x68, 0x57, 0xfe))
-        );
+        assert_eq!(light.color(Tone::Signal), Color::Rgb(0x68, 0x57, 0xfe));
         assert_eq!(Surface::from_colorfgbg("15;default;0"), Some(Surface::Dark));
         assert_eq!(Surface::from_colorfgbg("nonsense"), None);
         assert_eq!(Surface::of(Color::Rgb(255, 255, 255)), Some(Surface::Light));
@@ -1052,9 +1029,9 @@ mod tests {
             "the caption turns green with the signal"
         );
         assert_eq!(DexScene::Idle.lines(&palette, 80).len(), 8);
-        // A stopped Dex is dimmed and its signal is a hole, with or without color.
+        // A stopped Dex is dimmed and its point is a hole, with or without color.
         let stopped = DexScene::TryAgain.canvas(1).lines(&palette);
-        assert_eq!(text(&stopped)[3], "███    ▀██▀▀███ ");
+        assert_eq!(text(&stopped)[3], "██            ▄▄");
         assert!(
             stopped
                 .iter()
@@ -1089,7 +1066,7 @@ mod tests {
         let mono = PixelPalette::new(Surface::Dark, ColorDepth::Mono);
         assert_eq!(
             text(&canvas.lines(&mono))[0],
-            "          ██████████            "
+            "██████████████████              "
         );
     }
 
@@ -1099,7 +1076,7 @@ mod tests {
         let plain = ansi_lines(&DexScene::SignIn.lines(&mono, 80));
         assert!(plain.iter().all(|line| !line.contains('\x1b')));
         assert!(plain.iter().all(|line| !line.ends_with(' ')));
-        assert_eq!(plain[0], "   ▄▄█████▄▄");
+        assert_eq!(plain[0], "█████████");
         let color = PixelPalette::for_terminal(ColorDepth::Ansi16, None);
         let lines = ansi_lines(&DexScene::LevelClear.lines(&color, 80));
         // Ink is the terminal's foreground, so it needs no code; the dot is green.
@@ -1107,7 +1084,7 @@ mod tests {
         assert!(lines.iter().any(|line| line.contains("\x1b[32m")));
         let truecolor = PixelPalette::new(Surface::Dark, ColorDepth::TrueColor);
         let lines = ansi_lines(&DexScene::Idle.lines(&truecolor, 80));
-        assert!(lines[3].contains("\x1b[38;2;245;244;247;48;2;143;131;255m▀▀\x1b[0m"));
+        assert!(lines[3].contains("\x1b[38;2;143;131;255m██████\x1b[0m"));
     }
 
     #[test]
@@ -1129,18 +1106,10 @@ mod tests {
         // Command output draws ink in the terminal's own color (`Reset`).
         let palette = PixelPalette::for_terminal(ColorDepth::TrueColor, None);
         let lines =
-            PixelCanvas::sprite(DEX_SPRITE, 1, Tone::Ink, Some(Tone::Signal)).lines(&palette);
-        let signal = Some(Color::Rgb(0x8f, 0x83, 0xff));
-        for span in lines.iter().flat_map(|line| &line.spans) {
-            assert_ne!(span.style.bg, Some(Color::Reset), "{span:?}");
-        }
-        // Row 4 holds the dot's lower pixel over ink: a lower half block in
-        // the foreground on the dot's color.
-        let lower = lines[4]
-            .spans
-            .iter()
-            .find(|span| span.style.bg == signal)
-            .expect("dot over ink");
+            PixelCanvas::sprite(&["oo", "##"], 1, Tone::Ink, Some(Tone::Signal)).lines(&palette);
+        // A lower half block in the foreground on the dot's color.
+        let lower = &lines[0].spans[0];
+        assert_eq!(lower.style.bg, Some(Color::Rgb(0x8f, 0x83, 0xff)));
         assert_eq!(
             (lower.content.as_ref(), lower.style.fg),
             ("▄▄", Some(Color::Reset))
@@ -1160,10 +1129,9 @@ mod tests {
             Tone::Success,
             Tone::Spark,
         ] {
-            assert_eq!(palette.color(tone), Some(text), "{tone:?}");
+            assert_eq!(palette.color(tone), text, "{tone:?}");
         }
-        assert_eq!(palette.color(Tone::SignalDot), None);
         let command = PixelPalette::for_terminal(ColorDepth::Mono, None);
-        assert_eq!(command.color(Tone::Ink), Some(Color::Reset));
+        assert_eq!(command.color(Tone::Ink), Color::Reset);
     }
 }
