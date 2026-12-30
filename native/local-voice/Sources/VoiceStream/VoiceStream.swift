@@ -35,25 +35,26 @@ struct VoiceStream {
     static func main() async {
         guard hostConnected() else { return }
         let voice = LocalVoice()
+        let args = Array(CommandLine.arguments.dropFirst())
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        let stop = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: .main)
+        let stop = args == ["--pcm-48k-mono"] ? nil
+            : DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: .main)
         let cancel: @MainActor @Sendable () -> Void = {
             voice.stop()
             exit(0)
         }
         term.setEventHandler { MainActor.assumeIsolated { cancel() } }
-        stop.setEventHandler { MainActor.assumeIsolated { cancel() } }
+        stop?.setEventHandler { MainActor.assumeIsolated { cancel() } }
         term.resume()
-        stop.resume()
+        stop?.resume()
         defer {
             term.cancel()
-            stop.cancel()
+            stop?.cancel()
         }
 
         do {
             let input: LocalVoice.Input
-            let args = Array(CommandLine.arguments.dropFirst())
             if args == ["--listen"] {
                 try await confirmMicrophoneAccess(
                     status: AVCaptureDevice.authorizationStatus(for: .audio),
@@ -65,6 +66,8 @@ struct VoiceStream {
             } else if args.count == 2, args[0] == "--replay", args[1].hasPrefix("/") {
                 input = .file(URL(filePath: args[1]))
                 emit("listening")
+            } else if args == ["--pcm-48k-mono"] {
+                input = .pcm48kMono(pcmPackets(FileHandle.standardInput)) { emit("listening") }
             } else {
                 emit("error", "Expected --listen or --replay /absolute/path.aiff")
                 exit(1)
@@ -81,6 +84,33 @@ struct VoiceStream {
         } catch {
             emit("error", "On-device dictation stopped. Check the audio source and try again.")
             exit(1)
+        }
+    }
+
+    private static func pcmPackets(_ input: FileHandle) -> AsyncThrowingStream<Data, Error> {
+        let packetSize = 2048 * MemoryLayout<Float>.size
+        return AsyncThrowingStream(bufferingPolicy: .bufferingOldest(16)) { continuation in
+            continuation.onTermination = { _ in input.readabilityHandler = nil }
+            // FileHandle serializes reads. Accumulate a full packet even when
+            // a socket or pipe splits a write across multiple reads.
+            input.readabilityHandler = { handle in
+                var packet = Data()
+                do {
+                    while packet.count < packetSize {
+                        guard let bytes = try handle.read(upToCount: packetSize - packet.count), !bytes.isEmpty
+                        else {
+                            continuation.finish(throwing: CancellationError())
+                            return
+                        }
+                        packet.append(bytes)
+                    }
+                    if case .dropped = continuation.yield(packet) {
+                        continuation.finish(throwing: LocalVoice.Failure.unsupportedAudio)
+                    }
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
         }
     }
 }

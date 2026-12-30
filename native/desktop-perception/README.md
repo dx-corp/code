@@ -78,6 +78,23 @@ the next snapshot or stop. It checks the full value before trimming it for
 display. A missing field, unreadable value or different window fails the check.
 The digest stays in memory on the Mac. A failed check never triggers a second write.
 
+## Selected window for the Live pilot
+
+`select_window` pins one visible `window_id` and its process. `window_keyframe`
+and `window_ocr` each use a ScreenCaptureKit filter for that window, with child
+windows excluded. `window_snapshot` reads Accessibility elements only after
+matching a unique window for that owner, title and bounds. If the AX match is ambiguous,
+the snapshot contains the verified window bounds and an empty element list so a
+point can still be grounded in locally recognized text. The display stream and
+general action RPCs are unavailable while a selected window is pinned.
+
+`window_point` checks that the target is still visible in the selected window.
+`window_scroll` can send one bounded vertical wheel event per selection. The
+helper checks the selected app's focused window and the hit position immediately
+before dispatch, then verifies movement on the same Accessibility scrollbar.
+`monitor_input` runs the takeover and double Escape watcher without capture.
+`stop` clears the selection and removes the watcher.
+
 ## Measuring
 
 `perception-bench` floats a small window that it does not focus, watches only

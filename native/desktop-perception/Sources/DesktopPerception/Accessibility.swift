@@ -163,11 +163,34 @@ public final class AccessibilityReader {
     }
 
     public func snapshot(of app: NSRunningApplication?) -> AXSnapshot? {
+        snapshot(of: app, selected: nil)
+    }
+
+    public func snapshot(of selected: SelectedWindow) -> AXSnapshot? {
+        snapshot(of: selected.app, selected: selected)
+    }
+
+    private func snapshot(of app: NSRunningApplication?, selected: SelectedWindow?) -> AXSnapshot? {
         // Only the very next observation can confirm a successful set_value.
         let check = replacement
         clearTarget()
         guard let app else { return nil }
-        let observed = readTarget(app)
+        let observed: ActionTarget<AXUIElement>
+        if let selected {
+            guard let box = selected.bounds else { return nil }
+            let root = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(root, 0.25)
+            let windows: [AXUIElement] = attribute(root, kAXWindowsAttribute) ?? []
+            let matches = windows.filter { frameOf($0) == box }
+            let candidate = matches.count == 1 ? matches[0] : nil
+            let title = candidate.flatMap { attribute($0, kAXTitleAttribute) as String? }
+            let window = selected.identifiesAccessibilityWindow(box, title: title) ? candidate : nil
+            observed = ActionTarget(pid: app.processIdentifier, window: window,
+                                    title: window.flatMap { attribute($0, kAXTitleAttribute) as String? },
+                                    frame: box, focused: nil)
+        } else {
+            observed = readTarget(app)
+        }
         target = observed
         let window = observed.window
         let focused = observed.focused
@@ -179,6 +202,10 @@ public final class AccessibilityReader {
 
         func visit(_ element: AXUIElement, _ id: String, _ depth: Int) {
             guard nodes.count < maxNodes, depth <= maxDepth else { return }
+            if selected != nil {
+                // Some AX trees link to windows and UI outside their subtree.
+                guard element == window || (attribute(element, kAXWindowAttribute) as AXUIElement?) == window else { return }
+            }
             let role: String = attribute(element, kAXRoleAttribute) ?? "AXUnknown"
             let label = text(attribute(element, kAXTitleAttribute) as String?)
                 ?? text(attribute(element, kAXDescriptionAttribute) as String?)
@@ -197,7 +224,9 @@ public final class AccessibilityReader {
             let keep = label != nil || value != nil || actionable.contains(role) || isFocused
             if keep {
                 let frame = frameOf(element)
-                if frame != nil || isFocused {
+                if selected.map({ _ in
+                    frame.flatMap { observed.frame?.rect.contains($0.rect) } == true
+                }) ?? (frame != nil || isFocused) {
                     elements[id] = element
                     if label != nil || value != nil { labelled += 1 }
                     if isFocused { focusedID = id }
@@ -219,11 +248,40 @@ public final class AccessibilityReader {
         if let focused, nodes.isEmpty {
             visit(focused, "f", 0)
         }
+        if let selected, selected.bounds != observed.frame {
+            clearTarget()
+            return nil
+        }
         return AXSnapshot(
             pid: app.processIdentifier, bundleID: app.bundleIdentifier, app: app.localizedName,
             window: text(observed.title),
             windowFrame: observed.frame, focusedID: focusedID, nodes: nodes,
             sparse: labelled < 6, valueVerified: valueVerified)
+    }
+
+    /// Resolve the actual scroll area hit by the pointer and require its live
+    /// numeric vertical position. Only the same scrollbar can verify a scroll.
+    func verticalScrollbar(in selected: SelectedWindow, at point: CGPoint) -> (AXUIElement, Double)? {
+        let root = AXUIElementCreateApplication(selected.app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.25)
+        guard let target, let window = target.window, let frame = target.frame, selected.allowsInput,
+              (attribute(root, kAXFocusedWindowAttribute) as AXUIElement?) == window,
+              selected.identifiesAccessibilityWindow(frame, title: target.title),
+              target.permits("scroll", current: readTarget(selected.app), point: point) else { return nil }
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success else { return nil }
+        for _ in 0..<maxDepth {
+            guard let element = hit, element != window,
+                  (attribute(element, kAXWindowAttribute) as AXUIElement?) == window else { return nil }
+            if (attribute(element, kAXRoleAttribute) as String?) == "AXScrollArea" {
+                guard let bar: AXUIElement = attribute(element, kAXVerticalScrollBarAttribute),
+                      (attribute(bar, kAXWindowAttribute) as AXUIElement?) == window,
+                      let value: NSNumber = attribute(bar, kAXValueAttribute), value.doubleValue.isFinite else { return nil }
+                return (bar, value.doubleValue)
+            }
+            hit = attribute(element, kAXParentAttribute)
+        }
+        return nil
     }
 
     /// Press an element through its own action, never by a guessed pixel.

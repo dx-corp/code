@@ -32,6 +32,17 @@ public enum Input {
         post(CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1, wheel1: -dy, wheel2: 0, wheel3: 0))
     }
 
+    /// Post one wheel event at the already verified position without moving the cursor.
+    public static func scrollInWindow(at point: CGPoint, dy: Int32, pid: pid_t) -> Bool {
+        let source = CGEventSource(stateID: .hidSystemState)
+        guard let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1, wheel1: -dy, wheel2: 0, wheel3: 0)
+        else { return false }
+        event.location = point
+        event.setIntegerValueField(.eventSourceUserData, value: marker)
+        event.postToPid(pid)
+        return true
+    }
+
     public static func type(_ text: String) {
         let source = CGEventSource(stateID: .hidSystemState)
         let units = Array(text.utf16)
@@ -98,10 +109,15 @@ public final class TakeoverMonitor {
         event.cgEvent?.getIntegerValueField(.eventSourceUserData) == Input.marker
     }
 
-    public func start() {
-        guard monitors.isEmpty else { return }
+    @discardableResult
+    public func start() -> Bool {
+        start { mask, callback in NSEvent.addGlobalMonitorForEvents(matching: mask, handler: callback) }
+    }
+
+    func start(register: (NSEvent.EventTypeMask, @escaping (NSEvent) -> Void) -> Any?) -> Bool {
+        guard monitors.isEmpty else { return monitors.count == 2 }
         let pointer: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel, .leftMouseDragged]
-        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: pointer, handler: { [weak self] event in
+        if let monitor = register(pointer, { [weak self] event in
             guard let self, !Self.isOurs(event) else { return }
             // A resting hand jitters; require a real move.
             if event.type == .mouseMoved, abs(event.deltaX) + abs(event.deltaY) < 3 { return }
@@ -110,7 +126,7 @@ public final class TakeoverMonitor {
             self.lastPointer = now
             self.onSignal(.pointer)
         }) { monitors.append(monitor) }
-        if let monitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown], handler: { [weak self] event in
+        if let monitor = register([.keyDown], { [weak self] event in
             guard let self, !Self.isOurs(event) else { return }
             if event.keyCode == 53 {
                 let now = ProcessInfo.processInfo.systemUptime
@@ -124,6 +140,7 @@ public final class TakeoverMonitor {
             }
             self.onSignal(.keyboard)
         }) { monitors.append(monitor) }
+        return monitors.count == 2
     }
 
     public func stop() {
