@@ -89,9 +89,9 @@ def non_execution(record, timeline):
         return False
     if any(timeline.get(k) != record.get(k) for k in ("request_id", "organization_id", "workspace_id")):
         raise ValueError("timeline tenant or request mismatch")
-    if record.get("terminal_http_status") != 503 or record.get("error_code") != "http_error":
+    if record.get("terminal_http_status") != 503 or not record.get("error_code"):
         return False
-    if timeline.get("terminal_status") != 503 or timeline.get("error_code") != "http_error":
+    if timeline.get("terminal_status") != 503 or timeline.get("error_code") != record["error_code"]:
         return False
     phases = load_json(timeline["phases"])
     order = ["decode", "auth", "plan", "admission", "prompts", "token_estimate",
