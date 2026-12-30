@@ -174,7 +174,7 @@ pub trait FinalCheck: Send + Sync {
         _asked: &'a str,
         reply: &'a str,
         outputs: &'a [crate::TurnOutput],
-        _failed: &'a [crate::TurnOutput],
+        _failed: &'a [crate::TurnFailure],
         held: &'a [crate::ToolName],
     ) -> futures_util::future::BoxFuture<'a, Reflection> {
         Box::pin(async move {

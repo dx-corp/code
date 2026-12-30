@@ -967,7 +967,7 @@ impl dex_loop::FinalCheck for MeteredReviewer {
         _asked: &'a str,
         reply: &'a str,
         _outputs: &'a [dex_loop::TurnOutput],
-        _failed: &'a [dex_loop::TurnOutput],
+        _failed: &'a [dex_loop::TurnFailure],
         _held: &'a [dex_loop::ToolName],
     ) -> futures_util::future::BoxFuture<'a, dex_loop::Reflection> {
         Box::pin(async move {
@@ -1151,7 +1151,7 @@ impl dex_loop::FinalCheck for SalvagingReviewer {
         _asked: &'a str,
         reply: &'a str,
         _outputs: &'a [dex_loop::TurnOutput],
-        _failed: &'a [dex_loop::TurnOutput],
+        _failed: &'a [dex_loop::TurnFailure],
         _held: &'a [dex_loop::ToolName],
     ) -> futures_util::future::BoxFuture<'a, dex_loop::Reflection> {
         Box::pin(async move {
