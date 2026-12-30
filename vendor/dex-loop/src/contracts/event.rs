@@ -437,7 +437,7 @@ impl AddAssign for Usage {
 /// Where one model step's wall clock went. Every span is measured from the
 /// moment the step's request began. Nothing here is request or response
 /// content, and it never enters the model request.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepTiming {
     /// Building the request. Zero on a retry.
     pub prepare_ms: u64,
@@ -471,6 +471,9 @@ pub struct StepTiming {
     /// model port that does not report it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish_reason: Option<FinishReason>,
+    /// Tool results rendered in this completed request. Absent on older rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<crate::ModelFlow>,
 }
 
 /// Why a model response ended, in the OpenTelemetry GenAI
@@ -2066,6 +2069,7 @@ mod tests {
                 tool_schema_bytes: 4096,
                 instructions_bytes: 0,
                 finish_reason: Some(FinishReason::ToolCalls),
+                flow: None,
             }),
         };
         let value = serde_json::to_value(&step).expect("encode");
