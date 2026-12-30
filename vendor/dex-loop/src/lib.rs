@@ -54,6 +54,8 @@ mod context;
 mod engine;
 #[path = "contracts/event.rs"]
 mod event;
+#[path = "contracts/flow.rs"]
+mod flow;
 // Field names and machine timestamps in text a person reads, and their
 // plain-words rewrite.
 #[path = "safety/human_text.rs"]
@@ -116,6 +118,7 @@ pub use event::{
     PosthogPageviewQuestion, action_answer_event_id, posthog_query_event_id,
     posthog_setup_event_id,
 };
+pub use flow::{FlowFields, ModelFlow};
 pub use managed_inference_contract::ManagedInferenceProviderBinding;
 pub use page::{
     PageAdmission, PageCollection, PageContext, PageFilter, PageRead, PageRecord, is_record_id,
