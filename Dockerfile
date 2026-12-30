@@ -77,6 +77,13 @@ COPY vendor/zstd-sys-2.0.16+zstd.1.5.7 ./vendor/zstd-sys-2.0.16+zstd.1.5.7
 COPY vendor/tokio-websockets-0.10.1 ./vendor/tokio-websockets-0.10.1
 COPY vendor/aws-smithy-schema-0.2.0 ./vendor/aws-smithy-schema-0.2.0
 COPY vendor/aws-smithy-xml-0.62.0 ./vendor/aws-smithy-xml-0.62.0
+# Publishing sets none of these, so the workspace's release profile applies.
+# A pull request's build, which ships nothing, turns the optimizer off
+# (PR_CARGO_ARGS in scripts/ci/pr-image-builds.py). They come before the
+# dependency cook so that it and the final build compile the same profile.
+ARG CARGO_PROFILE_RELEASE_OPT_LEVEL
+ARG CARGO_PROFILE_RELEASE_LTO
+ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS
 RUN cargo chef cook --release --locked -p maestro --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock ./
 COPY packages/execpolicy-rs ./packages/execpolicy-rs
