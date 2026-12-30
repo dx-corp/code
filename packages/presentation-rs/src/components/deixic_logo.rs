@@ -473,7 +473,7 @@ mod tests {
     fn mark_tiers_by_height() {
         assert_eq!(logo_line_count(COMPACT_MIN_HEIGHT - 1), 0);
         assert_eq!(logo_line_count(COMPACT_MIN_HEIGHT), 4);
-        assert_eq!(logo_visual_width(COMPACT_MIN_HEIGHT), 10);
+        assert_eq!(logo_visual_width(COMPACT_MIN_HEIGHT), 8);
         assert_eq!(logo_line_count(FULL_MIN_HEIGHT), 8);
         assert_eq!(logo_visual_width(FULL_MIN_HEIGHT), 16);
         for height in [COMPACT_MIN_HEIGHT, FULL_MIN_HEIGHT] {
@@ -498,20 +498,17 @@ mod tests {
             Some(theme(Color::Rgb(0x17, 0x16, 0x24))),
             ColorDepth::TrueColor,
         );
-        assert_eq!(dark.color(Tone::Ink), Some(Color::Rgb(1, 2, 3)));
-        assert_eq!(dark.color(Tone::Signal), Some(Color::Rgb(0x8f, 0x83, 0xff)));
+        assert_eq!(dark.color(Tone::Ink), Color::Rgb(1, 2, 3));
+        assert_eq!(dark.color(Tone::Signal), Color::Rgb(0x8f, 0x83, 0xff));
         let light = pixel_palette(
             Some(theme(Color::Rgb(255, 255, 255))),
             ColorDepth::TrueColor,
         );
-        assert_eq!(
-            light.color(Tone::Signal),
-            Some(Color::Rgb(0x68, 0x57, 0xfe))
-        );
+        assert_eq!(light.color(Tone::Signal), Color::Rgb(0x68, 0x57, 0xfe));
         // No theme: the terminal's own foreground, so it reads on any background.
         assert_eq!(
             pixel_palette(None, ColorDepth::TrueColor).color(Tone::Ink),
-            Some(Color::Reset)
+            Color::Reset
         );
         assert_eq!(
             PixelCanvas::sprite(DEX_SPRITE, 1, Tone::Ink, Some(Tone::Signal)).rows() as u16,

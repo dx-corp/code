@@ -395,7 +395,7 @@ pub struct SplashScreen {
     pub title: String,
     /// Subtitle text
     pub subtitle: Option<String>,
-    /// When true, prepend the Deixic Dex ghost mark
+    /// When true, prepend Dex's mark
     pub show_logo: bool,
 }
 
@@ -424,7 +424,7 @@ impl SplashScreen {
         self
     }
 
-    /// Show/hide the Deixic ghost mark
+    /// Show/hide Dex's mark
     #[must_use]
     pub fn show_logo(mut self, show: bool) -> Self {
         self.show_logo = show;

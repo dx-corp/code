@@ -360,9 +360,9 @@ mod tests {
                 super::super::deixic_logo::pixel_palette(Some(theme), ColorDepth::TrueColor);
             assert!(matches!(
                 palette.color(Tone::Signal),
-                Some(Color::Rgb(_, g, b)) if b > g
+                Color::Rgb(_, g, b) if b > g
             ));
-            assert_eq!(palette.color(Tone::Ink), Some(theme.text));
+            assert_eq!(palette.color(Tone::Ink), theme.text);
         }
     }
 
