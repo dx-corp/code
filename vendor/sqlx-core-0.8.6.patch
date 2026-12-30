@@ -129,3 +129,39 @@ diff --git a/BUILD.bazel b/BUILD.bazel
 +    }),
 +    version = "0.8.6",
 +)
+diff --git a/src/query.rs b/src/query.rs
+--- a/src/query.rs
++++ b/src/query.rs
+@@ -499,7 +499,7 @@
+ /// Execute a single SQL query as a prepared statement (explicitly created).
+ pub fn query_statement<'q, DB>(
+     statement: &'q DB::Statement<'q>,
+-) -> Query<'q, DB, <DB as Database>::Arguments<'_>>
++) -> Query<'q, DB, <DB as Database>::Arguments<'q>>
+ where
+     DB: Database,
+ {
+diff --git a/src/query_as.rs b/src/query_as.rs
+--- a/src/query_as.rs
++++ b/src/query_as.rs
+@@ -386,7 +386,7 @@
+ // Make a SQL query from a statement, that is mapped to a concrete type.
+ pub fn query_statement_as<'q, DB, O>(
+     statement: &'q DB::Statement<'q>,
+-) -> QueryAs<'q, DB, O, <DB as Database>::Arguments<'_>>
++) -> QueryAs<'q, DB, O, <DB as Database>::Arguments<'q>>
+ where
+     DB: Database,
+     O: for<'r> FromRow<'r, DB::Row>,
+diff --git a/src/query_scalar.rs b/src/query_scalar.rs
+--- a/src/query_scalar.rs
++++ b/src/query_scalar.rs
+@@ -365,7 +365,7 @@
+ // Make a SQL query from a statement, that is mapped to a concrete value.
+ pub fn query_statement_scalar<'q, DB, O>(
+     statement: &'q DB::Statement<'q>,
+-) -> QueryScalar<'q, DB, O, <DB as Database>::Arguments<'_>>
++) -> QueryScalar<'q, DB, O, <DB as Database>::Arguments<'q>>
+ where
+     DB: Database,
+     (O,): for<'r> FromRow<'r, DB::Row>,

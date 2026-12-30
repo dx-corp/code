@@ -111,7 +111,7 @@
     "crate": "sqlx-core",
     "omitted_archive_files": [],
     "patch": "sqlx-core-0.8.6.patch",
-    "patch_sha256": "7aac838d440b9e27010c33d1d53ad2a5ddd0bb1a98a306b98f1b28b5041acb5e",
+    "patch_sha256": "c303f5ad3d8b7d2bc5b5ac11a3023bd51fabbad1b22709086cc6253df0670ae1",
     "path": "sqlx-core-0.8.6",
     "version": "0.8.6"
   },
