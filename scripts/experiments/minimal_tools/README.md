@@ -144,12 +144,12 @@ not impute a zero cost, and is never presented as account billing proof.
 
 Optional `--timeline-logs` accepts a private Cloud Logging JSON export. A missing
 usage envelope is classified as verified non-execution only when the failed
-503/http_error ledger row has no provider attempts or usage body, and its exact
-request/tenant timeline contains the complete ordered accepted phase prefix
-ending in rejected `governance_input` or `budget`. Both stages precede provider
-dispatch. Missing, truncated, conflicting, or post-dispatch evidence stays
-unavailable. Report these requests separately; never treat an executed stream
-without usage as zero cost.
+503 ledger row has no provider attempts or usage body, and its exact
+request/tenant timeline has the same error code and contains the complete
+ordered accepted phase prefix ending in rejected `governance_input` or `budget`.
+Both stages precede provider dispatch. Missing, truncated, conflicting, or
+post-dispatch evidence stays unavailable. Report these requests separately; never treat
+an executed stream without usage as zero cost.
 
 ## Verification mode
 
