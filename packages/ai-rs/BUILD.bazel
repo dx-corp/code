@@ -15,7 +15,6 @@ rust_library(
     deps = [
         "@crates//:anyhow-1.0.103",
         "@crates//:base64-0.22.1",
-        "@crates//:eventsource-stream-0.2.3",
         "@crates//:futures-0.3.32",
         "//products/maestro/packages/runtime-contracts-rs:maestro_runtime_contracts",
         "@crates//reqwest",
