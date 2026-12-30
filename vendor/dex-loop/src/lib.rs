@@ -58,6 +58,8 @@ mod event;
 mod flow;
 // Field names and machine timestamps in text a person reads, and their
 // plain-words rewrite.
+#[path = "context/host_frames.rs"]
+pub mod host_frames;
 #[path = "safety/human_text.rs"]
 pub mod human_text;
 #[path = "context/page.rs"]
@@ -99,10 +101,10 @@ pub use context::{
     is_policy_blocked,
 };
 pub use engine::{
-    ACT, ANSWER_UNSUPPORTED_LINE, CODEMODE, CUT_OFF_NOTICE, DEFAULT_TOOL_CALL_DEADLINE, Engine,
-    Exit, FinalCheck, FinalReply, IDLE_SCRIPTS_NOTICE, RUN_REFERENCE, Reflection, TOOLS_CALL,
-    TOOLS_SEARCH, TurnPhase, act_argument_refusal, plan_digest, rejection_code, run_reference,
-    validate_args,
+    ACT, ANSWER_UNSUPPORTED_LINE, APPROVER_DECLINED, CODEMODE, CUT_OFF_NOTICE,
+    DEFAULT_TOOL_CALL_DEADLINE, Engine, Exit, FinalCheck, FinalReply, IDLE_SCRIPTS_NOTICE,
+    RUN_REFERENCE, Reflection, TOOLS_CALL, TOOLS_SEARCH, TurnPhase, act_argument_refusal,
+    plan_digest, rejection_code, run_reference, validate_args,
 };
 pub use event::{
     AUTO_APPROVER, ActionConfirmation, AnswerClaim, AnswerReply, ApprovalId, ApprovalMode,

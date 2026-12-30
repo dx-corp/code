@@ -319,6 +319,8 @@ pub struct Context {
     /// it begins. Only a stop naming a turn other than the running one lands
     /// here.
     stopped_turns: Vec<TurnId>,
+    /// The latest turn that ended because someone stopped it.
+    interrupted_turn: Option<TurnId>,
     attempt: Option<u32>,
     open_step: Option<OpenStep>,
     exposed: Vec<ToolName>,
@@ -442,6 +444,7 @@ impl Context {
             steers: Vec::new(),
             interrupt_requested: false,
             stopped_turns: Vec::new(),
+            interrupted_turn: None,
             attempt: None,
             open_step: None,
             exposed: Vec::new(),
@@ -859,6 +862,11 @@ impl Context {
              Current authority and confirmation requirements still apply."
                 .to_owned()
         })
+    }
+
+    /// The latest turn someone stopped: what it asked was called off.
+    pub fn interrupted_turn(&self) -> Option<&TurnId> {
+        self.interrupted_turn.as_ref()
     }
 
     pub fn history(&self) -> &[Entry] {
@@ -1947,6 +1955,7 @@ impl Context {
                 self.begin_next_pending_turn(cursor);
             }
             Event::Interrupted => {
+                self.interrupted_turn = self.turn.clone();
                 self.interrupted_answer = None;
                 self.answer_continuation_started = false;
                 self.attempt = None;

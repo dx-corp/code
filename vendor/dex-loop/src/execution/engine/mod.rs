@@ -99,7 +99,8 @@ const NOT_RUN_WALL: &str = "not executed: the time limit was reached before this
 /// retry, which mints a new `CallId` and can run the mutation twice.
 const UNKNOWN_NO_RETRY: &str = "outcome unknown: this call already started; do not retry it without first checking whether it took effect";
 const UNCERTAIN_REPEAT: &str = "not run: the same operation has an unknown outcome in this turn; check whether it took effect before trying again";
-const APPROVER_DECLINED: &str = "denied: the approver declined this call";
+/// The whole result of a call whose approver said no.
+pub const APPROVER_DECLINED: &str = "denied: the approver declined this call";
 const APPROVAL_MISMATCH: &str = "denied: the approval does not match this call's arguments";
 const MISSING_QUESTION: &str = "invalid call: args.question must be a non-empty string";
 const MISSING_QUERY: &str = "invalid call: args.query must be a non-empty string";
