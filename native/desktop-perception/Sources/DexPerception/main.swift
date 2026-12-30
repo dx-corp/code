@@ -1,6 +1,27 @@
 import AppKit
 import DesktopPerception
 
+// Window ownership only. The host correlates these IDs with the source the
+// person selected, and never hands permission to one of its own windows.
+if CommandLine.arguments.dropFirst().elementsEqual(["--live-windows"]) {
+    struct WindowOwner: Encodable {
+        let id: UInt32
+        let pid: Int32
+    }
+    guard let windows = CGWindowListCopyWindowInfo(
+        [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
+    ) as? [[String: Any]] else { exit(1) }
+    let owners: [WindowOwner] = windows.compactMap { window in
+        guard (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+              let id = window[kCGWindowNumber as String] as? NSNumber,
+              let pid = window[kCGWindowOwnerPID as String] as? NSNumber
+        else { return nil }
+        return WindowOwner(id: id.uint32Value, pid: pid.int32Value)
+    }
+    FileHandle.standardOutput.write(try JSONEncoder().encode(owners))
+    exit(0)
+}
+
 // dex-perception: the Mac eyes and hands for Ask Dex. The Electron host
 // starts it, speaks JSON lines on stdin/stdout, and kills it on Stop. Frames
 // stay in memory; nothing is written to disk.
@@ -15,8 +36,10 @@ func send(_ data: Data) {
 
 let hostPID = Int32(CommandLine.arguments.dropFirst().first(where: { Int32($0) != nil }) ?? "") ?? getppid()
 let reader = AccessibilityReader()
+var selectedWindow: SelectedWindow?
 var stream: ScreenStream?
 var monitor: TakeoverMonitor?
+var inputWatchHealth: Timer?
 var appObserver: NSObjectProtocol?
 // The last app other than the host that was in front. While the person types
 // into the Ask Dex bar, the host is frontmost; Dex works in this app.
@@ -34,16 +57,30 @@ let externalObserver = NSWorkspace.shared.notificationCenter.addObserver(
 func workingApp() -> NSRunningApplication? { AccessibilityReader.workingApp(excluding: hostPID, previous: lastExternal) }
 
 func stopAll() {
+    selectedWindow?.invalidate()
+    selectedWindow = nil
     reader.clearTarget()
     stream?.stop()
     stream = nil
     monitor?.stop()
     monitor = nil
+    inputWatchHealth?.invalidate()
+    inputWatchHealth = nil
     if let appObserver { NSWorkspace.shared.notificationCenter.removeObserver(appObserver) }
     appObserver = nil
 }
 
 func number(_ value: Any?) -> Double? { (value as? NSNumber)?.doubleValue }
+
+func startMonitor() -> Bool {
+    if monitor == nil {
+        monitor = TakeoverMonitor { signal in
+            selectedWindow?.invalidate()
+            send(Wire.event("user", ["signal": signal.rawValue]))
+        }
+    }
+    return monitor?.start() == true
+}
 
 func handle(_ request: [String: Any]) {
     let id = request["id"] ?? NSNull()
@@ -57,7 +94,20 @@ func handle(_ request: [String: Any]) {
     case "request_accessibility":
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         send(Wire.reply(id, ["accessibility": AXIsProcessTrustedWithOptions(options)]))
+    case "monitor_input":
+        guard AccessibilityReader.trusted, startMonitor() else { return send(Wire.failure(id, "accessibility_denied")) }
+        if inputWatchHealth == nil {
+            inputWatchHealth = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+                guard !AccessibilityReader.trusted else { return }
+                stopAll()
+                send(Wire.event("stopped", ["error": "accessibility_denied"]))
+            }
+        }
+        send(Wire.reply(id, ["monitoring": true]))
+    case "select_window", "window_snapshot", "window_keyframe", "window_ocr", "window_point", "window_scroll":
+        handleSelectedWindow(id, op, request)
     case "start":
+        guard selectedWindow == nil else { return send(Wire.failure(id, "selected_window_only")) }
         guard stream == nil else { return send(Wire.reply(id, ["running": true])) }
         guard ScreenStream.permitted else { return send(Wire.failure(id, "screen_recording_denied")) }
         let fps = Int(number(request["fps"]) ?? 4)
@@ -71,8 +121,7 @@ func handle(_ request: [String: Any]) {
                 }
             })
         stream = next
-        monitor = TakeoverMonitor { signal in send(Wire.event("user", ["signal": signal.rawValue])) }
-        monitor?.start()
+        _ = startMonitor()
         appObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { note in
@@ -102,6 +151,7 @@ func handle(_ request: [String: Any]) {
     case "stats":
         send(Wire.reply(id, Wire.object(stream?.currentStats() ?? CaptureStats())))
     case "snapshot":
+        guard selectedWindow == nil else { return send(Wire.failure(id, "selected_window_only")) }
         guard AccessibilityReader.trusted else { return send(Wire.failure(id, "accessibility_denied")) }
         send(Wire.reply(id, reader.snapshot(of: workingApp()).map { Wire.object($0) } ?? NSNull()))
     case "ocr":
@@ -118,9 +168,65 @@ func handle(_ request: [String: Any]) {
             }
         }
     case "act":
+        guard selectedWindow == nil else { return send(Wire.failure(id, "selected_window_only")) }
         send(act(id, request))
     default:
         send(Wire.failure(id, "unknown_op"))
+    }
+}
+
+func handleSelectedWindow(_ requestID: Any, _ op: String, _ request: [String: Any]) {
+    guard stream == nil, let rawID = number(request["window_id"]), let id = CGWindowID(exactly: rawID), id > 0
+    else { return send(Wire.failure(requestID, "selected_window_only")) }
+    if op == "select_window" {
+        guard ScreenStream.permitted else { return send(Wire.failure(requestID, "screen_recording_denied")) }
+        guard AccessibilityReader.trusted, startMonitor() else { return send(Wire.failure(requestID, "accessibility_denied")) }
+        if selectedWindow == nil { selectedWindow = SelectedWindow(id: id, excludingPID: hostPID) }
+        guard selectedWindow?.id == id, selectedWindow?.bounds != nil else { return send(Wire.failure(requestID, "target_changed")) }
+        return send(Wire.reply(requestID, ["window_id": id]))
+    }
+    guard let selected = selectedWindow, selected.id == id, selected.bounds != nil,
+          ScreenStream.permitted, AccessibilityReader.trusted
+    else { return send(Wire.failure(requestID, "target_changed")) }
+    switch op {
+    case "window_snapshot":
+        guard let snapshot = reader.snapshot(of: selected), var fields = Wire.object(snapshot) as? [String: Any]
+        else { return send(Wire.failure(requestID, "target_changed")) }
+        fields["window_id"] = id
+        send(Wire.reply(requestID, fields))
+    case "window_keyframe":
+        Task { @MainActor in
+            do {
+                let frame = try await selected.keyframe()
+                guard selectedWindow === selected, var fields = Wire.object(frame) as? [String: Any] else { throw SelectedWindow.Failure.changed }
+                fields["window_id"] = id
+                send(Wire.reply(requestID, fields))
+            } catch { send(Wire.failure(requestID, "window_capture_unavailable")) }
+        }
+    case "window_ocr":
+        guard let window = Wire.box(request["window"]) else { return send(Wire.failure(requestID, "target_changed")) }
+        Task { @MainActor in
+            do {
+                let hits = try await selected.recognize(window: window)
+                guard selectedWindow === selected else { throw SelectedWindow.Failure.changed }
+                send(Wire.reply(requestID, Wire.object(hits)))
+            } catch { send(Wire.failure(requestID, "window_capture_unavailable")) }
+        }
+    case "window_point":
+        guard let window = Wire.box(request["window"]), let target = Wire.box(request["target"])
+        else { return send(Wire.failure(requestID, "target_changed")) }
+        send(Wire.reply(requestID, ["verified": selected.visible(window: window, target: target)]))
+    case "window_scroll":
+        guard let window = Wire.box(request["window"]), let target = Wire.box(request["target"]),
+              let rawDY = number(request["dy"]), let dy = Int32(exactly: rawDY)
+        else { return send(Wire.failure(requestID, "target_changed")) }
+        let element = request["element"] as? String
+        Task { @MainActor in
+            let result = await selected.scroll(window: window, target: target, element: element, dy: dy, reader: reader)
+            send(Wire.reply(requestID, ["dispatched": result.dispatched, "verified": result.verified]))
+        }
+    default:
+        send(Wire.failure(requestID, "unknown_op"))
     }
 }
 

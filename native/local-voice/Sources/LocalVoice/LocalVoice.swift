@@ -1,4 +1,5 @@
 import AVFoundation
+import Foundation
 import Speech
 
 /// One session at a time. The caller owns keyboard input and decides what
@@ -8,6 +9,7 @@ public final class LocalVoice {
     public enum Input {
         case file(URL)
         case microphone(onStart: @MainActor () -> Void)
+        case pcm48kMono(AsyncThrowingStream<Data, Error>, onStart: @MainActor () -> Void)
     }
 
     public enum Failure: Error {
@@ -76,6 +78,8 @@ public final class LocalVoice {
             try Self.requirePermission(AVCaptureDevice.authorizationStatus(for: .audio))
         case .file(let url):
             guard url.isFileURL, (url.host ?? "").isEmpty else { throw Failure.unsupportedAudio }
+        case .pcm48kMono:
+            break
         }
         let session = Session()
         current = session
@@ -158,6 +162,29 @@ public final class LocalVoice {
                     let audio = mic.stream.map { chunk in
                         if let boundary = chunk.boundary { await pauses?.finalize(boundary) }
                         return chunk.input
+                    }
+                    try await analyzer.start(inputSequence: audio)
+                    try await analyzer.finalizeAndFinishThroughEndOfInput()
+                case .pcm48kMono(let packets, let onStart):
+                    guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules),
+                          let source = AVAudioFormat(
+                            commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false
+                          ), let converter = AVAudioConverter(from: source, to: format)
+                    else { throw Failure.unsupportedAudio }
+                    try check(session)
+                    onStart()
+                    let audio = packets.map { @MainActor bytes in
+                        try self.check(session)
+                        guard bytes.count == 2048 * MemoryLayout<Float>.size,
+                              let buffer = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 2048),
+                              let samples = buffer.floatChannelData?[0]
+                        else { throw Failure.unsupportedAudio }
+                        buffer.frameLength = 2048
+                        _ = bytes.copyBytes(to: UnsafeMutableRawBufferPointer(start: samples, count: bytes.count))
+                        if let pauses, let boundary = pauses.observe(buffer) {
+                            await pauses.finalize(boundary)
+                        }
+                        return try Microphone.convert(buffer, using: converter)
                     }
                     try await analyzer.start(inputSequence: audio)
                     try await analyzer.finalizeAndFinishThroughEndOfInput()
