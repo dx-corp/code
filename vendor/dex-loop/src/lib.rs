@@ -95,7 +95,8 @@ pub use content_policy::{
 };
 pub use context::{
     AttachmentInput, Context, Entry, MAX_CONTEXT_ATTACHMENTS, Message, POLICY_BLOCKED,
-    SlackDraftSubmission, TOOL_EVIDENCE_LIMIT, ToolEvidence, TurnOutput, is_policy_blocked,
+    SlackDraftSubmission, TOOL_EVIDENCE_LIMIT, ToolEvidence, TurnFailure, TurnOutput,
+    is_policy_blocked,
 };
 pub use engine::{
     ACT, ANSWER_UNSUPPORTED_LINE, CODEMODE, CUT_OFF_NOTICE, DEFAULT_TOOL_CALL_DEADLINE, Engine,

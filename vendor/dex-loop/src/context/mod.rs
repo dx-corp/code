@@ -214,6 +214,18 @@ pub struct TurnOutput {
     pub receipt: Option<ReceiptId>,
 }
 
+/// One call of the running turn that did not succeed, with the outcome the
+/// log recorded for it. An answer review reads these, so "it was refused",
+/// "it failed" and "it may have happened" stay different facts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurnFailure {
+    pub call: TurnOutput,
+    pub outcome: Outcome,
+    /// Whether the call was dispatched. `false` is a refusal before it ran,
+    /// so it changed nothing.
+    pub ran: bool,
+}
+
 /// The latest edited Slack draft and its delivery attempt in the running turn.
 /// Folded from owner events independently of bounded tool evidence and summaries.
 #[derive(Clone, Debug, PartialEq)]
@@ -332,7 +344,7 @@ pub struct Context {
     /// What this turn's tools returned, derived from the durable log, for a
     /// final check. Kept outside compactable history.
     turn_outputs: Vec<TurnOutput>,
-    turn_failures: Vec<TurnOutput>,
+    turn_failures: Vec<TurnFailure>,
     authorized_principal: Option<PrincipalId>,
     /// Unknown call outcomes in this turn, derived from the durable log.
     /// Kept outside model history so compaction cannot permit a fresh retry.
@@ -722,8 +734,33 @@ impl Context {
     /// What this turn's calls that did not succeed returned (a denial, a
     /// refusal or an error), oldest first. They prove no fact about the
     /// workspace; they show what Dex tried and why it got nothing.
-    pub fn turn_failures(&self) -> &[TurnOutput] {
+    pub fn turn_failures(&self) -> &[TurnFailure] {
         &self.turn_failures
+    }
+
+    /// The proposal of `call` while it has not been dispatched: a step call
+    /// still to run or parked on an approval, or a script's nested call that
+    /// never started.
+    fn unstarted_call(&self, call: &CallId) -> Option<ProposedCall> {
+        self.open_step
+            .as_ref()
+            .and_then(|step| {
+                step.calls
+                    .iter()
+                    .zip(&step.states)
+                    .find(|(proposal, state)| {
+                        &proposal.id == call
+                            && matches!(state, CallState::Todo | CallState::Parked { .. })
+                    })
+                    .map(|(proposal, _)| proposal.clone())
+            })
+            .or_else(|| {
+                self.nested_calls
+                    .iter()
+                    .find(|proposal| &proposal.id == call)
+                    .filter(|_| !self.uncertain_calls.iter().any(|prior| &prior.id == call))
+                    .cloned()
+            })
     }
 
     /// The admitted message that opened this turn, before any steers.
@@ -1543,7 +1580,12 @@ impl Context {
                 if *outcome == Outcome::Succeeded {
                     self.turn_outputs.push(record);
                 } else {
-                    self.turn_failures.push(record);
+                    let ran = self.unstarted_call(call).is_none();
+                    self.turn_failures.push(TurnFailure {
+                        call: record,
+                        outcome: *outcome,
+                        ran,
+                    });
                 }
                 self.scratch.finish(call, *outcome);
                 if let Some(proposal) = self.proposed_call(call).cloned()
@@ -1587,26 +1629,7 @@ impl Context {
                 // approval), or a script's nested call that never started. A
                 // started call's text could be the executor's, so it never
                 // counts.
-                let never_started = self
-                    .open_step
-                    .as_ref()
-                    .and_then(|step| {
-                        step.calls
-                            .iter()
-                            .zip(&step.states)
-                            .find(|(proposal, state)| {
-                                &proposal.id == call
-                                    && matches!(state, CallState::Todo | CallState::Parked { .. })
-                            })
-                            .map(|(proposal, _)| proposal.clone())
-                    })
-                    .or_else(|| {
-                        self.nested_calls
-                            .iter()
-                            .find(|proposal| &proposal.id == call)
-                            .filter(|_| !self.uncertain_calls.iter().any(|prior| &prior.id == call))
-                            .cloned()
-                    });
+                let never_started = self.unstarted_call(call);
                 if let Some(proposal) = never_started
                     && *outcome == Outcome::Failed
                     && matches!(output, Output::Text(text) if is_policy_blocked(text))

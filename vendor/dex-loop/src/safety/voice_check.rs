@@ -1782,7 +1782,10 @@ mod completion_claim_tests {
         let [failed] = context.turn_failures() else {
             panic!("the failed call is recorded");
         };
-        assert_eq!(failed.output, crate::Output::Text("not filed".into()));
+        assert_eq!(failed.call.output, crate::Output::Text("not filed".into()));
+        assert_eq!(failed.outcome, Outcome::Failed);
+        // No start was logged, so the call was refused before it ran.
+        assert!(!failed.ran);
         assert!(
             check_turn(
                 "I filed the billing outage incident.",
