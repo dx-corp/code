@@ -28,7 +28,6 @@ tracing.workspace = true
 uuid.workspace = true
 
 # SSE streaming for OpenAI Responses / Anthropic / Google APIs
-eventsource-stream.workspace = true
 
 # 1Password `op://` credential resolution (op_secret.rs)
 wait-timeout.workspace = true

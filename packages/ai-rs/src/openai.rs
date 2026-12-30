@@ -46,14 +46,12 @@
 //!
 //! Advantages: Simple, full control, minimal dependencies.
 //!
-//! ### 2. eventsource-stream Crate (Responses API)
+//! ### 2. Shared `sse::event_data` (Responses API)
 //!
 //! ```rust,ignore
-//! let mut sse_stream = stream
-//!     .map(|result| result.map_err(std::io::Error::other))
-//!     .eventsource();
+//! let mut sse_stream = crate::sse::event_data(stream);
 //! while let Some(event_result) = sse_stream.next().await {
-//!     // event_result contains parsed SSE event
+//!     // event_result contains the event's data
 //! }
 //! ```
 //!
@@ -104,7 +102,6 @@
 //! is made at runtime but with zero-cost static dispatch.
 
 use anyhow::{Context, Result};
-use eventsource_stream::Eventsource;
 use futures::StreamExt;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
@@ -2438,12 +2435,10 @@ impl OpenAiClient {
         let managed_gateway = self.managed_gateway;
 
         let producer = if is_responses_api {
-            // Use eventsource-stream for proper SSE parsing (Responses API)
+            // Use the shared SSE parser (Responses API)
             let stream = response.bytes_stream();
             tokio::spawn(async move {
-                let mut sse_stream = stream
-                    .map(|result| result.map_err(std::io::Error::other))
-                    .eventsource();
+                let mut sse_stream = crate::sse::event_data(stream);
 
                 let mut content_started = false;
                 let mut emitted_text = String::new();
@@ -2463,7 +2458,7 @@ impl OpenAiClient {
                     match event_result {
                         Ok(sse) => {
                             // Parse the SSE data as JSON
-                            let event: ResponsesSseEvent = match serde_json::from_str(&sse.data) {
+                            let event: ResponsesSseEvent = match serde_json::from_str(&sse) {
                                 Ok(e) => e,
                                 Err(_) => continue,
                             };

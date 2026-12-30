@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eventsource_stream::Eventsource;
 use futures::StreamExt;
 use reqwest::{
     Client, StatusCode,
@@ -1677,7 +1676,7 @@ async fn reader_loop(
         return;
     }
 
-    let mut stream = response.bytes_stream().eventsource();
+    let mut stream = maestro_ai::sse::event_data(response.bytes_stream());
     let mut saw_event = false;
     let mut coalesced_response_cursor = None;
 
@@ -1688,7 +1687,7 @@ async fn reader_loop(
                 match event {
                     Some(Ok(event)) => {
                         saw_event = true;
-                        match serde_json::from_str::<RemoteEnvelope>(&event.data) {
+                        match serde_json::from_str::<RemoteEnvelope>(&event) {
                             Ok(RemoteEnvelope::Message { cursor: next_cursor, message }) => {
                                 if !accepts_remote_message_cursor(
                                     cursor,

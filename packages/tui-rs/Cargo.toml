@@ -87,7 +87,6 @@ prost = "0.14"
 prost-types = "0.14"
 
 # SSE streaming for OpenAI Responses API
-eventsource-stream.workspace = true
 pin-project-lite = "0.2"
 
 # Utilities

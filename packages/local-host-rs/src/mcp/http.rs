@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::Poll;
 use std::time::Duration;
 
-use eventsource_stream::Eventsource;
 use futures::StreamExt;
 use reqwest::{Client, StatusCode, header};
 use tokio::sync::oneshot;
@@ -384,12 +383,12 @@ impl HttpConnection {
                 }
             };
 
-            let mut stream = response.bytes_stream().eventsource();
+            let mut stream = maestro_ai::sse::event_data(response.bytes_stream());
 
             while let Some(event) = stream.next().await {
                 match event {
                     Ok(ev) => {
-                        if let Ok(message) = serde_json::from_str::<McpIncomingMessage>(&ev.data) {
+                        if let Ok(message) = serde_json::from_str::<McpIncomingMessage>(&ev) {
                             match message {
                                 McpIncomingMessage::Response(response) => {
                                     if let Some(id) = response.id {
@@ -893,19 +892,18 @@ impl HttpConnection {
         response: reqwest::Response,
         request_id: u64,
     ) -> Result<McpResponse, HttpRequestError> {
-        let mut stream = response.bytes_stream().eventsource();
+        let mut stream = maestro_ai::sse::event_data(response.bytes_stream());
         while let Some(event) = stream.next().await {
             let event = event.map_err(|error| {
                 HttpRequestError::from_error(McpError::Protocol(format!(
                     "Failed to read response stream: {error}"
                 )))
             })?;
-            let message =
-                serde_json::from_str::<McpIncomingMessage>(&event.data).map_err(|error| {
-                    HttpRequestError::from_error(McpError::Protocol(format!(
-                        "Failed to parse response stream: {error}"
-                    )))
-                })?;
+            let message = serde_json::from_str::<McpIncomingMessage>(&event).map_err(|error| {
+                HttpRequestError::from_error(McpError::Protocol(format!(
+                    "Failed to parse response stream: {error}"
+                )))
+            })?;
             match message {
                 McpIncomingMessage::Response(response) if response.id == Some(request_id) => {
                     return Ok(response);

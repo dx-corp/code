@@ -6,7 +6,6 @@
 //! subsequent tool-result turn remains valid.
 
 use anyhow::{Context, Result};
-use eventsource_stream::Eventsource;
 use futures::StreamExt;
 use reqwest::header::CONTENT_TYPE;
 use serde::Deserialize;
@@ -107,10 +106,7 @@ impl KimiK3Client {
         }
 
         let (tx, rx) = mpsc::unbounded_channel();
-        let mut events = response
-            .bytes_stream()
-            .map(|result| result.map_err(std::io::Error::other))
-            .eventsource();
+        let mut events = crate::sse::event_data(response.bytes_stream());
 
         tokio::spawn(async move {
             let mut message_started = false;
@@ -132,11 +128,11 @@ impl KimiK3Client {
                     }
                 };
 
-                if event.data.trim().is_empty() {
+                if event.trim().is_empty() {
                     continue;
                 }
 
-                if event.data.trim() == "[DONE]" {
+                if event.trim() == "[DONE]" {
                     if text_started && !text_closed {
                         let _ = tx.send(StreamEvent::ContentBlockStop {
                             index: 0,
@@ -156,7 +152,7 @@ impl KimiK3Client {
                     return;
                 }
 
-                let chunk = match serde_json::from_str::<KimiChunk>(&event.data) {
+                let chunk = match serde_json::from_str::<KimiChunk>(&event) {
                     Ok(chunk) => chunk,
                     Err(error) => {
                         let _ = tx.send(StreamEvent::ProviderError {
