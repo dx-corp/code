@@ -127,6 +127,17 @@ The [event definitions](src/contracts/event.rs) describe the persisted log vocab
   approval receipts, questions, client-tool requests, compaction, and terminal
   events. While it writes and checks an answer it holds back, it also writes a
   fixed `WorkUpdate` line. `ToolFinished` records `succeeded`, `failed`, `running`, or `unknown`.
+- A step whose text is held back (`FinalCheck::defers_publication`) never shows
+  or keeps the text the model wrote beside its tool calls. Before the first call
+  starts, the engine writes that text's first sentence as one `WorkUpdate` when
+  it only says what Dex is about to do ("Checking who still has admin access in
+  Okta."). The sentence is unreviewed, so
+  [`lead_in_update`](src/execution/engine/progress.rs) keeps it only when it is
+  8 to 140 characters of plain words (no digit, link, markup or internal id),
+  opens with a recognised statement of intent and holds no word that carries a
+  result, and the workspace's writing rules for progress text accept it.
+  Anything else writes nothing. The step that offers no tools, a check that
+  buffers the reply and a host that authors it write no such line.
 
 ## Shared host recovery contracts
 

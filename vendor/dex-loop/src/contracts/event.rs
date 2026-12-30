@@ -1305,11 +1305,13 @@ pub enum Event {
         call: CallId,
         label: String,
     },
-    /// One short sentence on what a turn is working on. The engine appends a
-    /// fixed line while it writes and checks an answer it holds back; a host
-    /// may append its own. A surface shows the newest in its one status line,
-    /// in place of the line before it. Never part of the answer or of model
-    /// history, and never a finding: it is unverified.
+    /// One short sentence on what a turn is working on. While the engine holds
+    /// an answer back it appends a fixed line as it writes and checks it, and
+    /// the line the model wrote before a step's tool calls when that line only
+    /// says what Dex is about to do; a host may append its own. A surface shows
+    /// the newest in its one status line, in place of the line before it.
+    /// Never part of the answer or of model history, and never a finding: it
+    /// is unverified.
     WorkUpdate {
         text: String,
     },

@@ -754,6 +754,312 @@ async fn a_streamed_answer_writes_no_work_update() {
     assert!(work_updates(&log).is_empty());
 }
 
+const LEAD_IN: &str = "Checking who still has admin access in Okta.";
+const HELD_ANSWER: &str = "The GitHub re-read is queued.";
+
+/// One held turn: `first` is the model's first step, then it answers.
+async fn held_turn(
+    first: Vec<Result<dex_loop::ModelChunk, dex_loop::ModelError>>,
+    check: std::sync::Arc<dyn dex_loop::FinalCheck>,
+    policy: TurnContentPolicy,
+    budget: Budget,
+) -> (FakeLog, FakeTools, Context) {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![first, vec![text(HELD_ANSWER)]]);
+    let tools = FakeTools::new(vec![read_tool("read")]);
+    let mut ctx = start(&log, policy);
+    let _exit = dex_loop::Engine::new(
+        log.clone(),
+        model,
+        tools.clone(),
+        FakeEffects::default(),
+        dex_loop::Lexicon::new([
+            ("dex.read_attachment", "your attachment"),
+            ("oktapus", "the directory"),
+        ]),
+        budget,
+    )
+    .with_final_check(check)
+    .run(&mut ctx, &CancellationToken::new())
+    .await;
+    (log, tools, ctx)
+}
+
+async fn held_lead_in(lead_in: &str) -> (FakeLog, FakeTools, Context) {
+    held_turn(
+        vec![text(lead_in), call("read", json!({}))],
+        std::sync::Arc::new(QueuedNotDone),
+        TurnContentPolicy::default(),
+        budget(),
+    )
+    .await
+}
+
+/// While the answer is held, the line Dex wrote before its lookups is the
+/// status a person sees, and it is in the log before the first lookup starts.
+/// It is never text of the turn: not shown as the answer, not in the step, not
+/// in what the model reads back, not in `Final`.
+#[tokio::test]
+async fn a_held_step_shows_its_lead_in_before_its_lookups_run() {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![
+            text("Checking who still has admin "),
+            text("access in Okta. Then the access review.\n"),
+            call("read", json!({})),
+            call("read", json!({"again": true})),
+        ],
+        vec![text(HELD_ANSWER)],
+    ]);
+    let seen_by_the_tool = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let tools = FakeTools::new(vec![read_tool("read")]).on_run({
+        let (log, seen) = (log.clone(), seen_by_the_tool.clone());
+        move |_| seen.lock().unwrap().push(work_updates(&log))
+    });
+    let mut ctx = start(&log, TurnContentPolicy::default());
+    let exit = engine(&log, &model, &tools, budget())
+        .with_final_check(std::sync::Arc::new(QueuedNotDone))
+        .run(&mut ctx, &CancellationToken::new())
+        .await;
+    assert_eq!(exit, Ok(Exit::Done));
+    assert_eq!(tools.runs().len(), 2);
+    assert_eq!(
+        *seen_by_the_tool.lock().unwrap(),
+        vec![vec![LEAD_IN.to_owned()]; 2],
+        "each lookup ran with the line already in the log, written once"
+    );
+    assert_eq!(
+        work_updates(&log),
+        [LEAD_IN, "Checking the answer against your records."]
+    );
+    let events = log.events();
+    let line = events
+        .iter()
+        .position(|event| matches!(event, Event::WorkUpdate { .. }))
+        .unwrap();
+    let started = events
+        .iter()
+        .position(|event| matches!(event, Event::ToolStarted { .. }))
+        .unwrap();
+    assert!(line < started, "the line precedes the first lookup");
+    let steps: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::ModelStepCompleted { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(steps, ["", HELD_ANSWER]);
+    assert_eq!(log.text_writes().concat(), HELD_ANSWER);
+    assert!(events.iter().any(|event| matches!(
+        event, Event::Final { text, .. } if text == HELD_ANSWER
+    )));
+    for seen in model.seen() {
+        assert!(
+            !view(&seen).iter().any(|message| message.contains("Okta")),
+            "the model read its lead-in back"
+        );
+    }
+    assert!(!history(&ctx).iter().any(|message| message.contains("Okta")));
+
+    // A restart rebuilds the same turn from the log and writes nothing more.
+    let rows = log.len();
+    let mut again = log.rehydrate();
+    assert_eq!(ctx, again);
+    let exit = engine(&log, &model, &tools, budget())
+        .with_final_check(std::sync::Arc::new(QueuedNotDone))
+        .run(&mut again, &CancellationToken::new())
+        .await;
+    assert_eq!(exit, Ok(Exit::Done));
+    assert_eq!(log.len(), rows);
+}
+
+/// The line is made customer-safe like any text the engine writes, including
+/// the end of the text the filter was still holding when the call arrived.
+#[tokio::test]
+async fn a_lead_in_is_shown_in_customer_wording() {
+    let (log, tools, _) = held_lead_in("Checking dex.read_attachment against Okta").await;
+    assert_eq!(tools.runs().len(), 1);
+    assert_eq!(
+        work_updates(&log)[0],
+        "Checking your attachment against Okta."
+    );
+}
+
+/// The line is not reviewed, so anything that could be a fact shows nothing:
+/// the lookup's own label stays the status.
+#[tokio::test]
+async fn a_lead_in_that_could_state_a_fact_shows_nothing() {
+    let too_long = format!("Checking {}.", "the admin accounts ".repeat(8).trim_end());
+    assert!(too_long.chars().count() > 140);
+    for lead_in in [
+        // A digit.
+        "Checking the 3 admin accounts in Okta.",
+        // A count in words.
+        "Checking the three admin accounts in Okta.",
+        // An internal id, here one with no digit in it.
+        "Checking record aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.",
+        "Checking connection conn_oauth_0123456789abcdef.",
+        // A link.
+        "Checking https://acme.okta.com/admin.",
+        "Checking [the admin list](https://acme.okta.com).",
+        // A finding, with and without an opening that reads as intent.
+        "Okta admins are missing MFA.",
+        "Everything in Okta passes.",
+        "I found admins without MFA in Okta.",
+        "Checking Okta again because the admins have no MFA.",
+        "Checking why the admin accounts in Okta lost MFA.",
+        // A question, a fragment and a paragraph.
+        "Should I check the admin accounts in Okta?",
+        "Okta.",
+        too_long.as_str(),
+    ] {
+        let (log, tools, _) = held_lead_in(lead_in).await;
+        assert_eq!(tools.runs().len(), 1, "{lead_in}");
+        assert_eq!(
+            work_updates(&log),
+            ["Checking the answer against your records."],
+            "{lead_in}"
+        );
+    }
+}
+
+/// A step that goes straight to its lookups says nothing of its own.
+#[tokio::test]
+async fn a_held_step_with_no_lead_in_shows_nothing() {
+    let (log, tools, _) = held_turn(
+        vec![call("read", json!({}))],
+        std::sync::Arc::new(QueuedNotDone),
+        TurnContentPolicy::default(),
+        budget(),
+    )
+    .await;
+    assert_eq!(tools.runs().len(), 1);
+    assert_eq!(
+        work_updates(&log),
+        ["Checking the answer against your records."]
+    );
+}
+
+/// Text with no tool call is the answer however it reads: it is held and
+/// reviewed, and shown only as the answer.
+#[tokio::test]
+async fn an_answer_that_reads_like_a_lead_in_is_still_held() {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![vec![text(LEAD_IN)]]);
+    let tools = FakeTools::new(Vec::new());
+    let mut ctx = start(&log, TurnContentPolicy::default());
+    let exit = engine(&log, &model, &tools, budget())
+        .with_final_check(std::sync::Arc::new(QueuedNotDone))
+        .run(&mut ctx, &CancellationToken::new())
+        .await;
+    assert_eq!(exit, Ok(Exit::Done));
+    assert_eq!(
+        work_updates(&log),
+        ["Checking the answer against your records."]
+    );
+    let events = log.events();
+    let checking = events
+        .iter()
+        .position(|event| matches!(event, Event::WorkUpdate { .. }))
+        .unwrap();
+    let shown = events
+        .iter()
+        .position(|event| matches!(event, Event::TextDelta { .. } | Event::Final { .. }))
+        .unwrap();
+    assert!(checking < shown, "the answer shows only after the check");
+    assert_eq!(log.text_writes().concat(), LEAD_IN);
+}
+
+/// A workspace's writing rules apply to the line as they do to progress text:
+/// a line that breaks one is not shown, and the step still runs.
+#[tokio::test]
+async fn a_lead_in_that_breaks_a_writing_rule_shows_nothing() {
+    let (log, tools, _) = held_turn(
+        vec![text(LEAD_IN), call("read", json!({}))],
+        std::sync::Arc::new(QueuedNotDone),
+        TurnContentPolicy {
+            forbidden_terms: vec!["okta".into()],
+            ..TurnContentPolicy::default()
+        },
+        budget(),
+    )
+    .await;
+    assert_eq!(tools.runs().len(), 1);
+    assert_eq!(
+        work_updates(&log),
+        ["Checking the answer against your records."]
+    );
+}
+
+/// The step that offers no tools runs none, so its text announces nothing.
+#[tokio::test]
+async fn the_answer_only_step_shows_no_lead_in() {
+    let (log, tools, _) = held_turn(
+        vec![text(LEAD_IN), call("read", json!({}))],
+        std::sync::Arc::new(QueuedNotDone),
+        TurnContentPolicy::default(),
+        Budget {
+            max_steps: 0,
+            ..budget()
+        },
+    )
+    .await;
+    assert!(tools.runs().is_empty());
+    assert!(work_updates(&log).is_empty());
+}
+
+/// A check that also takes the reply as an unpublished candidate, or writes
+/// the reply itself.
+struct HostHandledReply {
+    authors: bool,
+}
+
+impl dex_loop::FinalCheck for HostHandledReply {
+    fn authors_reply(&self) -> bool {
+        self.authors
+    }
+
+    fn buffers_reply(&self) -> bool {
+        !self.authors
+    }
+
+    fn defers_publication(&self) -> bool {
+        true
+    }
+
+    fn check<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        _asked: &'a str,
+        reply: String,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, dex_loop::FinalReply> {
+        Box::pin(async move { reply.into() })
+    }
+}
+
+/// Where the host renders or writes the reply, model prose beside a call is
+/// a candidate or is discarded. Neither is a line to show.
+#[tokio::test]
+async fn a_host_handled_reply_shows_no_lead_in() {
+    for authors in [false, true] {
+        let (log, tools, _) = held_turn(
+            vec![text(LEAD_IN), call("read", json!({}))],
+            std::sync::Arc::new(HostHandledReply { authors }),
+            TurnContentPolicy::default(),
+            budget(),
+        )
+        .await;
+        assert_eq!(tools.runs().len(), 1, "authors: {authors}");
+        assert!(
+            !work_updates(&log).iter().any(|line| line == LEAD_IN),
+            "authors: {authors}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn stopping_during_review_never_publishes_the_draft() {
     let log = FakeLog::default();
