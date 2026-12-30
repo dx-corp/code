@@ -51,6 +51,38 @@ versioning when releases are cut.
   and keep scheduled public runs inert so public publishing stays downstream of
   the internal source-of-truth release.
 
+## [0.10.123] - 2026-12-30
+
+### Added
+
+- Center the native workbench on the open conversation (#37161). <!-- maestro-release-note:6614333f5601 -->
+- Review saved changes beside the native conversation (#37158). <!-- maestro-release-note:ca30fe0287b0 -->
+- Surface active work in the native session sidebar (#37134). <!-- maestro-release-note:33a84c5771b5 -->
+- Fold native tool activity into the conversation (#37132). <!-- maestro-release-note:75da212313d1 -->
+- Compact, searchable native model picker (#37097). <!-- maestro-release-note:67344d5c6031 -->
+- Preview and import named personal MCP servers (#37029). <!-- maestro-release-note:3b834cfbe3ce -->
+- Open MCP connections and approvals from Dex for Mac (#37030). <!-- maestro-release-note:f4d4dcced74d -->
+- Serve selected MCP tools over stdio (#37028). <!-- maestro-release-note:985c966badcd -->
+
+### Changed
+
+- Bump katex in /products/maestro/desktop (#37408). <!-- maestro-release-note:084fe6c54ddb -->
+- Refresh bundled model catalog (#37226). <!-- maestro-release-note:82af7c7afeb0 -->
+- Bump semver in /products/maestro/desktop (#37093). <!-- maestro-release-note:5f40bef03938 -->
+- Bump katex in /products/maestro/desktop (#37060). <!-- maestro-release-note:2c7fc20d4c33 -->
+- Bump axios in /products/maestro/desktop (#37056). <!-- maestro-release-note:a6154473231f -->
+
+### Fixed
+
+- Drop eventsource-stream and follow connector labels on main (#37330). <!-- maestro-release-note:7f028856bc83 -->
+- Match the bridge's tsx range to the desktop lockfile (#37283). <!-- maestro-release-note:7036c04067c0 -->
+- Keep queued edits through lost replies and dispatch (#37101). <!-- maestro-release-note:d5a0b13c1408 -->
+- Recheck MCP bridge authority before dispatch (#37044). <!-- maestro-release-note:5bfe00c89d03 -->
+- Open actionable review from the MCP menu (#37063). <!-- maestro-release-note:b6841f281913 -->
+- Leave other products' dependency bumps out of the changelog (#37023). <!-- maestro-release-note:f5ebda572acc -->
+- Let the MCP bridge pass the custody check and Clippy (#37037). <!-- maestro-release-note:a748f44df9a3 -->
+- Reword a changelog line that names an internal package (#37024). <!-- maestro-release-note:19a80ba656fd -->
+
 ## [0.10.122] - 2026-12-28
 
 ### Changed
