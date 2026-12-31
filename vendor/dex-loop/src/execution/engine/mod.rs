@@ -863,6 +863,8 @@ where
         let buffered = content_policy.is_some() || reply_check.is_some() || defer_publication;
         let mut visible_thinking = Vec::new();
         let mut writing_shown = false;
+        // A held step's text before its first tool call, as the model sent it.
+        let mut lead_in = String::new();
         let mut controlled_bytes = 0usize;
         let mut calls = Vec::new();
         let mut failure = None;
@@ -964,6 +966,9 @@ where
                             let note = progress::work_update(progress::WRITING_ANSWER);
                             prefetch.reads.drive(self.log.append(&[note])).await?;
                         }
+                        if defer_publication && calls.is_empty() {
+                            progress::collect_lead_in(&mut lead_in, &delta);
+                        }
                         if let Some(summary) = thinking.flush() {
                             if buffered {
                                 visible_thinking.push(summary);
@@ -994,6 +999,15 @@ where
                             self.routed(ctx, &principal, &proposed, &name, args);
                         let call = ProposedCall::new(id, name, args, principal.clone())
                             .interpreted(interpreted);
+                        // The held text never shows. Its opening line does,
+                        // once per step and before any tool starts.
+                        if index == 0
+                            && defer_publication
+                            && !answer_only
+                            && let Some(note) = self.lead_in_note(ctx, &lead_in, &content_policy)
+                        {
+                            prefetch.reads.drive(self.log.append(&[note])).await?;
+                        }
                         // The answer-only call offers no tools, so nothing may
                         // start on it.
                         if !answer_only {
