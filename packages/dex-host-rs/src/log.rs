@@ -7,11 +7,8 @@
 //! staged without touching Maestro's current session persistence. See
 //! `docs/design/maestro-on-dex-loop.md` for the cutover that unifies them.
 //!
-//! Unlike `PgLog`, consecutive `TextDelta` calls are not coalesced into one
-//! row: `append_text` writes one row per call. `dex_loop::Log`'s contract
-//! permits this ("the engine never assumes one row per call"); coalescing
-//! is a production-log optimization, not a correctness requirement, and is
-//! left for the real cutover.
+//! Each text fragment keeps its own row and cursor. Already available
+//! fragments can share the generation check, file sync and cursor commit.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, Seek, SeekFrom, Write};
@@ -23,6 +20,8 @@ use dex_loop::{Cursor, Event, Fenced, Log, ThreadId};
 use serde::{Deserialize, Serialize};
 
 use crate::lease::{self, Meta};
+
+mod text_commit;
 
 /// Reading or decoding the durable log failed. Distinct from `Fenced`,
 /// which is the `Log` trait's own error for a refused *write*; this is
@@ -98,7 +97,7 @@ fn append_locked(
     expected_generation: u64,
     events: &[Event],
 ) -> io::Result<AppendOutcome> {
-    lease::with_locked_meta(dir, |meta: &mut Meta| {
+    lease::with_exclusive_lock(dir, |mut meta| {
         if meta.generation != expected_generation {
             return Ok(AppendOutcome::Fenced {
                 held: expected_generation,
@@ -108,6 +107,7 @@ fn append_locked(
         if events.is_empty() {
             return Ok(AppendOutcome::Wrote(Vec::new()));
         }
+        text_commit::recover(dir, meta)?;
         let mut file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -125,8 +125,17 @@ fn append_locked(
             buffer.push(b'\n');
             cursors.push(cursor);
         }
-        file.write_all(&buffer)?;
-        file.sync_data()?;
+        if events.len() > 1
+            && events
+                .iter()
+                .all(|event| matches!(event, Event::TextDelta { .. }))
+        {
+            text_commit::publish(dir, meta, &mut file, &buffer)?;
+        } else {
+            file.write_all(&buffer)?;
+            file.sync_data()?;
+            lease::write_meta(dir, &meta)?;
+        }
         Ok(AppendOutcome::Wrote(cursors))
     })
 }
@@ -135,6 +144,7 @@ fn append_locked(
 /// the same thread.
 fn acquire_locked(dir: &Path) -> io::Result<u64> {
     lease::with_locked_meta(dir, |meta: &mut Meta| {
+        text_commit::recover(dir, *meta)?;
         meta.generation += 1;
         Ok(meta.generation)
     })
@@ -172,6 +182,7 @@ fn read_rows(dir: &Path) -> io::Result<Vec<String>> {
     io::BufReader::new(file)
         .lines()
         .filter(|line| !matches!(line, Ok(line) if line.trim().is_empty()))
+        .take(text_commit::visible_rows(dir)?)
         .collect()
 }
 
@@ -179,6 +190,7 @@ struct Inner {
     dir: PathBuf,
     generation: u64,
     lost: AtomicBool,
+    waiting_for_first_text: AtomicBool,
 }
 
 /// The `dex_loop::Log` for one thread under one lease. Cloning shares the
@@ -204,6 +216,7 @@ impl LocalLog {
                 dir,
                 generation,
                 lost: AtomicBool::new(false),
+                waiting_for_first_text: AtomicBool::new(false),
             }),
         })
     }
@@ -218,6 +231,12 @@ impl LocalLog {
 
     /// Start observing after the existing rows, under the append lock.
     pub(crate) async fn observer_offset(&self) -> Result<u64, LogError> {
+        // A longer exclusive group commit could otherwise get ahead of the
+        // reader's first shared lock. Keep writing single rows until it catches
+        // up, without ever waiting for the reader.
+        self.inner
+            .waiting_for_first_text
+            .store(true, Ordering::Relaxed);
         let dir = self.inner.dir.clone();
         tokio::task::spawn_blocking(move || {
             lease::with_shared_lock(&dir, || match fs::metadata(log_path(&dir)) {
@@ -240,7 +259,7 @@ impl LocalLog {
     ) -> Result<(u64, Vec<(Cursor, Event)>), LogError> {
         let dir = self.inner.dir.clone();
         let generation = self.inner.generation;
-        tokio::task::spawn_blocking(move || {
+        let page = tokio::task::spawn_blocking(move || {
             lease::with_shared_lock(&dir, || {
                 let meta = lease::read_meta(&dir)?;
                 if meta.generation != generation {
@@ -277,7 +296,18 @@ impl LocalLog {
             })
             .map_err(LogError::from)
         })
-        .await?
+        .await??;
+        if self.inner.waiting_for_first_text.load(Ordering::Relaxed)
+            && page
+                .1
+                .iter()
+                .any(|(_, event)| matches!(event, Event::TextDelta { .. }))
+        {
+            self.inner
+                .waiting_for_first_text
+                .store(false, Ordering::Relaxed);
+        }
+        Ok(page)
     }
 
     fn ensure_live(&self) -> Result<(), Fenced> {
@@ -311,6 +341,10 @@ impl LocalLog {
 }
 
 impl Log for LocalLog {
+    fn batch_ready_text(&self) -> bool {
+        !self.inner.waiting_for_first_text.load(Ordering::Relaxed)
+    }
+
     async fn append(&self, events: &[Event]) -> Result<Vec<Cursor>, Fenced> {
         self.append_events(events.to_vec()).await
     }
@@ -367,6 +401,199 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn interrupted_text_commit_cannot_leak_or_reuse_an_unpublished_row() {
+        for torn in [false, true] {
+            let dir = TempDir::new().unwrap();
+            let log = LocalLog::acquire(dir.path(), &thread()).await.unwrap();
+            let committed = user_message("hello");
+            log.append(std::slice::from_ref(&committed)).await.unwrap();
+            let path = &log.inner.dir;
+            // Simulate a process exit before renaming the staged cursor, with
+            // either the full synced group or a torn final row on disk.
+            let mut next = lease::read_meta(path).unwrap();
+            next.last_cursor += 3;
+            text_commit::stage(path, next).unwrap();
+            let mut file = OpenOptions::new()
+                .append(true)
+                .open(log_path(path))
+                .unwrap();
+            for index in 2..=4 {
+                let row = Row {
+                    cursor: Cursor(index),
+                    event: Event::TextDelta {
+                        text: format!("unpublished-{index}"),
+                    },
+                };
+                if torn && index == 4 {
+                    file.write_all(b"{\"cursor\":4").unwrap();
+                } else {
+                    writeln!(file, "{}", serde_json::to_string(&row).unwrap()).unwrap();
+                }
+            }
+            file.sync_data().unwrap();
+            drop(file);
+            let expected = vec![(Cursor(1), committed)];
+            assert_eq!(log.read_all().await.unwrap(), expected);
+            assert_eq!(log.read_observed(0, 16).await.unwrap().1, expected);
+
+            let reopened = LocalLog::acquire(dir.path(), &thread()).await.unwrap();
+            assert_eq!(reopened.read_all().await.unwrap(), expected);
+            assert!(log.append_text("stale".into()).await.is_err());
+            assert_eq!(
+                reopened.append(&[Event::Interrupted]).await.unwrap(),
+                [Cursor(2)]
+            );
+            let rows = reopened.read_all().await.unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[1], (Cursor(2), Event::Interrupted));
+        }
+    }
+
+    #[tokio::test]
+    async fn interrupted_burst_replays_each_published_fragment_at_its_own_cursor() {
+        check_interrupted_burst(false).await;
+    }
+
+    #[tokio::test]
+    async fn stop_during_group_commit_wins_over_the_following_provider_error() {
+        check_interrupted_burst(true).await;
+    }
+
+    async fn check_interrupted_burst(stop_on_commit: bool) {
+        use dex_loop::{
+            Budget, CancellationToken, Context, Engine, Exit, Lexicon, Model, ModelChunk,
+            ModelError, ToolSpec,
+        };
+        use futures_util::{Stream, stream};
+
+        struct StopLog(crate::ObservedLog<LocalLog>, Option<CancellationToken>);
+        impl Log for StopLog {
+            fn batch_ready_text(&self) -> bool {
+                self.0.batch_ready_text()
+            }
+
+            async fn append(&self, events: &[Event]) -> Result<Vec<Cursor>, Fenced> {
+                let cursors = self.0.append(events).await?;
+                if events.len() > 1 && matches!(events[0], Event::TextDelta { .. }) {
+                    if let Some(stop) = &self.1 {
+                        stop.cancel();
+                    }
+                }
+                Ok(cursors)
+            }
+
+            async fn append_text(&self, text: String) -> Result<(), Fenced> {
+                self.0.append_text(text).await
+            }
+
+            async fn control_since(&self, after: Cursor) -> Result<Vec<(Cursor, Event)>, Fenced> {
+                self.0.control_since(after).await
+            }
+        }
+
+        struct Burst {
+            dir: PathBuf,
+            cancel: CancellationToken,
+            stop_on_commit: bool,
+        }
+        impl Model for Burst {
+            fn stream<'a>(
+                &'a self,
+                _: &'a Context,
+                _: &'a [&'a ToolSpec],
+            ) -> impl Stream<Item = Result<ModelChunk, ModelError>> + Send + 'a {
+                let mut first_cursor = None;
+                let pieces = ["first ", "second ", "inter", "nal", " stop", "unseen"];
+                stream::iter(pieces.into_iter().map(move |part| {
+                    // Sample the actual commit boundary, without a timing assertion.
+                    if part == "second " {
+                        let rows = read_all_locked(&self.dir).unwrap();
+                        assert!(matches!(
+                            rows.last(),
+                            Some((_, Event::TextDelta { text })) if text == "first "
+                        ));
+                        first_cursor = Some(lease::read_meta(&self.dir).unwrap().last_cursor);
+                    }
+                    if part == " stop" {
+                        let cursor = lease::read_meta(&self.dir).unwrap().last_cursor;
+                        assert_eq!(Some(cursor), first_cursor);
+                        if self.stop_on_commit {
+                            return Err(ModelError {
+                                class: dex_loop::ErrorClass::Unknown,
+                                message: "provider failed".into(),
+                            });
+                        }
+                        self.cancel.cancel();
+                    }
+                    assert_ne!(part, "unseen");
+                    let value = if part == "second " {
+                        // 4088 bytes plus "inter" and "nal" fill the batch.
+                        // The selected Stop chunk crosses the byte limit.
+                        part.repeat(584)
+                    } else {
+                        part.to_string()
+                    };
+                    Ok(ModelChunk::Text(value))
+                }))
+            }
+        }
+
+        let dir = TempDir::new().unwrap();
+        let local = LocalLog::acquire(dir.path(), &thread()).await.unwrap();
+        local.append(&[user_message("hello")]).await.unwrap();
+        let mut ctx = dex_loop::rehydrate(thread(), &local.read_all().await.unwrap());
+        let offset = fs::metadata(log_path(&local.inner.dir)).unwrap().len();
+        let (log, _observer) = crate::ObservedLog::new(local.clone());
+        let cancel = CancellationToken::new();
+        let engine = Engine::new(
+            StopLog(log, stop_on_commit.then(|| cancel.clone())),
+            Burst {
+                dir: local.inner.dir.clone(),
+                cancel: cancel.clone(),
+                stop_on_commit,
+            },
+            crate::LocalTools::new(dir.path()),
+            crate::LocalEffects::open(dir.path().join("effects.json"))
+                .await
+                .unwrap(),
+            Lexicon::new([("internal", "public")]),
+            Budget::default(),
+        );
+        assert_eq!(
+            engine.run(&mut ctx, &cancel).await.unwrap(),
+            Exit::Interrupted
+        );
+        let (_, seen) = local.read_observed(offset, 64).await.unwrap();
+        let next = LocalLog::acquire(dir.path(), &thread()).await.unwrap();
+        let replay = next.read_all().await.unwrap();
+        assert_eq!(seen, replay[1..]);
+        assert!(
+            replay
+                .iter()
+                .enumerate()
+                .all(|(i, (cursor, _))| cursor.0 == i as i64 + 1)
+        );
+        let parts: Vec<_> = seen
+            .iter()
+            .filter_map(|(_, event)| match event {
+                Event::TextDelta { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        let second = "second ".repeat(584);
+        let mut expected = vec!["first ", &second, "public"];
+        if !stop_on_commit {
+            expected.push(" stop");
+        }
+        assert_eq!(parts, expected);
+        let answer = parts.concat();
+        assert!(seen.iter().any(|(_, event)| matches!(
+            event,
+            Event::ModelStepCompleted { text, calls, .. } if text == &answer && calls.is_empty()
+        )));
+    }
+
+    #[tokio::test]
     async fn observer_pages_resume_after_existing_rows_without_duplicates() {
         let dir = TempDir::new().expect("tempdir");
         let log = LocalLog::acquire(dir.path(), &thread())
@@ -376,14 +603,17 @@ mod tests {
             .await
             .expect("prefix");
         let mut offset = log.observer_offset().await.expect("offset");
+        assert!(!log.batch_ready_text());
         for index in 0..5 {
             log.append_text(format!("delta-{index}"))
                 .await
                 .expect("text");
         }
+        assert!(!log.batch_ready_text());
         let mut seen = Vec::new();
         loop {
             let (next, page) = log.read_observed(offset, 2).await.expect("page");
+            assert!(log.batch_ready_text());
             assert!(page.len() <= 2);
             if page.is_empty() {
                 assert_eq!(next, offset, "EOF does not advance the reader");

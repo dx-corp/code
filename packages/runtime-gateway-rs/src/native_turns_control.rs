@@ -273,12 +273,12 @@ async fn handle_endpoint(
         };
         let binding =
             binding_for(state, &auth, &input.session_id, &input.session_created_at).await?;
-        if state.native_turns.find(&binding, &input.turn_id).is_some() {
-            state
-                .native_turns
-                .find(&binding, &input.turn_id)
-                .expect("existing turn")
-                .bind_platform_admission(admission)?;
+        if let Some(turn) = state.native_turns.find(&binding, &input.turn_id) {
+            #[cfg(test)]
+            let _ = native_turns_control_tests::AFTER_RETRY_LOOKUP.try_with(|hook| hook());
+            // A concurrent submission can prune the observation after lookup.
+            // Keep this handle for admission and let accept check the tombstone.
+            turn.bind_platform_admission(admission)?;
             let accepted = state.native_turns.accept(
                 binding.clone(),
                 input.turn_id,

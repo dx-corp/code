@@ -2,9 +2,9 @@
 //! action firewall) on the dex-loop kernel through `HostTools`, with a
 //! scripted model.
 //!
-//! A command the native actor would have prompted for does not run: it
-//! returns a `needs_confirmation` preview, the model asks with `user.ask`
-//! bound to it, and only the person's Confirm lets the identical call run.
+//! A command the native actor would have prompted for parks the turn on a
+//! question about that exact call. Only the person's Confirm runs it, and the
+//! scripted model never takes part in asking.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -16,9 +16,7 @@ use dex_loop::{
     ProposedCall, ThreadId, ToolName, ToolSpec, Tools, TurnId, Verdict, args_digest,
 };
 use futures_util::{Stream, stream};
-use maestro_dex_host::{
-    CONFIRMATION_FIELD, HEADLESS_GATED, HostTools, LocalEffects, LocalLog, USER_ASK,
-};
+use maestro_dex_host::{HEADLESS_GATED, HostTools, LocalEffects, LocalLog};
 use maestro_local_host::agent::{NativeAgentConfig, dex_loop_execution_host};
 use maestro_runtime::agent::CredentialVault;
 use maestro_runtime::agent::native_host::ApprovalMode;
@@ -78,56 +76,6 @@ fn call(name: &str, args: Value) -> Step {
 fn answer(text: &str) -> Step {
     let text = text.to_owned();
     Box::new(move |_| vec![Ok(ModelChunk::Text(text.clone()))])
-}
-
-/// The newest unexecuted preview's call id.
-fn preview_id(ctx: &Context) -> String {
-    ctx.tool_evidence()
-        .iter()
-        .rev()
-        .find(|record| ctx.is_unexecuted_preview(&record.call.id))
-        .map(|record| record.call.id.as_str().to_owned())
-        .expect("a needs_confirmation preview")
-}
-
-fn ask_about_preview() -> Step {
-    Box::new(|ctx| {
-        vec![Ok(ModelChunk::ToolCall {
-            name: ToolName::new(USER_ASK),
-            args: json!({
-                "question": "Run this command?",
-                CONFIRMATION_FIELD: {"proposal_call_id": preview_id(ctx)},
-            }),
-        })]
-    })
-}
-
-fn confirmed(name: &str, args: Value) -> Step {
-    let name = name.to_owned();
-    Box::new(move |ctx| {
-        let mut args = args.clone();
-        args[CONFIRMATION_FIELD] = Value::String(confirmed_preview(ctx));
-        vec![Ok(ModelChunk::ToolCall {
-            name: ToolName::new(&name),
-            args,
-        })]
-    })
-}
-
-/// The preview the last `user.ask` was bound to.
-fn confirmed_preview(ctx: &Context) -> String {
-    ctx.history()
-        .iter()
-        .rev()
-        .find_map(|entry| match &entry.message {
-            dex_loop::Message::Assistant { calls, .. } => calls
-                .iter()
-                .find(|call| call.tool.as_str() == USER_ASK)
-                .and_then(|call| call.args[CONFIRMATION_FIELD]["proposal_call_id"].as_str())
-                .map(str::to_owned),
-            _ => None,
-        })
-        .expect("a bound user.ask")
 }
 
 fn thread() -> ThreadId {
@@ -258,79 +206,46 @@ fn touch(workspace: &Path) -> Value {
 }
 
 #[tokio::test]
-async fn the_catalog_offers_the_host_tools_and_the_kernel_question() {
+async fn the_catalog_offers_the_host_tools_and_no_way_for_the_model_to_confirm() {
     let workspace = TempDir::new().expect("workspace");
     let tools = host_tools(workspace.path(), ApprovalMode::Selective);
     let spec = |name: &str| tools.spec(&ToolName::new(name)).cloned();
     assert!(spec("read").expect("read").read_only);
-    assert!(!spec("bash").expect("bash").read_only);
-    assert!(spec("bash").expect("bash").schema["properties"][CONFIRMATION_FIELD].is_object());
-    assert_eq!(
-        spec(USER_ASK).expect("user.ask").executor,
-        dex_loop::ExecutorKind::User
-    );
-    assert!(
-        spec("ask_user").is_some(),
-        "open questions stay on Maestro's own ask_user"
-    );
+    let bash = spec("bash").expect("bash");
+    assert!(!bash.read_only);
+    assert!(bash.schema["properties"]["confirmation"].is_null());
+    assert!(spec("user.ask").is_none());
+    assert!(spec("ask_user").is_some());
 }
 
 #[tokio::test]
-async fn user_ask_only_confirms_a_preview() {
-    let workspace = TempDir::new().expect("workspace");
-    let tools = host_tools(workspace.path(), ApprovalMode::Selective);
-    let ctx = dex_loop::rehydrate(thread(), &[]);
-    let open = ProposedCall::new(
-        CallId::new("q1"),
-        ToolName::new(USER_ASK),
-        json!({"question": "Which branch?"}),
-        alice(),
-    );
-    assert!(matches!(tools.policy(&ctx, &open).await, Verdict::Deny(_)));
-    let unbound = ProposedCall::new(
-        CallId::new("q2"),
-        ToolName::new(USER_ASK),
-        json!({"question": "Run it?", CONFIRMATION_FIELD: {"proposal_call_id": "nope"}}),
-        alice(),
-    );
-    assert!(matches!(
-        tools.policy(&ctx, &unbound).await,
-        Verdict::Deny(_)
-    ));
-}
-
-#[tokio::test]
-async fn a_gated_command_runs_only_after_the_person_confirms_it() {
+async fn a_gated_command_runs_once_and_only_after_the_person_confirms_it() {
     let workspace = TempDir::new().expect("workspace");
     let marker = workspace.path().join("marker");
-    let args = touch(workspace.path());
+    let args = json!({"command": format!("echo ran >> {}", marker.display())});
     let tools = host_tools(workspace.path(), ApprovalMode::Selective);
     let turn = Turn::start(
         tools,
         TurnMode::Interactive,
-        vec![
-            call("bash", args.clone()),
-            ask_about_preview(),
-            confirmed("bash", args.clone()),
-            answer("created the marker"),
-        ],
+        vec![call("bash", args.clone()), answer("created the marker")],
     )
     .await;
 
     let Exit::Asked(asked) = turn.run().await else {
-        panic!("the turn parks on the confirmation question");
+        panic!("the turn parks on the command");
     };
+    assert_eq!(
+        turn.run().await,
+        Exit::Asked(asked.clone()),
+        "still waiting"
+    );
     assert!(!marker.exists(), "nothing runs before the person decides");
-    let events = turn.events().await;
-    assert!(events.iter().any(|event| matches!(
-        event,
-        Event::ToolFinished { outcome: Outcome::Failed, output: dex_loop::Output::Text(text), .. }
-            if text.contains("\"needs_confirmation\"")
-    )));
 
     turn.decide(&asked, ConfirmationDecision::Confirm).await;
+    turn.decide(&asked, ConfirmationDecision::Confirm).await;
     assert_eq!(turn.run().await, Exit::Done);
-    assert!(marker.exists(), "the confirmed command ran");
+    assert_eq!(turn.run().await, Exit::Done);
+    assert_eq!(std::fs::read_to_string(&marker).expect("ran"), "ran\n");
     assert!(matches!(
         turn.events().await.last(),
         Some(Event::Final { text, .. }) if text == "created the marker"
@@ -338,7 +253,7 @@ async fn a_gated_command_runs_only_after_the_person_confirms_it() {
 }
 
 #[tokio::test]
-async fn a_declined_command_never_runs() {
+async fn a_declined_command_never_runs_and_trying_again_asks_again() {
     let workspace = TempDir::new().expect("workspace");
     let marker = workspace.path().join("marker");
     let args = touch(workspace.path());
@@ -348,21 +263,127 @@ async fn a_declined_command_never_runs() {
         TurnMode::Interactive,
         vec![
             call("bash", args.clone()),
-            ask_about_preview(),
-            // A model that ignores the decline and retries the bound call
-            // gets another preview, not an execution.
-            confirmed("bash", args.clone()),
+            call("bash", args),
             answer("left it alone"),
         ],
     )
     .await;
 
-    let Exit::Asked(asked) = turn.run().await else {
-        panic!("the turn parks on the confirmation question");
-    };
-    turn.decide(&asked, ConfirmationDecision::Decline).await;
-    assert_eq!(turn.run().await, Exit::Done);
+    let mut exit = turn.run().await;
+    while let Exit::Asked(asked) = exit {
+        turn.decide(&asked, ConfirmationDecision::Decline).await;
+        exit = turn.run().await;
+    }
+    assert_eq!(exit, Exit::Done);
     assert!(!marker.exists(), "a declined command never runs");
+}
+
+#[tokio::test]
+async fn a_changed_command_asks_again() {
+    let workspace = TempDir::new().expect("workspace");
+    let command =
+        |name: &str| json!({"command": format!("touch {}", workspace.path().join(name).display())});
+    let tools = host_tools(workspace.path(), ApprovalMode::Selective);
+    let turn = Turn::start(
+        tools,
+        TurnMode::Interactive,
+        vec![
+            call("bash", command("shown")),
+            call("bash", command("changed")),
+            answer("done"),
+        ],
+    )
+    .await;
+    let Exit::Asked(first) = turn.run().await else {
+        panic!("asks about the first command");
+    };
+    turn.decide(&first, ConfirmationDecision::Confirm).await;
+    let Exit::Asked(second) = turn.run().await else {
+        panic!("the changed command needs its own answer");
+    };
+    assert_ne!(first, second);
+    assert!(workspace.path().join("shown").exists());
+    assert!(!workspace.path().join("changed").exists());
+}
+
+#[tokio::test]
+async fn an_answer_about_other_arguments_does_not_run_the_command() {
+    let workspace = TempDir::new().expect("workspace");
+    let tools = host_tools(workspace.path(), ApprovalMode::Selective);
+    let turn = Turn::start(
+        tools,
+        TurnMode::Interactive,
+        vec![call("bash", touch(workspace.path())), answer("done")],
+    )
+    .await;
+    let Exit::Asked(asked) = turn.run().await else {
+        panic!("asks");
+    };
+    turn.log
+        .append(&[Event::Answer {
+            call: asked,
+            principal: alice(),
+            text: "Confirm".into(),
+            confirmation_decision: ConfirmationDecision::Confirm,
+            args_digest: args_digest(&json!({"command": "ls"})),
+            reply: None,
+        }])
+        .await
+        .expect("append answer");
+    turn.run().await;
+    assert!(!workspace.path().join("marker").exists());
+}
+
+#[tokio::test]
+async fn a_large_new_file_can_be_approved() {
+    let workspace = TempDir::new().expect("workspace");
+    let path = workspace.path().join("large.txt");
+    let content = "line\n".repeat(4_000);
+    let tools = host_tools(workspace.path(), ApprovalMode::Selective);
+    let turn = Turn::start(
+        tools,
+        TurnMode::Interactive,
+        vec![
+            call("write", json!({"path": path, "content": content})),
+            answer("done"),
+        ],
+    )
+    .await;
+    let Exit::Asked(asked) = turn.run().await else {
+        panic!("a large write asks too");
+    };
+    turn.decide(&asked, ConfirmationDecision::Confirm).await;
+    assert_eq!(turn.run().await, Exit::Done);
+    assert_eq!(std::fs::read_to_string(&path).expect("written"), content);
+}
+
+#[tokio::test]
+async fn an_approved_read_returns_the_file() {
+    let workspace = TempDir::new().expect("workspace");
+    let path = workspace.path().join(".env");
+    std::fs::write(&path, "COLOR=teal").expect("seed");
+    for (decision, shown) in [
+        (ConfirmationDecision::Confirm, true),
+        (ConfirmationDecision::Decline, false),
+    ] {
+        let tools = host_tools(workspace.path(), ApprovalMode::Selective);
+        let turn = Turn::start(
+            tools,
+            TurnMode::Interactive,
+            vec![call("read", json!({"path": path})), answer("done")],
+        )
+        .await;
+        let Exit::Asked(asked) = turn.run().await else {
+            panic!("a sensitive read asks");
+        };
+        turn.decide(&asked, decision).await;
+        assert_eq!(turn.run().await, Exit::Done);
+        let read = turn.events().await.iter().any(|event| {
+            matches!(event, Event::ToolFinished { output: dex_loop::Output::Text(text), .. }
+                if text.contains("COLOR=teal"))
+        });
+        assert_eq!(read, shown, "{decision:?}");
+    }
 }
 
 #[tokio::test]
@@ -403,7 +424,7 @@ async fn policy_matches_the_native_actor() {
     let gated = proposed(touch(workspace.path()));
     assert!(matches!(
         selective.policy(&interactive, &gated).await,
-        Verdict::NeedsConfirmation { .. }
+        Verdict::AskOnCall { .. }
     ));
     assert_eq!(yolo.policy(&interactive, &gated).await, Verdict::Allow);
 
@@ -413,17 +434,6 @@ async fn policy_matches_the_native_actor() {
             .policy(&interactive, &proposed(json!({"command": "ls"})))
             .await,
         Verdict::Allow
-    );
-
-    // A preview's digest is the one `Context` binds a confirmation to.
-    let Verdict::NeedsConfirmation { preview } = selective.policy(&interactive, &gated).await
-    else {
-        panic!("gated");
-    };
-    let document: Value = serde_json::from_str(&preview).expect("preview is JSON");
-    assert_eq!(
-        document["args_digest"],
-        json!(args_digest(&touch(workspace.path())))
     );
 }
 

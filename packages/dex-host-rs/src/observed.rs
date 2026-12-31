@@ -34,6 +34,10 @@ impl<L: Log> ObservedLog<L> {
 }
 
 impl<L: Log> Log for ObservedLog<L> {
+    fn batch_ready_text(&self) -> bool {
+        self.inner.batch_ready_text()
+    }
+
     async fn append(&self, events: &[Event]) -> Result<Vec<Cursor>, Fenced> {
         let cursors = self.inner.append(events).await?;
         if !cursors.is_empty() {
