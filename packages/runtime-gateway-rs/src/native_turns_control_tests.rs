@@ -33,6 +33,98 @@ async fn unauthenticated_owner_and_reused_session_generation_fail_closed() {
 }
 
 #[tokio::test]
+async fn native_turn_checks_vision_once_and_keeps_checking_each_image() {
+    use base64::Engine;
+    let session = crate::tests::test_session_record("session-1");
+    let created_at = session.created_at.clone();
+    let mut state =
+        crate::tests::test_app_state_with_sessions(HashMap::from([(session.id.clone(), session)]));
+    let auth = AuthContext {
+        unrestricted: true,
+        source: AuthSource::StaticGatewayKey,
+        ..Default::default()
+    };
+    let binding = binding_for(&state, &auth, "session-1", &created_at)
+        .await
+        .unwrap();
+    // Occupy the lane so acceptance queues the request without running a model.
+    state
+        .native_turns
+        .entries
+        .lock()
+        .unwrap()
+        .lanes
+        .insert(binding.lane());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    Arc::make_mut(&mut state.config).llm_gateway_models_url =
+        Some(format!("http://{}/models", listener.local_addr().unwrap()));
+    let calls = Arc::new(AtomicU64::new(0));
+    let counter = calls.clone();
+    let server = tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            read_request_head(&mut stream, &mut Vec::new())
+                .await
+                .unwrap();
+            let vision = counter.fetch_add(1, Ordering::SeqCst) < 2;
+            let catalog = serde_json::json!({"models":[{
+                "provider":"openai", "id":"fixture", "capabilities":{"supports_vision":vision}
+            }]});
+            stream
+                .write_all(&json_response(200, &catalog))
+                .await
+                .unwrap();
+        }
+    });
+
+    let images: Vec<_> = (0..6u8).map(|i| serde_json::json!({
+        "fileName":format!("{i}.png"), "mimeType":"image/png", "content":BASE64_STANDARD.encode([i])
+    })).collect();
+    let body = serde_json::json!({
+        "sessionId":"session-1", "sessionCreatedAt":created_at, "turnId":"photos",
+        "request":{"model":"openai/fixture","messages":[{
+            "role":"user","content":"inspect","attachments":images
+        }]}
+    })
+    .to_string();
+    let mut initial = format!(
+        "POST /api/native/turns HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .into_bytes();
+    let head = crate::http::parse_request_head(&initial).unwrap();
+    let (_client, mut stream) = crate::tests::tcp_stream_pair().await;
+    let accepted = handle_endpoint(&mut stream, &mut initial, &head, &state, auth)
+        .await
+        .unwrap();
+    assert_eq!(accepted["state"], "queued");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let turn = state.native_turns.find(&binding, "photos").unwrap();
+    let mut request = execution_request(&state, &turn).await.unwrap();
+    let files = &mut request.messages.last_mut().unwrap().attachments;
+    assert_eq!(files.len(), 6);
+    for (i, file) in files.iter().enumerate() {
+        assert_eq!(file.content.as_deref(), images[i]["content"].as_str());
+    }
+
+    files[5].file_name = Some("bad.txt".into());
+    let error = validate_attachments(&request, &state, "openai/fixture")
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("Image filename"));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    // A later turn must see the catalog withdrawing vision support.
+    request.messages.last_mut().unwrap().attachments.pop();
+    let error = validate_attachments(&request, &state, "openai/fixture")
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("does not support image input"));
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    server.abort();
+}
+
+#[tokio::test]
 async fn attachment_admission_rejects_omitted_or_unconsumed_bytes_and_native_truncation() {
     use base64::Engine;
     let state = crate::tests::test_app_state_with_sessions(HashMap::new());

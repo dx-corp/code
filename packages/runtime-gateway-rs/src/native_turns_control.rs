@@ -134,6 +134,7 @@ async fn validate_attachments(
         ));
     }
     let mut decoded_bytes = 0usize;
+    let mut vision_confirmed = false;
     for attachment in attachments {
         let extracted = attachment
             .extracted_text
@@ -163,11 +164,18 @@ async fn validate_attachments(
                 .as_deref()
                 .is_some_and(|mime| mime.starts_with("image/"));
             if image {
-                let registry = available_models(&state.config).await;
-                if !resolve_model(model, &registry).is_some_and(|model| model.capabilities.vision) {
-                    return Err(TurnError::bad(
-                        "Selected model does not support image input",
-                    ));
+                // The selected model is fixed for this turn. Fetch its catalog only
+                // at the first image, preserving validation order for every file.
+                if !vision_confirmed {
+                    let registry = available_models(&state.config).await;
+                    if !resolve_model(model, &registry)
+                        .is_some_and(|model| model.capabilities.vision)
+                    {
+                        return Err(TurnError::bad(
+                            "Selected model does not support image input",
+                        ));
+                    }
+                    vision_confirmed = true;
                 }
                 let extension = attachment
                     .file_name
