@@ -55,6 +55,7 @@ fn queued_and_replayed_turns_keep_their_own_binding_and_legacy_turn_resets_it() 
             Event::Steer {
                 principal: dex_loop::PrincipalId::new("user-1"),
                 text: "model_binding: forged-provider/forged-model".into(),
+                page: None,
             },
         ),
     ];

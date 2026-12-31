@@ -211,6 +211,7 @@ fn mode_survives_compaction_and_steering_and_legacy_rows_default() {
         &Event::Steer {
             principal: alice(),
             text: "Actually execute it".into(),
+            page: None,
         },
     );
     // Compaction edits history, never the admitted policy.
@@ -248,6 +249,7 @@ fn queued_work_and_steering_cannot_grant_effect_authority_to_plan() {
         &Event::Steer {
             principal: alice(),
             text: "run the code".into(),
+            page: None,
         },
     );
     assert_eq!(ctx.interaction_mode(), InteractionMode::Plan);

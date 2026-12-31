@@ -476,6 +476,7 @@ async fn steer_from_another_principal_is_checked_under_that_principal() {
                 steer_log.host_append(Event::Steer {
                     principal: bob(),
                     text: "also update staging".into(),
+                    page: None,
                 });
             }
         });
@@ -542,6 +543,7 @@ async fn steer_during_a_final_answer_continues_the_turn() {
         log.host_append(Event::Steer {
             principal: alice(),
             text: "shorter please".into(),
+            page: None,
         });
     };
     let (exit, ()) = tokio::join!(engine.run(&mut ctx, &cancel), host);
@@ -2267,6 +2269,7 @@ async fn a_steer_from_before_the_rehydrate_point_is_not_carried_into_a_later_tur
     log.host_append(Event::Steer {
         principal: bob(),
         text: "focus on the renewal date".into(),
+        page: None,
     }); // cursor 2 -- never flushed within t1
     log.host_append(Event::final_text("done")); // cursor 3
     log.host_append(user_message("t2", "a completely different question")); // cursor 4
@@ -2828,6 +2831,7 @@ async fn uncertain_mutations_keep_their_principal_identity() {
     log.host_append(Event::Steer {
         principal: bob(),
         text: "I checked my operation".into(),
+        page: None,
     });
     let model = FakeModel::new(vec![
         vec![call("update", json!({"key":"w"}))],
@@ -2872,6 +2876,7 @@ async fn a_steer_during_a_cut_answer_continues_the_turn() {
         log.host_append(Event::Steer {
             principal: alice(),
             text: "correct that answer".into(),
+            page: None,
         });
     };
     let (exit, ()) = tokio::join!(engine.run(&mut ctx, &cancel), host);

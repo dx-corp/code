@@ -43,6 +43,7 @@ impl dex_loop::FinalCheck for MessageDuringTheCheck {
             self.log.host_append(Event::Steer {
                 principal: alice(),
                 text: "and is staging behind?".into(),
+                page: None,
             });
         }
         Box::pin(async move { reply.into() })

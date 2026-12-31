@@ -47,6 +47,7 @@ fn a_model_projection_shares_history_until_a_steer_is_written() {
         &Event::Steer {
             principal: PrincipalId::new("alice"),
             text: "more".into(),
+            page: None,
         },
     );
     assert!(std::sync::Arc::ptr_eq(&ctx.history, &steered.history));
@@ -64,6 +65,90 @@ fn a_model_projection_shares_history_until_a_steer_is_written() {
         panic!("steer was not written into the projected history");
     };
     assert_eq!(text, "more");
+}
+
+// "Fix this" sent from another page names that page once, until the person
+// moves again. The turn's own page is already in its context.
+#[test]
+fn a_message_from_another_page_names_it() {
+    let page = |id: &str| -> crate::PageContext {
+        serde_json::from_value(serde_json::json!({
+            "page": "page.test-detail", "route": format!("/tests/{id}")
+        }))
+        .expect("page")
+    };
+    let mut first = user("What is failing?");
+    if let Event::UserMessage { page: from, .. } = &mut first {
+        *from = Some(Box::new(page("a")));
+    }
+    let mut ctx = Context::new(ThreadId {
+        org: "org".into(),
+        workspace: "ws".into(),
+        thread: "t".into(),
+    });
+    ctx.observe(Cursor(1), &first);
+    for (cursor, text, from) in [
+        (2, "same page", Some("a")),
+        (3, "fix this", Some("b")),
+        (4, "and this part", Some("b")),
+        (5, "no page", None),
+        (6, "back to this", Some("a")),
+    ] {
+        ctx.observe(
+            Cursor(cursor),
+            &Event::Steer {
+                principal: PrincipalId::new("alice"),
+                text: text.into(),
+                page: from.map(|id| Box::new(page(id))),
+            },
+        );
+    }
+    ctx.observe(
+        Cursor(7),
+        &Event::StepStarted {
+            step: 1,
+            control_through: Cursor(6),
+        },
+    );
+    let read: Vec<_> = ctx
+        .history()
+        .iter()
+        .filter_map(|entry| match &entry.message {
+            Message::User { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    let named = |text: &str, id: &str| {
+        format!(
+            "{text}\n\n(Sent from another page. {})",
+            page(id).evidence()
+        )
+    };
+    assert_eq!(
+        read,
+        [
+            "What is failing?".to_owned(),
+            "same page".into(),
+            named("fix this", "b"),
+            "and this part".into(),
+            "no page".into(),
+            named("back to this", "a"),
+        ]
+    );
+}
+
+// Runtimes of two versions read one log while a release rolls out. One that
+// does not know a steer's newest field must still read the steer.
+#[test]
+fn a_steer_with_a_field_this_build_does_not_know_still_reads() {
+    let event: Event = serde_json::from_value(serde_json::json!({
+        "type": "steer", "principal": "alice", "text": "more", "a_later_field": {"x": 1}
+    }))
+    .expect("an unknown field is ignored");
+    let Event::Steer { text, page, .. } = event else {
+        panic!("a steer");
+    };
+    assert_eq!((text.as_str(), page), ("more", None));
 }
 
 #[test]

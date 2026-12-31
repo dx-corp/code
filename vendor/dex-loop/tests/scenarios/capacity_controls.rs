@@ -84,6 +84,7 @@ impl Model for ControlDuringRead {
                 Event::Steer {
                     principal: bob(),
                     text: "Retain this newly admitted evidence exactly.".into(),
+                    page: None,
                 }
             });
         }

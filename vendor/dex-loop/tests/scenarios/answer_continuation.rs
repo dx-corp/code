@@ -282,6 +282,7 @@ async fn a_user_steer_supersedes_pending_answer_continuation() {
     log.host_append(Event::Steer {
         principal: alice(),
         text: "Answer a different question".into(),
+        page: None,
     });
     let model = FakeModel::new(vec![vec![text("The new answer.")]]);
     let tools = FakeTools::new(vec![write_tool("update")]);

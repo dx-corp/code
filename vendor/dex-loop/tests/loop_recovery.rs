@@ -313,6 +313,7 @@ fn failure_recovery_survives_restart_and_compaction_but_new_input_resets_it() {
     let event = Event::Steer {
         principal: support::alice(),
         text: "try this newly corrected key".into(),
+        page: None,
     };
     let cursor = log.host_append(event.clone());
     ctx.observe(cursor, &event);
