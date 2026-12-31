@@ -140,7 +140,7 @@ pub struct HostTurnRun<M: Model + 'static> {
     local: LocalLog,
     engine: Arc<TurnEngine<M>>,
     observed: mpsc::Receiver<()>,
-    observed_offset: u64,
+    observed_offset: crate::log::ObserverPosition,
     caller_events: BTreeSet<Cursor>,
     cancel: CancellationToken,
     running: Option<JoinHandle<Finished>>,
@@ -200,7 +200,7 @@ impl<M: Model + 'static> HostTurnRun<M> {
             .await
             .map_err(|error| format!("open the effect ledger: {error}"))?;
         let observed_offset = local
-            .observer_offset()
+            .observer_position()
             .await
             .map_err(|error| format!("start observing the turn log: {error}"))?;
         let (log, observed) = ObservedLog::new(local.clone());

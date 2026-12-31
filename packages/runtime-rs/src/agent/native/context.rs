@@ -1121,10 +1121,7 @@ impl NativeAgentRunner {
             },
             &self.credential_vault,
         )?;
-        let auth = self
-            .tool_executor
-            .codex_auth_context()
-            .map_err(anyhow::Error::msg)?;
+        let auth = self.tool_executor.codex_auth_context()?;
         request.ensure_current(&self.credential_vault)?;
         let (result, reported_usage) = crate::agent::codex_selective_summary::run(
             &model,

@@ -750,6 +750,34 @@ fn identity_verification_client(
 ///
 /// The request runs on a short-lived OS thread because the public constructor
 /// can be called from both synchronous code and an active Tokio runtime.
+/// Deixic Identity answered with a server error, so nothing is known about the
+/// sign-in itself.
+#[derive(Debug)]
+pub(crate) struct IdentityUnavailable(pub(crate) reqwest::StatusCode);
+
+impl std::fmt::Display for IdentityUnavailable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "Deixic Identity is temporarily unavailable (HTTP {})",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for IdentityUnavailable {}
+
+/// Whether a sign-in check failed on the way to Deixic Identity, rather than
+/// being turned down by it.
+pub(crate) fn is_identity_outage(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause.is::<IdentityUnavailable>()
+            || cause
+                .downcast_ref::<reqwest::Error>()
+                .is_some_and(|error| !error.is_builder() && !error.is_decode())
+    })
+}
+
 fn verify_live_identity_session(
     snapshot: Option<&EvalOpsCredentialSnapshot>,
     env: &HashMap<String, String>,
@@ -802,10 +830,7 @@ fn verify_live_runtime_identity_with_tls(
                 bail!("Deixic Identity returned a redirect; admission does not follow redirects")
             }
             if response.status().is_server_error() {
-                bail!(
-                    "Deixic Identity is temporarily unavailable (HTTP {})",
-                    response.status()
-                );
+                return Err(IdentityUnavailable(response.status()).into());
             }
             if !response.status().is_success() {
                 bail!("Deixic Identity rejected this session")
@@ -989,7 +1014,14 @@ pub fn default_model_from(
             crate::model_catalog::default_model_for_provider(provider)
                 .map(|model| format!("{provider}/{model}"))
         })
-        .find(|model| byok_ready(model, env) && usable(model))
+        .find(|model| {
+            byok_ready(model, env)
+                && usable(model)
+                && !(model.starts_with("openai-codex/")
+                    && platform_session_from(snapshot, env).is_some_and(|session| {
+                        crate::service_connections::codex_plan_is_someone_elses(&session, env)
+                    }))
+        })
         .unwrap_or_else(|| DEFAULT_MANAGED_MODEL.to_owned())
 }
 
@@ -1959,6 +1991,40 @@ mod tests {
         .unwrap();
 
         assert!(default_model_from(Some(&no_workspace), &env).starts_with("openai-codex/"));
+
+        let mut signed_in = no_workspace.clone();
+        signed_in.user_id = Some("user_1".to_owned());
+        for (organization_id, user_id, usable) in [
+            ("org_1", "user_1", true),
+            ("org_1", "user_2", false),
+            ("org_2", "user_1", false),
+        ] {
+            let store = serde_json::json!({"connections": [{
+                "id": "codex-work",
+                "typeId": "codex-subscription",
+                "providerId": "openai-codex",
+                "label": "Codex",
+                "authKind": "subscription",
+                "secretRef": {"kind": "delegated", "provider": "openai-codex"},
+                "placement": "local",
+                "state": "active",
+                "capabilities": ["models.invoke"],
+                "owner": {"organizationId": organization_id, "userId": user_id},
+                "generation": 1,
+                "isDefault": true,
+                "createdAtMs": 1,
+                "updatedAtMs": 1
+            }]});
+            let path = home.path().join("connections.json");
+            std::fs::write(&path, store.to_string()).unwrap();
+            crate::service_connections::ConnectionStore::load(&path).unwrap();
+            assert_eq!(
+                default_model_from(Some(&signed_in), &env).starts_with("openai-codex/"),
+                usable,
+                "{organization_id} {user_id}"
+            );
+        }
+        std::fs::remove_file(home.path().join("connections.json")).unwrap();
         // Codex turns still need a Deixic identity, so a Codex login alone is not usable.
         assert_eq!(default_model_from(None, &env), DEFAULT_MANAGED_MODEL);
     }
@@ -2111,10 +2177,16 @@ mod tests {
                 "first={first}, second={second}, active={active}: {result:?}"
             );
             assert_eq!(calls.load(Ordering::SeqCst), expected_calls);
-            if let Ok(session) = result {
-                assert_eq!(session.organization_id, "org-live");
-                assert_eq!(session.workspace_id.as_deref(), Some("workspace-live"));
+            match result {
+                Ok(session) => {
+                    assert_eq!(session.organization_id, "org-live");
+                    assert_eq!(session.workspace_id.as_deref(), Some("workspace-live"));
+                }
+                Err(error) => assert_eq!(is_identity_outage(&error), second == 503, "{error:#}"),
             }
+            // Nothing listens there any more.
+            let error = verify_live_identity_session(None, &env).unwrap_err();
+            assert!(is_identity_outage(&error), "{error:#}");
         }
     }
 

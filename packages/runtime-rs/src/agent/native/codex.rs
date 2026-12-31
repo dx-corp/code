@@ -186,10 +186,7 @@ impl NativeAgentRunner {
             .collect();
         let instructions = prepared_request.config.system.clone();
         let restored_messages = prepared_request.messages.as_ref();
-        let auth = self
-            .tool_executor
-            .codex_auth_context()
-            .map_err(anyhow::Error::msg)?;
+        let auth = self.tool_executor.codex_auth_context()?;
         let session_id = self.hooks.hook_session_id().await;
         prepared_request.ensure_current(&self.credential_vault)?;
         let session =

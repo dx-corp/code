@@ -116,7 +116,13 @@ async fn finish_without_pulling(run: &mut HostTurnRun<ScriptedModel>) {
     let local = run.local.clone();
     let finished = finish_producer(run.running.as_mut().expect("producer started"), || {
         let local = local.clone();
-        async move { local.observer_offset().await.expect("durable progress") }
+        async move {
+            local
+                .observer_position()
+                .await
+                .expect("durable progress")
+                .bytes
+        }
     })
     .await
     .expect("turn task joined");
@@ -206,6 +212,50 @@ async fn accepted_engine_writes(run: &HostTurnRun<ScriptedModel>) -> Vec<Observe
             event => Observed::Event(cursor, Box::new(event)),
         })
         .collect()
+}
+
+#[tokio::test]
+async fn torn_utf8_in_first_unpublished_row_preserves_turn_and_same_journal_replay() {
+    let state = TempDir::new().unwrap();
+    let workspace = TempDir::new().unwrap();
+    let mut run = start(
+        state.path(),
+        tools(workspace.path(), NativeApprovalMode::Yolo),
+        vec![scripted(vec![ModelChunk::Text("committed 🌍".into())])],
+    )
+    .await;
+    finish_without_pulling(&mut run).await;
+    let mut committed = run.local.read_all().await.unwrap();
+    let expected = accepted_engine_writes(&run).await;
+    assert!(expected.contains(&Observed::Text("committed 🌍".into())));
+
+    // The next group failed before even its first character was complete.
+    run.local.stage_torn_utf8();
+    let (seen, outcome) = pull_until_outcome(&mut run).await;
+    assert_eq!(seen, expected);
+    assert!(matches!(outcome, Step::Exit(Exit::Done)));
+    assert_eq!(run.local.read_all().await.unwrap(), committed);
+
+    let reopened = LocalLog::acquire(state.path().join("log"), &run.thread)
+        .await
+        .unwrap();
+    assert_eq!(reopened.read_all().await.unwrap(), committed);
+    assert!(
+        run.local
+            .read_observed(run.observed_offset, 1)
+            .await
+            .is_err()
+    );
+    assert!(run.local.append_text("stale".into()).await.is_err());
+    let next = Cursor(committed.last().unwrap().0.0 + 1);
+    reopened.append_text("continued".into()).await.unwrap();
+    committed.push((
+        next,
+        Event::TextDelta {
+            text: "continued".into(),
+        },
+    ));
+    assert_eq!(reopened.read_all().await.unwrap(), committed);
 }
 
 #[tokio::test]

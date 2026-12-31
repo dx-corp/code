@@ -880,6 +880,19 @@ impl NativeAgentRunner {
                         match result {
                             Ok(()) => break,
                             Err(e) => {
+                                let sign_in = e.downcast_ref::<crate::agent::CodexSignInError>();
+                                if let Some(crate::agent::CodexSignInError::Refused(message)) =
+                                    sign_in
+                                {
+                                    terminal_failure_event = Some(FromAgent::Error {
+                                        message: message.clone(),
+                                        fatal: false,
+                                        terminal: true,
+                                        retryable: false,
+                                    });
+                                    terminal_request_failure = true;
+                                    break;
+                                }
                                 let provider_stream_failure = e
                                     .downcast_ref::<ProviderStreamFailure>()
                                     .map(|error| (error.kind, error.message.clone()));
@@ -908,6 +921,8 @@ impl NativeAgentRunner {
                                 // provider request.
                                 let error_kind = if provider_admission_denied {
                                     crate::agent::retry::ErrorKind::Unknown
+                                } else if sign_in.is_some() {
+                                    crate::agent::retry::ErrorKind::Transient
                                 } else {
                                     crate::agent::retry::ErrorKind::classify(&msg)
                                 };
@@ -953,7 +968,7 @@ impl NativeAgentRunner {
                                         Ok(auth) => auth,
                                         Err(error) => {
                                             terminal_failure_event = Some(FromAgent::Error {
-                                                message: error,
+                                                message: error.to_string(),
                                                 fatal: false,
                                                 terminal: true,
                                                 retryable: false,
