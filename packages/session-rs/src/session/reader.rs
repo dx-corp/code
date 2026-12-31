@@ -251,6 +251,7 @@ use super::entries::{
     ModelChange, PlanReviewEntry, SessionEntry, SessionHeader, SessionMeta, SessionStats,
     SideQuestionEntry, ThinkingLevel, ThinkingLevelChange, TokenUsage,
 };
+use super::runtime_checkpoint::COMMIT_TYPE;
 use super::wire_format_generated::is_compaction_context_excluded_message_role;
 
 const BRANCH_SUMMARY_PREFIX: &str =
@@ -845,9 +846,17 @@ impl SessionReader {
                         settings = Some(checkpoint);
                     } else if entry.custom_type == super::selective_summary::CONTEXT_TYPE
                         || entry.custom_type == super::selective_summary::RUNTIME_CONTEXT_TYPE
+                        || entry.custom_type == COMMIT_TYPE
                     {
-                        let checkpoint = super::selective_summary::decode_context(entry.data)
-                            .map_err(SessionReadError::InvalidFormat)?;
+                        let checkpoint = match super::selective_summary::decode_context(entry.data)
+                        {
+                            Ok(checkpoint) => checkpoint,
+                            // A matching digest does not guarantee a valid context.
+                            // Discard an invalid multipart commit without touching
+                            // the prior context or its suffix. Legacy entries fail hard.
+                            Err(_) if entry.custom_type == COMMIT_TYPE => continue,
+                            Err(error) => return Err(SessionReadError::InvalidFormat(error)),
+                        };
                         let mut projected =
                             super::selective_summary::display_messages(&checkpoint.messages);
                         super::selective_summary::restore_display_timestamps(
