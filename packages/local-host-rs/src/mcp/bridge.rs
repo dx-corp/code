@@ -114,8 +114,16 @@ impl Bridge {
         // formal: begin mcp_bridge_revocation/McpBridgeRevocation.Dispatch
         let servers = self.refresh_authority().await?;
         self.client.poll_notifications().await?;
+        let tools = self.client.list_all_tools().await;
+        // Polling may reconnect and fetch metadata. For an actual call, take
+        // a fresh decision after that work, before checking tool permission.
+        let servers = if call.is_some() {
+            self.refresh_authority().await?
+        } else {
+            servers
+        };
         let mut catalog = Vec::new();
-        for tool in self.client.list_all_tools().await {
+        for tool in tools {
             if !self.selected.contains(&tool.name) {
                 continue;
             }
@@ -588,6 +596,30 @@ done"#;
             "the production resolver must fail closed on a tenant-mismatched fresh document"
         );
         foreign_server.join().expect("foreign managed setup server");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn real_stdio_revocation_during_discovery_stops_the_call() {
+        let _env_lock = crate::config::test_process_env_lock_async().await;
+        let temp = tempfile::tempdir().unwrap();
+        let _user_config = set_env_path("MAESTRO_USER_MCP_PATH", &temp.path().join("mcp.json"));
+        let _enterprise_config = set_env_path(
+            "MAESTRO_ENTERPRISE_MCP_PATH",
+            &temp.path().join("missing-enterprise-mcp.json"),
+        );
+        let state = Arc::new(std::sync::Mutex::new((1_u64, open_policy())));
+        let resolver = file_authority(Arc::clone(&state));
+        let revoke_after_first_read = Arc::new(move || {
+            let snapshot = resolver()?;
+            *state.lock().unwrap() = (2, crate::managed_setup::McpPolicy::deny_all());
+            Ok(snapshot)
+        });
+        let (bridge, _server, tool, count_path) =
+            connect_counting_bridge("bridgelaterevoke", &temp, revoke_after_first_read).await;
+        assert!(bridge.dispatch(Some((tool, json!({})))).await.is_err());
+        assert_eq!(call_count(&count_path), 0);
+        bridge.client.disconnect_all().await;
     }
 
     #[cfg(unix)]
