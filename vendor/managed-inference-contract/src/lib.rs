@@ -200,6 +200,27 @@ pub const PREPAID_MODEL_PRICING: &[PrepaidModelPricing] = &[
         output_micros_per_million_tokens: 6_000_000,
     },
     GEMINI_PROMO,
+    // Standard text, no priority tier, tools billed by the provider or long context.
+    // https://developers.openai.com/api/docs/models/gpt-5.4-mini
+    PrepaidModelPricing {
+        provider: "openai",
+        model: "gpt-5.4-mini",
+        display_name: "GPT-5.4 mini",
+        pricing_version: "openai-gpt-5.4-mini-standard-2026-12-30",
+        input_micros_per_million_tokens: 750_000,
+        cached_input_micros_per_million_tokens: 75_000,
+        output_micros_per_million_tokens: 4_500_000,
+    },
+    // https://developers.openai.com/api/docs/models/gpt-5.4
+    PrepaidModelPricing {
+        provider: "openai",
+        model: "gpt-5.4",
+        display_name: "GPT-5.4",
+        pricing_version: "openai-gpt-5.4-standard-2026-12-30",
+        input_micros_per_million_tokens: 2_500_000,
+        cached_input_micros_per_million_tokens: 250_000,
+        output_micros_per_million_tokens: 15_000_000,
+    },
 ];
 
 // Google AI and Vertex global standard pricing, USD per million tokens.
@@ -264,6 +285,7 @@ pub fn prepaid_model_credential_name(provider: &str, model: &str) -> Option<&'st
     match price.provider {
         "fireworks" => Some(DEFAULT_MANAGED_CREDENTIAL_NAME),
         "google" => Some("deixic-llm-gateway-gemini38"),
+        "openai" => Some("deixic-llm-gateway-openai-standard"),
         _ => None,
     }
 }
@@ -946,7 +968,10 @@ mod tests {
             assert!(price.input_micros_per_million_tokens > 0);
             assert!(price.cached_input_micros_per_million_tokens > 0);
             assert!(price.output_micros_per_million_tokens > 0);
-            assert!(prepaid_model_pricing("openai", price.model).is_none());
+            assert_eq!(
+                prepaid_model_pricing("openai", price.model).is_some(),
+                price.provider == "openai"
+            );
         }
         assert!(prepaid_model_pricing("fireworks", "accounts/fireworks/models/unknown").is_none());
         assert_eq!(
