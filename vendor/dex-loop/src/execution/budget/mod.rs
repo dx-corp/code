@@ -46,6 +46,11 @@ pub struct RemainingBudget {
 }
 
 impl RemainingBudget {
+    /// Wall time left when the engine issued this attempt's budget.
+    pub fn remaining_wall_ms(&self) -> u64 {
+        self.wall_ms
+    }
+
     /// Internal execution guidance for the model. It steers how much work the
     /// attempt does; it is never conversation, so the text itself says so
     /// (dx-corp/mono#20342: a reply to "What?" narrated these limits).

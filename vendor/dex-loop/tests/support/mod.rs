@@ -1049,6 +1049,7 @@ pub fn shape(event: &Event) -> String {
         Event::ToolStarted { call, .. } => format!("started:{call}"),
         Event::ToolProgress { call, label } => format!("progress:{call}:{label}"),
         Event::WorkUpdate { text } => format!("work_update:{text}"),
+        Event::Interim { step, text } => format!("interim:{step}:{text}"),
         Event::ToolsExposed { tools, .. } => format!(
             "exposed:[{}]",
             tools
