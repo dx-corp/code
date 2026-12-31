@@ -14,8 +14,9 @@ const SKIP_SEGMENTS = new Set(["dist", "node_modules", "target", "coverage", ".g
 // runtime guard does not read it. Its Agent constructions are undici connection
 // dispatchers and its agent factory calls write agent config files; neither is
 // a TypeScript agent runtime. Anything promoted out of desktop/ into Maestro
-// source is scanned again by this guard.
-const VENDORED_ROOTS = new Set(["desktop"]);
+// source is scanned again by this guard. dex-for-mac/ is the Electron menu bar
+// app that moved out of desktop/; it holds no agent runtime either.
+const VENDORED_ROOTS = new Set(["desktop", "dex-for-mac"]);
 
 const CONTENT_RULES = [
 	["Agent construction", /\bnew\s+Agent\s*\(/g],
