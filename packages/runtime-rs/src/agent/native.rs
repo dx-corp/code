@@ -104,7 +104,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::credential_store::CredentialAttestation;
+use super::credential_store::{CredentialAttestation, PatternMisses};
 use super::extensions::{
     BatchEndContext, ExtensionRegistry, ExtensionVerdict,
     ToolCallContext as ExtensionToolCallContext, ToolResultContext as ExtensionToolResultContext,
@@ -3717,12 +3717,7 @@ fn vault_provider_history_shared(
     messages: &Arc<Vec<Message>>,
     credential_vault: &CredentialVault,
 ) -> Result<Arc<Vec<Message>>> {
-    #[cfg(feature = "test-support")]
-    PROVIDER_HISTORY_VAULT_PASSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    Ok(Arc::new(vault_provider_history(
-        messages,
-        credential_vault,
-    )?))
+    provider_payload::vault_shared(messages, credential_vault, None)
 }
 
 #[cfg(feature = "test-support")]
@@ -3752,7 +3747,7 @@ impl ProviderSafeRequest {
         vault: &CredentialVault,
     ) -> Result<Self> {
         let messages = vault_provider_history_shared(messages, vault)?;
-        Self::prepare_vaulted(messages, config, vault)
+        Self::prepare_vaulted(messages, config, vault, None)
     }
 
     // The provider loop already vaults its projected history before computing
@@ -3762,12 +3757,13 @@ impl ProviderSafeRequest {
         messages: Arc<Vec<Message>>,
         mut config: RequestConfig,
         vault: &CredentialVault,
+        mut misses: Option<&mut PatternMisses>,
     ) -> Result<Self> {
         config.system = config.system.map(|system| vault.vault_in_text(&system));
         provenance::vault_system_parts(&mut config.system_parts, vault);
-        config.tools = vault_provider_tools(config.tools.as_ref(), vault)?;
+        config.tools = provider_payload::vault_tools(&config.tools, vault, misses.as_deref_mut())?;
         // Config preparation may discover a credential present in history.
-        let messages = vault_provider_history_shared(&messages, vault)?;
+        let messages = provider_payload::vault_shared(&messages, vault, misses)?;
         config.system = config.system.map(|system| vault.vault_in_text(&system));
         provenance::vault_system_parts(&mut config.system_parts, vault);
         config.validate_system_parts()?;
@@ -3809,59 +3805,7 @@ fn vault_provider_tools(
     tools: &[Tool],
     credential_vault: &CredentialVault,
 ) -> Result<Arc<Vec<Tool>>> {
-    let mut safe_tools = Vec::with_capacity(tools.len());
-    for tool in tools {
-        credential_vault
-            .attest_provider_identifier(&tool.name)
-            .map_err(anyhow::Error::msg)?;
-        let mut safe = tool.clone();
-        safe.namespace_instructions = None;
-        safe.description = credential_vault.vault_in_text(&tool.description);
-        safe.input_schema = vault_provider_schema(&tool.input_schema, credential_vault)?;
-        safe_tools.push(safe);
-    }
-    // A later description can introduce a known value that appeared earlier
-    // only as a schema key or tool name. Validate structural names again with
-    // the complete vault before handing the definitions to the provider.
-    for safe in &mut safe_tools {
-        credential_vault
-            .attest_provider_identifier(&safe.name)
-            .map_err(anyhow::Error::msg)?;
-        safe.description = credential_vault.vault_in_text(&safe.description);
-        safe.input_schema = vault_provider_schema(&safe.input_schema, credential_vault)?;
-    }
-    Ok(Arc::new(safe_tools))
-}
-
-fn vault_provider_schema(value: &Value, credential_vault: &CredentialVault) -> Result<Value> {
-    match value {
-        Value::String(text) => Ok(Value::String(credential_vault.vault_in_text(text))),
-        Value::Array(values) => Ok(Value::Array(
-            values
-                .iter()
-                .map(|value| vault_provider_schema(value, credential_vault))
-                .collect::<Result<Vec<_>>>()?,
-        )),
-        Value::Object(entries) => {
-            let mut safe = serde_json::Map::new();
-            for (key, value) in entries {
-                credential_vault
-                    .attest_provider_identifier(key)
-                    .map_err(anyhow::Error::msg)?;
-                safe.insert(
-                    key.clone(),
-                    if provider_payload::schema_protocol_keyword(key) {
-                        provider_payload::attest_protocol_json(value, credential_vault)?;
-                        value.clone()
-                    } else {
-                        vault_provider_schema(value, credential_vault)?
-                    },
-                );
-            }
-            Ok(Value::Object(safe))
-        }
-        _ => Ok(value.clone()),
-    }
+    provider_payload::vault_tools(tools, credential_vault, None)
 }
 
 fn opaque_codex_tool_result_for_wire(vaulted_content: &str) -> String {

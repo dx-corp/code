@@ -227,6 +227,7 @@ impl NativeAgentRunner {
         let mut text_loop_detector = TextLoopDetector::new();
         let mut steered_after_text_loop = false;
         let mut steered_after_billed_empty = false;
+        let mut misses = PatternMisses::default();
         'turn: loop {
             // Ordinary budgets historically floor requests at one token and
             // let their caller stop the run. Unmetered auxiliary usage cannot
@@ -272,15 +273,19 @@ impl NativeAgentRunner {
                 self.active_tool_names.contains("recall_output"),
                 |name, args| self.tool_executor.tool_context_effect(name, args),
             );
-            let provider_messages =
-                vault_provider_history_shared(&request_messages, &self.credential_vault)?;
+            let provider_messages = provider_payload::vault_shared(
+                &request_messages,
+                &self.credential_vault,
+                Some(&mut misses),
+            )?;
             let (config, request_usage) = self
-                .build_config_with_usage(&provider_messages, true)
+                .build_config_with_usage(&provider_messages, true, Some(&mut misses))
                 .await?;
             let prepared_request = ProviderSafeRequest::prepare_vaulted(
                 provider_messages,
                 config,
                 &self.credential_vault,
+                Some(&mut misses),
             )?;
             let provider_messages = &prepared_request.messages;
             let config = &prepared_request.config;

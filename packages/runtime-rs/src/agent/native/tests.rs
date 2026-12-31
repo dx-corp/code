@@ -6883,25 +6883,23 @@ fn provider_request_rechecks_system_after_tool_credential_discovery() {
 fn provider_request_pre_vaulted_history_rechecks_late_tool_credential() {
     let vault = CredentialVault::new();
     let raw = "late-shared-tool-secret-1234567890";
-    let history = Arc::new(vec![Message {
+    let history = [Message {
         role: Role::User,
         content: MessageContent::text(format!("Use {raw}")),
-    }]);
-    let first = vault_provider_history_shared(&history, &vault).unwrap();
+    }];
+    let mut cache = PatternMisses::default();
+    let first = provider_payload::vault_shared(&history, &vault, Some(&mut cache)).unwrap();
     assert!(serde_json::to_string(first.as_ref()).unwrap().contains(raw));
 
     let config = RequestConfig {
-        tools: Arc::new(vec![Tool {
-            namespace_instructions: None,
-            name: "safe_tool".to_owned(),
-            description: format!("token: {raw}"),
-            input_schema: serde_json::json!({"type": "object"}),
-            output_schema: None,
-            schema_enforcement: Default::default(),
-        }]),
+        tools: Arc::new(vec![
+            Tool::new("safe_tool", format!("token: {raw}"))
+                .with_schema(serde_json::json!({"type": "object"})),
+        ]),
         ..RequestConfig::default()
     };
-    let request = ProviderSafeRequest::prepare_vaulted(first, config, &vault).unwrap();
+    let request =
+        ProviderSafeRequest::prepare_vaulted(first, config, &vault, Some(&mut cache)).unwrap();
     let wire = serde_json::to_string(request.messages.as_ref()).unwrap();
     assert!(wire.contains("{{CRED|"));
     assert!(!wire.contains(raw));

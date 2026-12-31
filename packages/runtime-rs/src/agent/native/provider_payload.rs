@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn vault_history(messages: &[Message], vault: &CredentialVault) -> Result<Vec<Message>> {
-    vault_history_impl(messages, vault, false)
+    vault_history_impl(messages, vault, false, None)
 }
 
 /// Local session checkpoint, never a provider payload. Retain projection identity
@@ -12,36 +12,50 @@ pub(super) fn vault_checkpoint(
     messages: &[Message],
     vault: &CredentialVault,
 ) -> Result<Vec<Message>> {
-    vault_history_impl(messages, vault, true)
+    vault_history_impl(messages, vault, true, None)
+}
+
+pub(super) fn vault_shared(
+    messages: &[Message],
+    vault: &CredentialVault,
+    misses: Option<&mut PatternMisses>,
+) -> Result<Arc<Vec<Message>>> {
+    #[cfg(feature = "test-support")]
+    PROVIDER_HISTORY_VAULT_PASSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    Ok(Arc::new(vault_history_impl(
+        messages, vault, false, misses,
+    )?))
 }
 
 fn vault_history_impl(
     messages: &[Message],
     vault: &CredentialVault,
     preserve_image_owner: bool,
+    mut misses: Option<&mut PatternMisses>,
 ) -> Result<Vec<Message>> {
+    let mut vault_text = |text: &str| vault.vault_provider_text(text, misses.as_deref_mut());
     let mut safe = messages.to_vec();
     for message in &mut safe {
         match &mut message.content {
-            MessageContent::Text(text) => *text = vault.vault_in_text(text),
+            MessageContent::Text(text) => *text = vault_text(text),
             MessageContent::Blocks(blocks) => {
                 for block in blocks {
                     match block {
-                        ContentBlock::Text { text } => *text = vault.vault_in_text(text),
+                        ContentBlock::Text { text } => *text = vault_text(text),
                         ContentBlock::AttributedText { text, provenance } => {
                             super::provenance::vault_attributed_text(text, provenance, vault);
                         }
                         ContentBlock::Thinking { thinking, .. } => {
-                            *thinking = vault.vault_in_text(thinking);
+                            *thinking = vault_text(thinking);
                         }
                         ContentBlock::ToolUse { input, .. } => *input = vault.vault_in_json(input),
                         ContentBlock::ToolResult { content, .. } => {
-                            *content = vault.vault_in_text(content);
+                            *content = vault_text(content);
                         }
                         ContentBlock::Image {
                             source: ImageSource::Url { url },
                         } => {
-                            *url = vault.vault_in_text(url);
+                            *url = vault_text(url);
                         }
                         ContentBlock::Image {
                             source: ImageSource::Base64 { owner, .. },
@@ -150,7 +164,7 @@ fn check(
     Ok(())
 }
 
-pub(super) fn schema_protocol_keyword(key: &str) -> bool {
+fn schema_protocol_keyword(key: &str) -> bool {
     matches!(
         key,
         "type"
@@ -166,7 +180,7 @@ pub(super) fn schema_protocol_keyword(key: &str) -> bool {
     )
 }
 
-pub(super) fn attest_protocol_json(value: &Value, vault: &CredentialVault) -> Result<()> {
+fn attest_protocol_json(value: &Value, vault: &CredentialVault) -> Result<()> {
     match value {
         Value::String(text) => {
             vault
@@ -220,6 +234,72 @@ fn attest_schema(value: &Value, vault: &CredentialVault) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn vault_tools(
+    tools: &[Tool],
+    vault: &CredentialVault,
+    mut misses: Option<&mut PatternMisses>,
+) -> Result<Arc<Vec<Tool>>> {
+    let mut safe_tools = Vec::with_capacity(tools.len());
+    for tool in tools {
+        vault
+            .attest_provider_identifier(&tool.name)
+            .map_err(anyhow::Error::msg)?;
+        let mut safe = tool.clone();
+        safe.namespace_instructions = None;
+        safe.description = vault.vault_provider_text(&tool.description, misses.as_deref_mut());
+        safe.input_schema =
+            vault_provider_schema(&tool.input_schema, vault, misses.as_deref_mut())?;
+        safe_tools.push(safe);
+    }
+    // A later description can introduce a known value that appeared earlier
+    // only as a schema key or tool name. Validate structural names again with
+    // the complete vault before handing the definitions to the provider.
+    for safe in &mut safe_tools {
+        vault
+            .attest_provider_identifier(&safe.name)
+            .map_err(anyhow::Error::msg)?;
+        safe.description = vault.vault_provider_text(&safe.description, misses.as_deref_mut());
+        safe.input_schema =
+            vault_provider_schema(&safe.input_schema, vault, misses.as_deref_mut())?;
+    }
+    Ok(Arc::new(safe_tools))
+}
+
+fn vault_provider_schema(
+    value: &Value,
+    vault: &CredentialVault,
+    mut misses: Option<&mut PatternMisses>,
+) -> Result<Value> {
+    match value {
+        Value::String(text) => Ok(Value::String(vault.vault_provider_text(text, misses))),
+        Value::Array(values) => Ok(Value::Array(
+            values
+                .iter()
+                .map(|value| vault_provider_schema(value, vault, misses.as_deref_mut()))
+                .collect::<Result<Vec<_>>>()?,
+        )),
+        Value::Object(entries) => {
+            let mut safe = serde_json::Map::new();
+            for (key, value) in entries {
+                vault
+                    .attest_provider_identifier(key)
+                    .map_err(anyhow::Error::msg)?;
+                safe.insert(
+                    key.clone(),
+                    if schema_protocol_keyword(key) {
+                        attest_protocol_json(value, vault)?;
+                        value.clone()
+                    } else {
+                        vault_provider_schema(value, vault, misses.as_deref_mut())?
+                    },
+                );
+            }
+            Ok(Value::Object(safe))
+        }
+        _ => Ok(value.clone()),
+    }
+}
+
 pub(super) fn attest_tools(
     tools: &[Tool],
     vault: &CredentialVault,
@@ -240,6 +320,30 @@ pub(super) fn attest_tools(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reused_tool_text_tracks_later_credentials_and_checks_protocol_fields() {
+        let vault = CredentialVault::new();
+        let mut misses = PatternMisses::default();
+        let value = "fixture-0123456789";
+        let tool = Tool::new("example", format!("Use {value}")).with_schema(serde_json::json!({
+            "type": "object",
+            "properties": {"x": {"description": value, "examples": [value]}}
+        }));
+        let tools = [tool];
+        let first = vault_tools(&tools, &vault, Some(&mut misses)).unwrap();
+        assert!(first[0].description.contains(value));
+
+        let reference = vault.store(value, crate::agent::CredentialType::Password);
+        let safe = vault_tools(&tools, &vault, Some(&mut misses)).unwrap();
+        assert_eq!(safe[0].description, format!("Use {reference}"));
+        let property = &safe[0].input_schema["properties"]["x"];
+        assert_eq!(property["description"], reference);
+        assert_eq!(property["examples"][0], reference);
+        attest_tools(&safe, &vault).unwrap();
+        let invalid = Tool::new("example", "").with_schema(serde_json::json!({"enum":[value]}));
+        assert!(vault_tools(&[invalid], &vault, Some(&mut misses)).is_err());
+    }
+
     #[test]
     fn local_checkpoint_retains_image_identity_but_provider_projection_strips_it() {
         let vault = CredentialVault::new();
