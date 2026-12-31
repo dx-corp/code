@@ -12,6 +12,9 @@
 //! ignored. Hosted residents use the established tenant-bound Runner Host
 //! service credential exclusively for managed inference.
 
+mod bridge_tls;
+pub(crate) use bridge_tls::BridgeTls;
+
 use std::collections::HashMap;
 
 use anyhow::{Context, Result, bail};
@@ -508,32 +511,43 @@ pub fn verified_current_identity_session() -> Result<PlatformSession> {
 /// person explicitly reconnects the bridge.
 pub(crate) fn verified_identity_session_matches(
     expected: &PlatformSession,
-) -> Result<PlatformSession> {
+) -> Result<(PlatformSession, BridgeTls)> {
     crate::safety::require_vendor_network()?;
     // A bridge can outlive another Maestro process that refreshes, replaces,
     // or removes the same login. Each authority recheck must read the current
     // credential store rather than a snapshot cached in this process.
     crate::init_cli::invalidate_evalops_credentials_cache();
-    let verified =
-        if let Some(refreshed) = refreshed_identity_session_for_capture(&expected.access_token)? {
-            refreshed
+    let (verified, setup_tls) = if let Some(refreshed) =
+        verify_changed_identity(&expected.access_token, verify_bridge_identity)?
+    {
+        refreshed
+    } else {
+        let env = std::env::vars().collect::<HashMap<String, String>>();
+        if platform_session_from(None, &env).is_some() {
+            verify_bridge_identity(None, &env)?
         } else {
-            let env = std::env::vars().collect::<HashMap<String, String>>();
-            if platform_session_from(None, &env).is_some() {
-                verify_live_identity_session(None, &env)?
-            } else {
-                let snapshot =
-                    crate::init_cli::load_evalops_snapshot()?.context(IDENTITY_REQUIRED_MESSAGE)?;
-                verify_live_identity_session(Some(&snapshot), &env)?
-            }
-        };
+            let snapshot =
+                crate::init_cli::load_evalops_snapshot()?.context(IDENTITY_REQUIRED_MESSAGE)?;
+            verify_bridge_identity(Some(&snapshot), &env)?
+        }
+    };
     anyhow::ensure!(
         verified.organization_id == expected.organization_id
             && verified.workspace_id == expected.workspace_id
             && verified.user_id == expected.user_id,
         "verified Identity principal or tenant differs from the pinned bridge session"
     );
-    Ok(verified)
+    Ok((verified, setup_tls))
+}
+
+fn verify_bridge_identity(
+    snapshot: Option<&EvalOpsCredentialSnapshot>,
+    env: &HashMap<String, String>,
+) -> Result<(PlatformSession, BridgeTls)> {
+    let (identity_tls, setup_tls) = BridgeTls::pair(env)?;
+    let verified =
+        verify_live_runtime_identity_with_tls(snapshot, env, &[], identity_tls)?.require_human()?;
+    Ok((verified, setup_tls))
 }
 
 /// Verify a desktop-held access token without reading or replacing the CLI
@@ -581,12 +595,19 @@ pub fn verified_desktop_identity_session(
 pub(crate) fn refreshed_identity_session_for_capture(
     current_access_token: &str,
 ) -> Result<Option<PlatformSession>> {
+    verify_changed_identity(current_access_token, verify_live_identity_session)
+}
+
+fn verify_changed_identity<T>(
+    current_access_token: &str,
+    verify: impl FnOnce(Option<&EvalOpsCredentialSnapshot>, &HashMap<String, String>) -> Result<T>,
+) -> Result<Option<T>> {
     let env = std::env::vars().collect::<HashMap<String, String>>();
     if let Some(session) = platform_session_from(None, &env) {
         return if session.access_token == current_access_token {
             Ok(None)
         } else {
-            verify_live_identity_session(None, &env).map(Some)
+            verify(None, &env).map(Some)
         };
     }
 
@@ -601,7 +622,7 @@ pub(crate) fn refreshed_identity_session_for_capture(
 
     let snapshot =
         crate::init_cli::load_current_evalops_snapshot()?.context(IDENTITY_REQUIRED_MESSAGE)?;
-    verify_live_identity_session(Some(&snapshot), &env).map(Some)
+    verify(Some(&snapshot), &env).map(Some)
 }
 
 // The hosted exchange endpoint is an existing operator-provided coordinate, not
@@ -683,8 +704,10 @@ fn hosted_test_identity_origin(exchange: &str, env: &HashMap<String, String>) ->
 fn identity_verification_client(
     identity_base_url: &str,
     ca_file: Option<&std::path::Path>,
+    tls: BridgeTls,
 ) -> Result<reqwest::blocking::Client> {
-    let mut builder = reqwest::blocking::Client::builder()
+    let mut builder = tls
+        .client_builder()
         .timeout(IDENTITY_INTROSPECTION_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none());
     if identity_base_url.starts_with("https://") {
@@ -739,6 +762,15 @@ fn verify_live_runtime_identity(
     env: &HashMap<String, String>,
     additional_scopes: &[&str],
 ) -> Result<VerifiedIdentity> {
+    verify_live_runtime_identity_with_tls(snapshot, env, additional_scopes, BridgeTls::default())
+}
+
+fn verify_live_runtime_identity_with_tls(
+    snapshot: Option<&EvalOpsCredentialSnapshot>,
+    env: &HashMap<String, String>,
+    additional_scopes: &[&str],
+    tls: BridgeTls,
+) -> Result<VerifiedIdentity> {
     let Some(unverified) = platform_session_from(snapshot, env) else {
         bail!("{IDENTITY_REQUIRED_MESSAGE}");
     };
@@ -747,7 +779,7 @@ fn verify_live_runtime_identity(
     let hosted = ca_file.is_some();
     let token = unverified.access_token.clone();
     let introspection = std::thread::spawn(move || -> Result<IdentityIntrospection> {
-        let client = identity_verification_client(&identity_base_url, ca_file.as_deref())?;
+        let client = identity_verification_client(&identity_base_url, ca_file.as_deref(), tls)?;
         // Introspection is read-only. Retry one transient exchange against the
         // same authority and credential; never cache admission or retry a
         // rejection, redirect, inactive response, or malformed identity.
@@ -1683,9 +1715,15 @@ mod tests {
     fn hosted_identity_client_fails_closed_on_unreadable_or_invalid_ca() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ca.pem");
-        assert!(identity_verification_client(HOSTED_IDENTITY_ORIGIN, Some(&path)).is_err());
+        assert!(
+            identity_verification_client(HOSTED_IDENTITY_ORIGIN, Some(&path), BridgeTls::default())
+                .is_err()
+        );
         std::fs::write(&path, "invalid certificate").unwrap();
-        assert!(identity_verification_client(HOSTED_IDENTITY_ORIGIN, Some(&path)).is_err());
+        assert!(
+            identity_verification_client(HOSTED_IDENTITY_ORIGIN, Some(&path), BridgeTls::default())
+                .is_err()
+        );
     }
 
     #[test]
@@ -1765,7 +1803,7 @@ mod tests {
                 stream.flush().unwrap();
             });
             let origin = format!("https://localhost:{}", address.port());
-            let response = identity_verification_client(&origin, Some(&path))
+            let response = identity_verification_client(&origin, Some(&path), BridgeTls::default())
                 .unwrap()
                 .post(format!("{origin}/v1/tokens/introspect"))
                 .send();
@@ -2225,7 +2263,7 @@ mod tests {
 
         let session = verified_current_identity_session().expect("stored session");
         assert_eq!(session.user_id.as_deref(), Some("user-test"));
-        let repinned = verified_identity_session_matches(&session).expect("pinned session");
+        let (repinned, _) = verified_identity_session_matches(&session).expect("pinned session");
         assert_eq!(repinned.user_id, session.user_id);
 
         let mut externally_rotated = credentials.clone();
@@ -2238,7 +2276,7 @@ mod tests {
             serde_json::to_vec(&externally_rotated).unwrap(),
         )
         .unwrap();
-        let rotated = verified_identity_session_matches(&session)
+        let (rotated, _) = verified_identity_session_matches(&session)
             .expect("externally rotated credential must be re-read");
         assert_eq!(rotated.access_token, "desktop-rotated-token");
         assert_eq!(rotated.user_id, session.user_id);
@@ -2252,7 +2290,8 @@ mod tests {
         )
         .unwrap();
         crate::init_cli::invalidate_evalops_credentials_cache();
-        let refreshed = verified_identity_session_matches(&session).expect("refreshed session");
+        let (refreshed, _) =
+            verified_identity_session_matches(&session).expect("refreshed session");
         assert_eq!(refreshed.access_token, "desktop-refreshed-token");
         assert_eq!(refreshed.user_id, session.user_id);
 
@@ -2293,7 +2332,7 @@ mod tests {
             WORKSPACE_ID_ENV,
             session.workspace_id.as_deref().expect("workspace"),
         );
-        let repinned = verified_identity_session_matches(&session).expect("pinned session");
+        let (repinned, _) = verified_identity_session_matches(&session).expect("pinned session");
         assert_eq!(repinned.organization_id, session.organization_id);
         assert_eq!(repinned.workspace_id, session.workspace_id);
         let mut wrong_tenant = session.clone();

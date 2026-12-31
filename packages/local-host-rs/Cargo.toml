@@ -132,6 +132,9 @@ wasmtime = { version = "48.0.12", optional = true }
 # File watching for hot reload
 notify = { version = "8", optional = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustls-platform-verifier = "0.7"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",

@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 
 mod wire;
 
-use crate::credential_mode::PlatformSession;
+use crate::credential_mode::{BridgeTls, PlatformSession};
 use crate::path_utils;
 use crate::sandbox_policy::{SandboxPolicyDocument, TeamPolicyProvider, parse_policy_toml};
 
@@ -921,11 +921,11 @@ fn fetch_managed_setup_from(
     session: &PlatformSession,
     base_url: &str,
 ) -> Result<ManagedSetup, ManagedSetupError> {
-    request_managed_setup(session, base_url, setup_http_client()?)
+    request_managed_setup(session, base_url, setup_http_client(BridgeTls::default())?)
 }
 
-fn setup_http_client() -> Result<reqwest::blocking::Client, ManagedSetupError> {
-    reqwest::blocking::Client::builder()
+fn setup_http_client(tls: BridgeTls) -> Result<reqwest::blocking::Client, ManagedSetupError> {
+    tls.client_builder()
         .timeout(FETCH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -934,9 +934,10 @@ fn setup_http_client() -> Result<reqwest::blocking::Client, ManagedSetupError> {
 
 /// Prepare only the transport. Resolve network policy and the destination
 /// when the verified session is supplied, just as for an ordinary fetch.
-pub(crate) fn prepare_managed_setup_fetch()
--> impl FnOnce(&PlatformSession) -> Result<ManagedSetup, ManagedSetupError> {
-    let client = setup_http_client();
+pub(crate) fn prepare_managed_setup_fetch(
+    tls: BridgeTls,
+) -> impl FnOnce(&PlatformSession) -> Result<ManagedSetup, ManagedSetupError> {
+    let client = setup_http_client(tls);
     move |session| request_managed_setup(session, &checked_platform_base_url()?, client?)
 }
 

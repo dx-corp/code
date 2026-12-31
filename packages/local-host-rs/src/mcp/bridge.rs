@@ -44,17 +44,29 @@ fn fresh_managed_policy(
 
 fn production_authority(session: crate::credential_mode::PlatformSession) -> AuthorityResolver {
     Arc::new(move || {
+        #[cfg(target_os = "linux")]
+        let (session, fetch) = {
+            let (verified, tls) =
+                crate::credential_mode::verified_identity_session_matches(&session)?;
+            (
+                verified,
+                crate::managed_setup::prepare_managed_setup_fetch(tls),
+            )
+        };
+        #[cfg(not(target_os = "linux"))]
         // Both HTTP clients load the system trust store. Overlap that local
         // work, but send no setup request until Identity verifies the session.
         let (session, fetch) = std::thread::scope(|scope| -> Result<_> {
-            let transport = std::thread::Builder::new()
-                .spawn_scoped(scope, crate::managed_setup::prepare_managed_setup_fetch);
-            let verified = crate::credential_mode::verified_identity_session_matches(&session)?;
+            let transport = std::thread::Builder::new().spawn_scoped(scope, || {
+                crate::managed_setup::prepare_managed_setup_fetch(Default::default())
+            });
+            let (verified, _) =
+                crate::credential_mode::verified_identity_session_matches(&session)?;
             let fetch = match transport {
                 Ok(worker) => worker
                     .join()
                     .map_err(|_| anyhow::anyhow!("Setup client preparation failed"))?,
-                Err(_) => crate::managed_setup::prepare_managed_setup_fetch(),
+                Err(_) => crate::managed_setup::prepare_managed_setup_fetch(Default::default()),
             };
             Ok((verified, fetch))
         })?;
