@@ -324,8 +324,7 @@ fn begin_turn_inner(
     bounded: bool,
     excluded_root: Option<String>,
 ) -> Option<PendingTurn> {
-    let repo_root = dunce::canonicalize(git::repo_root(cwd)?).ok()?;
-    let head = git_text(&repo_root, &["rev-parse", "--verify", "HEAD"]);
+    let (repo_root, head) = worktree_revision(cwd)?;
     let mut status = status_snapshot(&repo_root)?;
     filter_native_state(&mut status, excluded_root.as_deref());
     if bounded {
@@ -1134,6 +1133,24 @@ pub fn checkpoints_for_turns(
 
 // --- git helpers ---------------------------------------------------------
 
+/// At the worktree root one Git process can resolve both values. Keep the
+/// separate lookup for nested folders and repositories without a commit.
+fn worktree_revision(cwd: &Path) -> Option<(PathBuf, Option<String>)> {
+    if cwd.join(".git").exists() {
+        let output = git_text(cwd, &["rev-parse", "--show-toplevel", "--verify", "HEAD"]);
+        // A directory name can contain newlines. Only the last line is HEAD.
+        if let Some((root, head)) = output.as_deref().and_then(|s| s.rsplit_once('\n')) {
+            let root = dunce::canonicalize(root.trim()).ok()?;
+            if root == cwd {
+                return Some((root, Some(head.to_owned())));
+            }
+        }
+    }
+    let root = dunce::canonicalize(git::repo_root(cwd)?).ok()?;
+    let head = git_text(&root, &["rev-parse", "--verify", "HEAD"]);
+    Some((root, head))
+}
+
 fn internal_path(path: &str, root: &str) -> bool {
     path.trim_end_matches('/') == root
         || path
@@ -1446,6 +1463,43 @@ mod tests {
 
     fn store(fx: &Fixture) -> CheckpointStore {
         CheckpointStore::new(&fx.sessions, "session-1")
+    }
+
+    #[test]
+    fn turn_revision_follows_head_and_rereads_worktree_changes() {
+        let fx = git_fixture();
+        let repo = dunce::canonicalize(&fx.repo).unwrap();
+        let nested = repo.join("src");
+        fs::create_dir(&nested).unwrap();
+        let first = worktree_revision(&repo).unwrap();
+        assert_eq!(first, worktree_revision(&nested).unwrap());
+        run_git(&repo, &["mv", "a.rs", "src/b.rs"]);
+        fs::write(nested.join("b.rs"), "unstaged").unwrap();
+        fs::write(repo.join("new.rs"), "untracked").unwrap();
+        let before = begin_turn_snapshot(&repo, &fx.sessions, "session-1", "before").unwrap();
+        assert_eq!(before.head, first.1);
+        assert_eq!(before.pre_dirty["a.rs"], None);
+        assert_eq!(before.pre_dirty["src/b.rs"], Some(sha256(b"unstaged")));
+        assert_eq!(before.pre_dirty["new.rs"], Some(sha256(b"untracked")));
+
+        run_git(&repo, &["commit", "--quiet", "-m", "rename"]);
+        run_git(&repo, &["checkout", "--quiet", "--detach"]);
+        let after = begin_turn_snapshot(&repo, &fx.sessions, "session-1", "after").unwrap();
+        assert_ne!(after.head, first.1);
+        assert_eq!(
+            after.head,
+            git_text(&repo, &["rev-parse", "--verify", "HEAD"])
+        );
+        assert!(!after.pre_dirty.contains_key("a.rs"));
+        assert_eq!(after.pre_dirty["src/b.rs"], Some(sha256(b"unstaged")));
+    }
+
+    #[test]
+    fn turn_revision_keeps_unborn_worktrees() {
+        let dir = tempfile::tempdir().unwrap();
+        run_git(dir.path(), &["init", "--quiet"]);
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        assert_eq!(worktree_revision(&root), Some((root, None)));
     }
 
     fn assert_overlapping_sessions_preserve_later_edits(
