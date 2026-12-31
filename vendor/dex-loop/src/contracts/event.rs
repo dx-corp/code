@@ -1315,6 +1315,18 @@ pub enum Event {
     WorkUpdate {
         text: String,
     },
+    /// What Dex wrote beside a step's tool calls: a message of its own in the
+    /// thread, in the order written, that stays after the answer. The engine
+    /// writes it in the append that accepts the step, before any of the
+    /// step's tools start, so a failed or abandoned attempt leaves none and a
+    /// step has at most one. The text is customer-safe (through the
+    /// `Sanitizer`) and is also the step's text in model history. It is what
+    /// Dex has read so far, not checked as the answer is: `Final` carries
+    /// the claims.
+    Interim {
+        step: u32,
+        text: String,
+    },
     /// `tools.search` matched these tools; their schemas are offered to the
     /// model from the next step of this turn.
     ToolsExposed {
@@ -2163,6 +2175,28 @@ mod tests {
         let back: Usage =
             serde_json::from_value(serde_json::to_value(split).expect("encodes")).expect("decodes");
         assert_eq!(back, split);
+    }
+
+    /// A between-step message has its own row type, so a reader can tell it
+    /// from answer text and from a status line.
+    #[test]
+    fn a_between_step_message_has_its_own_row_type() {
+        let event = Event::Interim {
+            step: 3,
+            text: "Okta has 4 admins. Checking MFA next.".into(),
+        };
+        let row = serde_json::to_value(&event).expect("encodes");
+        assert_eq!(
+            row,
+            serde_json::json!({
+                "type": "interim", "step": 3,
+                "text": "Okta has 4 admins. Checking MFA next."
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<Event>(row).expect("decodes"),
+            event
+        );
     }
 
     #[test]

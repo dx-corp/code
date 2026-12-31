@@ -1377,7 +1377,8 @@ impl Context {
             | Event::CompactionAttempted
             | Event::CompactionEvidenceComplete { .. }
             | Event::ToolProgress { .. }
-            | Event::WorkUpdate { .. } => {}
+            | Event::WorkUpdate { .. }
+            | Event::Interim { .. } => {}
             Event::ModelAttemptFailed { .. } => {}
             Event::Usage(usage) => self.usage += *usage,
             Event::ModelStepCompleted {

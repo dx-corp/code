@@ -78,6 +78,7 @@ fn kind_str(event: &Event) -> &'static str {
         Event::ToolStarted { .. } => "tool_started",
         Event::ToolProgress { .. } => "tool_progress",
         Event::WorkUpdate { .. } => "work_update",
+        Event::Interim { .. } => "interim",
         Event::ToolsExposed { .. } => "tools_exposed",
         Event::ToolFinished { .. } => "tool_finished",
         Event::ApprovalRequested { .. } => "approval_requested",
