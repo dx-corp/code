@@ -242,6 +242,31 @@ async fn tools_for_mode(
     }
 }
 
+/// The approval card's event. `current_file` is for the person only: what a
+/// `write` would replace.
+fn approval_event(
+    id: &str,
+    tool: &str,
+    args: &Value,
+    reason: &str,
+    current_file: Option<Value>,
+) -> Value {
+    let mut event = serde_json::json!({
+        "type": "action_approval_required",
+        "request": {"id": id, "toolName": tool, "args": args, "reason": reason}
+    });
+    if let Some(current_file) = current_file {
+        event["request"]["currentFile"] = current_file;
+        // A card too large to keep is lost when the app reconnects.
+        if event.to_string().len() > crate::native_turns::MAX_APPROVAL_PROJECTION_BYTES / 2 {
+            if let Some(file) = event["request"]["currentFile"].as_object_mut() {
+                file.remove("text");
+            }
+        }
+    }
+    event
+}
+
 /// What a turn said and did, in the shape sessions and A2A persist, plus the
 /// chat frames each write projects to.
 #[derive(Default)]
@@ -898,6 +923,16 @@ async fn drive<W: ChatEventWriter>(
         };
         match step {
             Step::Observed(observed) => {
+                if let Observed::Event(_, event) = &observed {
+                    if let Event::ToolStarted { call, tool, .. } = event.as_ref() {
+                        // Show what runs, which a hook may have rewritten.
+                        if let Some(args) = run.step_args(call) {
+                            transcript
+                                .calls
+                                .insert(call.as_str().to_owned(), (tool.as_str().to_owned(), args));
+                        }
+                    }
+                }
                 if let (Some(generation), Observed::Event(_, event)) =
                     (turn.context_generation.as_deref(), &observed)
                 {
@@ -936,15 +971,19 @@ async fn drive<W: ChatEventWriter>(
                         false
                     }
                     _ => {
-                        sink.send(serde_json::json!({
-                            "type": "action_approval_required",
-                            "request": {
-                                "id": question.as_str(),
-                                "toolName": binding.tool.as_str(),
-                                "args": args,
-                                "reason": reason
-                            }
-                        }))
+                        let cwd = state.config.cwd.to_string_lossy();
+                        let current_file = if binding.tool.as_str() == "write" {
+                            maestro_local_host::tools::current_file(&cwd, &args).await
+                        } else {
+                            None
+                        };
+                        sink.send(approval_event(
+                            question.as_str(),
+                            binding.tool.as_str(),
+                            &args,
+                            &reason,
+                            current_file,
+                        ))
                         .await;
                         // Parked, nothing in flight: a gone client ends here.
                         if sink.detached {
@@ -1264,6 +1303,28 @@ mod tests {
         assert_eq!(
             request_model_name("anthropic/claude-sonnet-4-5"),
             maestro_local_host::ai::provider_model_name("anthropic/claude-sonnet-4-5")
+        );
+    }
+
+    #[test]
+    fn an_approval_drops_the_file_text_before_it_grows_too_large_to_keep() {
+        let file = serde_json::json!({"exists": true, "text": "old"});
+        let event = |args: &Value, file| approval_event("c1", "write", args, "Allow Write?", file);
+        let small = serde_json::json!({"path": "a", "content": "new"});
+        let shown = event(&small, Some(file.clone()));
+        assert_eq!(shown["request"]["currentFile"], file);
+        assert_eq!(shown["request"]["args"], small);
+        assert!(event(&small, None)["request"].get("currentFile").is_none());
+
+        let large = serde_json::json!({"path": "a", "content": "x".repeat(200 * 1024)});
+        let shown = event(&large, Some(file));
+        assert_eq!(
+            shown["request"]["currentFile"],
+            serde_json::json!({"exists": true})
+        );
+        assert_eq!(
+            shown["request"]["args"], large,
+            "the step is never shortened"
         );
     }
 

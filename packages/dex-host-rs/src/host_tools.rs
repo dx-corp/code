@@ -10,7 +10,11 @@
 //! A call that would have prompted under the native actor parks the turn on a
 //! question about that exact call. The engine asks, not the model, and a
 //! Confirm resumes the same stored call, once.
+//!
+//! A person's own pre-tool hook may rewrite a call. It runs once, before any
+//! check, so the rewritten step is what is judged, shown and run.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -63,6 +67,16 @@ pub struct HostTools {
     mode: ApprovalMode,
     catalog: Arc<[ToolSpec]>,
     workflow: Arc<Mutex<WorkflowStateTracker>>,
+    /// What the pre-tool hook made of each call.
+    steps: Arc<Mutex<HashMap<CallId, Step>>>,
+}
+
+/// One proposed call and what its hook answered: arguments, or a refusal.
+#[derive(Clone)]
+struct Step {
+    tool: ToolName,
+    proposed: Value,
+    outcome: Result<Value, String>,
 }
 
 impl HostTools {
@@ -117,6 +131,7 @@ impl HostTools {
             mode,
             catalog: Arc::from(catalog),
             workflow: Arc::new(Mutex::new(WorkflowStateTracker::default())),
+            steps: Arc::default(),
         }
     }
 
@@ -178,6 +193,57 @@ impl HostTools {
             .filter(|spec| spec.executor == ExecutorKind::Client)
     }
 
+    /// The arguments a call runs with once its hook has run, if it has.
+    pub fn step_args(&self, call: &CallId) -> Option<Value> {
+        self.steps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(call)
+            .and_then(|step| step.outcome.clone().ok())
+    }
+
+    /// What the hook made of exactly this call. The same id with another tool
+    /// or other arguments is a different step.
+    fn known_step(&self, call: &ProposedCall) -> Option<Result<Value, String>> {
+        self.steps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&call.id)
+            .filter(|step| step.tool == call.tool && step.proposed == call.args)
+            .map(|step| step.outcome.clone())
+    }
+
+    /// Runs the pre-tool hook the first time a call is seen and keeps its
+    /// answer, so nothing can change the step after it was judged or shown.
+    async fn step(&self, call: &ProposedCall) -> Result<Value, String> {
+        if let Some(outcome) = self.known_step(call) {
+            return outcome;
+        }
+        let outcome = match self
+            .host
+            .hook_pre_tool_use(call.tool.as_str(), call.id.as_str(), &call.args)
+            .await
+        {
+            NativeHookResult::Block { reason } => Err(format!("blocked by hook: {reason}")),
+            NativeHookResult::ModifyInput { new_input } => Ok(new_input),
+            NativeHookResult::Continue | NativeHookResult::InjectContext { .. } => {
+                Ok(call.args.clone())
+            }
+        };
+        self.steps
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                call.id.clone(),
+                Step {
+                    tool: call.tool.clone(),
+                    proposed: call.args.clone(),
+                    outcome: outcome.clone(),
+                },
+            );
+        outcome
+    }
+
     fn firewall(&self, name: &str, args: &Value) -> NativeFirewallVerdict {
         let snapshot = self
             .workflow
@@ -225,7 +291,18 @@ impl Tools for HostTools {
             return Verdict::Allow;
         }
         let name = call.tool.as_str();
-        let args = &call.args;
+        let decision = ctx.call_decision(call);
+        let shown = self.known_step(call).is_some();
+        let args = match self.step(call).await {
+            Ok(args) => args,
+            Err(reason) => return Verdict::Deny(reason),
+        };
+        let args = &args;
+        if decision.is_some() && !shown && *args != call.args {
+            return Verdict::Deny(
+                "this step changed after it was approved; propose it again".into(),
+            );
+        }
         let missing = self.host.missing_required(name, args);
         if !missing.is_empty() {
             return Verdict::Deny(format!(
@@ -251,7 +328,7 @@ impl Tools for HostTools {
         if ctx.approval_mode() == dex_loop::ApprovalMode::Headless {
             return Verdict::Deny(HEADLESS_GATED.into());
         }
-        match ctx.call_decision(call) {
+        match decision {
             None => Verdict::AskOnCall {
                 question: match &firewall {
                     NativeFirewallVerdict::RequireApproval { reason } => reason.clone(),
@@ -279,14 +356,10 @@ impl Tools for HostTools {
     ) -> ToolResult {
         let name = call.tool.as_str();
         let call_id = call.id.as_str();
-        let mut args = call.args.clone();
-        match self.host.hook_pre_tool_use(name, call_id, &args).await {
-            NativeHookResult::Block { reason } => {
-                return ToolResult::error(format!("blocked by hook: {reason}"));
-            }
-            NativeHookResult::ModifyInput { new_input } => args = new_input,
-            NativeHookResult::Continue | NativeHookResult::InjectContext { .. } => {}
-        }
+        // Only what policy judged may run.
+        let Some(Ok(args)) = self.known_step(call) else {
+            return ToolResult::error("this step was not checked, so it did not run");
+        };
         let started = Instant::now();
         let execution = self
             .host

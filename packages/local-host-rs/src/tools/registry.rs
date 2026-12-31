@@ -310,7 +310,7 @@ fn build_glob_pattern(base_path: &str, pattern: &str) -> String {
         .to_string()
 }
 
-fn resolve_tool_path(cwd: &str, input: &str) -> Result<String, String> {
+pub(super) fn resolve_tool_path(cwd: &str, input: &str) -> Result<String, String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err("Missing file_path argument".to_string());

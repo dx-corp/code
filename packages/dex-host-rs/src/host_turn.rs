@@ -148,6 +148,7 @@ pub struct HostTurnRun<M: Model + 'static> {
     finished: Option<Finished>,
     exited: Option<Exit>,
     questions: Vec<(CallId, String, ActionConfirmation)>,
+    tools: HostTools,
     client_calls: Vec<(CallId, ToolName, Value)>,
 }
 
@@ -209,7 +210,7 @@ impl<M: Model + 'static> HostTurnRun<M> {
         let engine = Engine::new(
             log,
             model,
-            tools,
+            tools.clone(),
             effects,
             Lexicon::default(),
             Budget::default(),
@@ -230,8 +231,14 @@ impl<M: Model + 'static> HostTurnRun<M> {
             finished: None,
             exited: None,
             questions: Vec::new(),
+            tools,
             client_calls: Vec::new(),
         })
+    }
+
+    /// The arguments a call runs with, after the person's own hook.
+    pub fn step_args(&self, call: &CallId) -> Option<Value> {
+        self.tools.step_args(call)
     }
 
     /// The directory holding this turn's log and ledger.
@@ -354,7 +361,9 @@ impl<M: Model + 'static> HostTurnRun<M> {
                     question: call,
                     binding: Box::new(binding.clone()),
                     reason: reason.clone(),
-                    args: proposal.args.clone(),
+                    args: self
+                        .step_args(&proposal.id)
+                        .unwrap_or_else(|| proposal.args.clone()),
                 }))
             }
             Exit::AwaitingClientTool(call) => {

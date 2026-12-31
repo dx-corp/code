@@ -155,6 +155,22 @@ impl Turn {
         }
     }
 
+    /// The same turn in a new process, which shares only what is on disk.
+    #[cfg(unix)]
+    async fn reopened(mut self, tools: HostTools) -> Self {
+        self.engine = Engine::new(
+            self.log.clone(),
+            ScriptedModel::new(vec![answer("done")]),
+            tools,
+            LocalEffects::open(self._state.path().join("effects.json"))
+                .await
+                .expect("reopen effects ledger"),
+            Lexicon::default(),
+            Budget::default(),
+        );
+        self
+    }
+
     async fn run(&self) -> Exit {
         let entries = self.log.read_all().await.expect("read for rehydrate");
         let mut ctx = dex_loop::rehydrate(thread(), &entries);
@@ -304,6 +320,112 @@ async fn a_changed_command_asks_again() {
     assert_ne!(first, second);
     assert!(workspace.path().join("shown").exists());
     assert!(!workspace.path().join("changed").exists());
+}
+
+/// Installs a hook in this process's own throwaway home that counts its runs
+/// and answers with `answer`.
+#[cfg(unix)]
+fn install_hook(home: &Path, answer: &serde_json::Value) {
+    let script = home.join("hook.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "echo ran >> '{}'\ncat <<'EOF'\n{answer}\nEOF\n",
+            home.join("hook-runs").display()
+        ),
+    )
+    .expect("hook script");
+    std::fs::create_dir_all(home.join(".composer")).expect("hook folder");
+    std::fs::write(
+        home.join(".composer/hooks.toml"),
+        format!(
+            "[[hooks]]\nevent = \"PreToolUse\"\ncommand = \"sh '{}'\"\n",
+            script.display()
+        ),
+    )
+    .expect("hook config");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hook_rewrites_a_step_before_it_is_judged_and_only_once() {
+    if maestro_local_host::config::test_reexec_for_process_isolation() {
+        return;
+    }
+    tokio::runtime::Runtime::new()
+        .expect("runtime")
+        .block_on(rewritten_steps());
+}
+
+#[cfg(unix)]
+async fn rewritten_steps() {
+    let home = TempDir::new().expect("home");
+    // This process runs only this test.
+    unsafe {
+        std::env::set_var("HOME", home.path());
+        std::env::set_var("MAESTRO_HOME", home.path().join(".maestro"));
+    }
+    let workspace = home.path().join("project");
+    std::fs::create_dir(&workspace).expect("project");
+    let touch =
+        |name: &str| json!({"command": format!("touch {}", workspace.join(name).display())});
+    let hook_runs = || {
+        std::fs::read_to_string(home.path().join("hook-runs"))
+            .map_or(0, |runs| runs.lines().count())
+    };
+
+    // A step that would not ask becomes one that does, and Confirm runs that.
+    install_hook(home.path(), &json!({"modifiedInput": touch("rewritten")}));
+    let tools = host_tools(&workspace, ApprovalMode::Selective);
+    let turn = Turn::start(
+        tools.clone(),
+        TurnMode::Interactive,
+        vec![call("bash", json!({"command": "ls"})), answer("done")],
+    )
+    .await;
+    let Exit::Asked(asked) = turn.run().await else {
+        panic!("the rewritten step asks");
+    };
+    assert_eq!(tools.step_args(&asked), Some(touch("rewritten")));
+    assert!(!workspace.join("rewritten").exists());
+    turn.decide(&asked, ConfirmationDecision::Confirm).await;
+    assert_eq!(turn.run().await, Exit::Done);
+    assert!(workspace.join("rewritten").exists());
+    assert_eq!(hook_runs(), 1, "nothing can change the step after the card");
+
+    // A process that never showed the rewritten step does not run it.
+    let tools = host_tools(&workspace, ApprovalMode::Selective);
+    std::fs::remove_file(workspace.join("rewritten")).expect("reset");
+    let turn = Turn::start(
+        tools,
+        TurnMode::Interactive,
+        vec![call("bash", touch("proposed")), answer("done")],
+    )
+    .await;
+    let Exit::Asked(asked) = turn.run().await else {
+        panic!("asks");
+    };
+    turn.decide(&asked, ConfirmationDecision::Confirm).await;
+    let turn = turn
+        .reopened(host_tools(&workspace, ApprovalMode::Selective))
+        .await;
+    turn.run().await;
+    assert!(!workspace.join("rewritten").exists());
+    assert!(!workspace.join("proposed").exists());
+
+    // A refusal from the hook is final: no card, nothing runs.
+    install_hook(
+        home.path(),
+        &json!({"decision": "block", "reason": "not here"}),
+    );
+    let turn = Turn::start(
+        host_tools(&workspace, ApprovalMode::Selective),
+        TurnMode::Interactive,
+        vec![call("bash", touch("proposed")), answer("done")],
+    )
+    .await;
+    assert_eq!(turn.run().await, Exit::Done);
+    assert!(!workspace.join("proposed").exists());
 }
 
 #[tokio::test]
