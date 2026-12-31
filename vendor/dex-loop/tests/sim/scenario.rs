@@ -376,6 +376,7 @@ pub async fn run_actions(seed: u64, actions: &[Action]) -> Vec<Violation> {
                 log.host_append(Event::Steer {
                     principal: principal(p),
                     text: payload.text(seed),
+                    page: None,
                 });
             }
             Action::Interrupt { principal: p } => {

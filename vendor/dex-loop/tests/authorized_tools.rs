@@ -37,6 +37,7 @@ fn authority_replays_with_the_original_principal_and_does_not_leak_to_the_queue(
         Event::Steer {
             principal: PrincipalId::new("writer"),
             text: "Read it for me".into(),
+            page: None,
         },
         Event::StepStarted {
             step: 1,

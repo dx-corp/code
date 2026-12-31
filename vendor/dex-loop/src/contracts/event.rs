@@ -1148,6 +1148,10 @@ pub enum Event {
     Steer {
         principal: PrincipalId,
         text: String,
+        /// The Deixic page this message was sent from, when it was. Absent on
+        /// older rows; a reader from before the field ignores it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<Box<crate::PageContext>>,
     },
     /// Control: cancels the model stream and running read-only calls, and
     /// stops before the next effect. A started mutation completes.

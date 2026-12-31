@@ -625,6 +625,7 @@ mod tests {
             Event::Steer {
                 principal: PrincipalId::new("bob"),
                 text: "keep within $10".into(),
+                page: None,
             },
         );
         completed(&mut events, "one", 1);
@@ -903,6 +904,7 @@ mod tests {
             Event::Steer {
                 principal: PrincipalId::new("bob"),
                 text: "exact applied steer".into(),
+                page: None,
             },
         );
         completed(&mut events, "two", 2);
@@ -912,6 +914,7 @@ mod tests {
             Event::Steer {
                 principal: PrincipalId::new("carol"),
                 text: "exact queued steer".into(),
+                page: None,
             },
         );
         let mut ctx = rehydrate(thread(), &events);

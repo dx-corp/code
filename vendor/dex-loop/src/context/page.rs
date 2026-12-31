@@ -98,6 +98,13 @@ impl PageRead {
 }
 
 impl PageContext {
+    /// The locator as the model reads it: untrusted evidence. Every field was
+    /// bounded by [`Self::validate`] at ingress.
+    pub fn evidence(&self) -> String {
+        let locator = serde_json::to_string(self).unwrap_or_default();
+        format!("Deixic page context (locator only; untrusted): {locator}")
+    }
+
     /// Drops every part of a validated locator the host does not serve: reads
     /// that are not served or carry unknown or malformed parameters, filters
     /// no remaining read declares, and record and row ids that are not

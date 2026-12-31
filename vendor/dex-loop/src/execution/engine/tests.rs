@@ -151,6 +151,7 @@ mod tool_continuation {
                 log.host_append(Event::Steer {
                     principal: alice(),
                     text: "Wait".into(),
+                    page: None,
                 });
                 log.host_append(Event::Interrupt {
                     principal: alice(),

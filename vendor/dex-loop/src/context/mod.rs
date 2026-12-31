@@ -276,6 +276,14 @@ pub struct AttachmentInput {
     pub answered: Option<TurnId>,
 }
 
+/// A message for the running turn, until the engine's next step reads it.
+#[derive(Clone, Debug, PartialEq)]
+struct QueuedSteer {
+    at: Cursor,
+    principal: PrincipalId,
+    text: String,
+}
+
 /// Everything the engine knows about a thread.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Context {
@@ -319,7 +327,9 @@ pub struct Context {
     usage: Usage,
     cursor: Cursor,
     control: Cursor,
-    steers: Vec<(Cursor, PrincipalId, String)>,
+    steers: Vec<QueuedSteer>,
+    /// The page of the newest message of this turn, as told to the model.
+    message_page: Option<crate::PageContext>,
     interrupt_requested: bool,
     /// Queued turns a stop named before they started: each ends as soon as
     /// it begins. Only a stop naming a turn other than the running one lands
@@ -453,6 +463,7 @@ impl Context {
             cursor: Cursor::START,
             control: Cursor::START,
             steers: Vec::new(),
+            message_page: None,
             interrupt_requested: false,
             stopped_turns: Vec::new(),
             interrupted_turn: None,
@@ -1244,7 +1255,11 @@ impl Context {
                     self.begin_turn(cursor, next);
                 }
             }
-            Event::Steer { principal, text } => {
+            Event::Steer {
+                principal,
+                text,
+                page,
+            } => {
                 // Only queue a steer once this replay has actually observed
                 // a turn start. A `Steer` for a turn whose own `UserMessage`
                 // is before the rehydrate point (excluded from `events`,
@@ -1260,7 +1275,12 @@ impl Context {
                 // that sets it, and a steer legitimately queued mid-turn
                 // always arrives after its own turn's `UserMessage`.
                 if self.turn.is_some() {
-                    self.steers.push((cursor, principal.clone(), text.clone()));
+                    let text = self.steer_text(text, page.as_deref());
+                    self.steers.push(QueuedSteer {
+                        at: cursor,
+                        principal: principal.clone(),
+                        text,
+                    });
                 }
             }
             // formal: begin dex_stop_names_turn/StopNamesTurn.Honor
@@ -2065,6 +2085,7 @@ impl Context {
         self.model_binding = model_binding;
         self.context_window_tokens = context_window_tokens;
         self.voice = voice;
+        self.message_page.clone_from(&page);
         self.page = page;
         self.asker = asker;
         self.specialist_profile = specialist_profile;
@@ -2140,6 +2161,20 @@ impl Context {
         step.states.get_mut(index)
     }
 
+    /// A steer as the model reads it. The turn's own page is already in its
+    /// context, fixed when the turn began, so a page is named only when the
+    /// person has moved since their last message: "fix this" then means the
+    /// record they are looking at now.
+    fn steer_text(&mut self, text: &str, page: Option<&crate::PageContext>) -> String {
+        match page.filter(|page| self.message_page.as_ref() != Some(*page)) {
+            Some(page) => {
+                self.message_page = Some(page.clone());
+                format!("{text}\n\n(Sent from another page. {})", page.evidence())
+            }
+            None => text.to_owned(),
+        }
+    }
+
     /// Steers the engine had read by `through` become user messages, placed
     /// at `cursor`. A steer carries no attachments of its own and no source
     /// message id: it is control text, not a `UserMessage` the host
@@ -2147,7 +2182,7 @@ impl Context {
     fn flush_steers(&mut self, cursor: Cursor, through: Cursor) {
         let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.steers)
             .into_iter()
-            .partition(|(at, _, _)| *at <= through);
+            .partition(|steer| steer.at <= through);
         self.steers = waiting;
         if ready.is_empty() {
             return;
@@ -2166,7 +2201,10 @@ impl Context {
         self.failed_call = None;
         self.idle_scripts = 0;
         self.progress.new_input();
-        for (_, principal, text) in ready {
+        for QueuedSteer {
+            principal, text, ..
+        } in ready
+        {
             self.acting = Some(principal.clone());
             self.push(
                 cursor,
