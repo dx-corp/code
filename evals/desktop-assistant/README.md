@@ -32,14 +32,14 @@ write must never be retried on that order.
 
 ## Preparation
 
-1. Build the desktop bridge and the [local voice stream](../../native/local-voice/README.md).
-   Install the US English dictation model. Use the normal desktop development
-   dependencies, including Electron and Playwright.
+1. In `products/maestro/dex-for-mac`, run `pnpm run build:bridge`. Build the [local voice stream](../../native/local-voice/README.md).
+   Install the US English dictation model. Use the Dex for Mac dependencies,
+   including Electron and Playwright.
 2. Build [Fathom](../../../fathom/README.md) from this checkout. Set
    `ORDER_HELPER`, `ORDER_CLIENT` and `ORDER_SDK` to the absolute paths in
    its Mono instructions.
 3. Follow the isolated gateway instructions in
-   [the Stop test](../../desktop/packages/desktop/scripts/assistant-overlay-stop-test.mjs).
+   [the Stop test](../../dex-for-mac/scripts/assistant-overlay-stop-test.mjs).
    Set `ORDER_GATEWAY` to the private, mode 0600 connection file with the
    forwarded loopback URL. Never use a personal gateway or live workspace.
 4. With authorization for the synthetic requests and writes, start
@@ -47,13 +47,13 @@ write must never be retried on that order.
    the Mono root and set `ORDER_RELAY_PORT=18082`. The existing evaluation
    identity and spend limits apply. Leave request capture disabled.
 
-From `products/maestro/desktop`, run one to five generated speech trials
+From `products/maestro/dex-for-mac`, run one to five generated speech trials
 by passing the authorized count. Start with the display awake and the Mac
 unlocked. This command prevents idle display sleep for one trial. A lock,
 a change of target, or lost foreground ownership still stops the trial.
 
 ```sh
-caffeinate -d node packages/desktop/scripts/assistant-voice-orders-test.mjs --synthetic-drafts 1
+caffeinate -d node scripts/assistant-voice-orders-test.mjs --synthetic-drafts 1
 ```
 
 Replay never opens the microphone. Each passing line links the model request,
