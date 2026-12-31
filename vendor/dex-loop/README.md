@@ -127,17 +127,23 @@ The [event definitions](src/contracts/event.rs) describe the persisted log vocab
   approval receipts, questions, client-tool requests, compaction, and terminal
   events. While it writes and checks an answer it holds back, it also writes a
   fixed `WorkUpdate` line. `ToolFinished` records `succeeded`, `failed`, `running`, or `unknown`.
-- A step whose text is held back (`FinalCheck::defers_publication`) never shows
-  or keeps the text the model wrote beside its tool calls. Before the first call
-  starts, the engine writes that text's first sentence as one `WorkUpdate` when
-  it only says what Dex is about to do ("Checking who still has admin access in
-  Okta."). The sentence is unreviewed, so
-  [`lead_in_update`](src/execution/engine/progress.rs) keeps it only when it is
-  8 to 140 characters of plain words (no digit, link, markup or internal id),
-  opens with a recognised statement of intent and holds no word that carries a
-  result, and the workspace's writing rules for progress text accept it.
-  Anything else writes nothing. The step that offers no tools, a check that
-  buffers the reply and a host that authors it write no such line.
+- What the model writes beside a step's tool calls is kept as an `Interim`
+  message (step and text): a message of its own that stays in the thread after
+  the answer. The engine writes it in the same append as the
+  `ModelStepCompleted` that accepts the step, so a failed, cut-off or refused
+  attempt leaves none, a step has at most one, and a restart never rewrites
+  one. It holds whatever Dex wrote, results and numbers included, made
+  customer-safe by the `Sanitizer` with internal identifiers taken out
+  ([`interim`](src/execution/engine/progress.rs)). On a step whose text is held back
+  (`FinalCheck::defers_publication`) it is the only place that text shows: no
+  `TextDelta` carries it and `Final` does not include it. A held message that
+  breaks the workspace's rules for progress text (a forbidden term, a citation
+  domain, a writing rule) is withheld and counted in a log line without its
+  text; the step still runs and is not sent back. On a turn that is not held,
+  such a step is rejected and written again, as before. Reads that start
+  while the model is still streaming can begin before the message is written.
+  The step that offers no tools, a check that buffers the reply and a host that
+  authors it write none.
 
 ## Shared host recovery contracts
 

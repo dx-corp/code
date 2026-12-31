@@ -47,8 +47,10 @@ impl Context {
             Arc::make_mut(&mut view.history)
                 .retain(|entry| !matches!(entry.message, Message::Summary { .. }));
         }
-        view.tool_evidence
-            .retain(|evidence| &evidence.call.principal == current);
+        if foreign_evidence {
+            Arc::make_mut(&mut view.tool_evidence)
+                .retain(|evidence| &evidence.call.principal == current);
+        }
         view.attachment_inputs
             .retain(|input| &input.principal == current);
         Cow::Owned(view)
@@ -72,7 +74,7 @@ impl Context {
                 foreign = true;
             }
         };
-        for evidence in &self.tool_evidence {
+        for evidence in self.tool_evidence.iter() {
             if is_ref(&evidence.result.output) {
                 note(&evidence.call.principal);
             }

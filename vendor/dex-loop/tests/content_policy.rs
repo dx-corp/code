@@ -795,27 +795,35 @@ async fn held_lead_in(lead_in: &str) -> (FakeLog, FakeTools, Context) {
     .await
 }
 
-/// While the answer is held, the line Dex wrote before its lookups is the
-/// status a person sees, and it is in the log before the first lookup starts.
-/// It is never text of the turn: not shown as the answer, not in the step, not
-/// in what the model reads back, not in `Final`.
+fn interims(log: &FakeLog) -> Vec<String> {
+    log.events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Interim { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+const SO_FAR: &str = "Okta has 4 admins, 1 without MFA. Checking the access review next.";
+
+/// What Dex writes beside its lookups on a held turn is kept as a message of
+/// its own, results and numbers included. It is written with the step that
+/// was accepted, once. It is not answer text: nothing streams it and `Final`
+/// does not carry it. The model reads it back, so the answer can build on it.
 #[tokio::test]
-async fn a_held_step_shows_its_lead_in_before_its_lookups_run() {
+async fn a_held_step_keeps_what_dex_wrote_beside_its_lookups_as_a_message() {
     let log = FakeLog::default();
     let model = FakeModel::new(vec![
         vec![
-            text("Checking who still has admin "),
-            text("access in Okta. Then the access review.\n"),
+            text("Okta has 4 admins, 1 without MFA. "),
+            text("Checking the access review next."),
             call("read", json!({})),
             call("read", json!({"again": true})),
         ],
         vec![text(HELD_ANSWER)],
     ]);
-    let seen_by_the_tool = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let tools = FakeTools::new(vec![read_tool("read")]).on_run({
-        let (log, seen) = (log.clone(), seen_by_the_tool.clone());
-        move |_| seen.lock().unwrap().push(work_updates(&log))
-    });
+    let tools = FakeTools::new(vec![read_tool("read")]);
     let mut ctx = start(&log, TurnContentPolicy::default());
     let exit = engine(&log, &model, &tools, budget())
         .with_final_check(std::sync::Arc::new(QueuedNotDone))
@@ -823,25 +831,25 @@ async fn a_held_step_shows_its_lead_in_before_its_lookups_run() {
         .await;
     assert_eq!(exit, Ok(Exit::Done));
     assert_eq!(tools.runs().len(), 2);
-    assert_eq!(
-        *seen_by_the_tool.lock().unwrap(),
-        vec![vec![LEAD_IN.to_owned()]; 2],
-        "each lookup ran with the line already in the log, written once"
-    );
+    assert_eq!(interims(&log), [SO_FAR]);
     assert_eq!(
         work_updates(&log),
-        [LEAD_IN, "Checking the answer against your records."]
+        ["Checking the answer against your records."],
+        "the message is not also a status line"
     );
     let events = log.events();
-    let line = events
+    let accepted = events
         .iter()
-        .position(|event| matches!(event, Event::WorkUpdate { .. }))
+        .position(
+            |event| matches!(event, Event::ModelStepCompleted { calls, .. } if !calls.is_empty()),
+        )
         .unwrap();
-    let started = events
-        .iter()
-        .position(|event| matches!(event, Event::ToolStarted { .. }))
-        .unwrap();
-    assert!(line < started, "the line precedes the first lookup");
+    let (Event::ModelStepCompleted { step, .. }, Event::Interim { step: of, .. }) =
+        (&events[accepted], &events[accepted + 1])
+    else {
+        panic!("the message follows the step that wrote it");
+    };
+    assert_eq!(step, of);
     let steps: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
@@ -849,84 +857,84 @@ async fn a_held_step_shows_its_lead_in_before_its_lookups_run() {
             _ => None,
         })
         .collect();
-    assert_eq!(steps, ["", HELD_ANSWER]);
+    assert_eq!(steps, [SO_FAR, HELD_ANSWER]);
     assert_eq!(log.text_writes().concat(), HELD_ANSWER);
     assert!(events.iter().any(|event| matches!(
         event, Event::Final { text, .. } if text == HELD_ANSWER
     )));
-    for seen in model.seen() {
-        assert!(
-            !view(&seen).iter().any(|message| message.contains("Okta")),
-            "the model read its lead-in back"
-        );
-    }
-    assert!(!history(&ctx).iter().any(|message| message.contains("Okta")));
+    assert!(
+        view(&model.seen()[1])
+            .iter()
+            .any(|message| message.contains("4 admins")),
+        "the model wrote its answer without reading its own message back"
+    );
 
-    // A restart rebuilds the same turn from the log and writes nothing more.
+    // A restart rebuilds the same turn from the log. The step is not run
+    // again, so other words can never replace the message a person read.
     let rows = log.len();
     let mut again = log.rehydrate();
     assert_eq!(ctx, again);
-    let exit = engine(&log, &model, &tools, budget())
+    let other_words = FakeModel::new(vec![vec![
+        text("Different words for the same step."),
+        call("read", json!({})),
+    ]]);
+    let exit = engine(&log, &other_words, &tools, budget())
         .with_final_check(std::sync::Arc::new(QueuedNotDone))
         .run(&mut again, &CancellationToken::new())
         .await;
     assert_eq!(exit, Ok(Exit::Done));
     assert_eq!(log.len(), rows);
+    assert_eq!(other_words.calls(), 0);
+    assert_eq!(interims(&log), [SO_FAR]);
 }
 
-/// The line is made customer-safe like any text the engine writes, including
-/// the end of the text the filter was still holding when the call arrived.
+/// The message is made customer-safe like any text the engine writes.
 #[tokio::test]
-async fn a_lead_in_is_shown_in_customer_wording() {
+async fn a_message_is_shown_in_customer_wording() {
     let (log, tools, _) = held_lead_in("Checking dex.read_attachment against Okta").await;
     assert_eq!(tools.runs().len(), 1);
-    assert_eq!(
-        work_updates(&log)[0],
-        "Checking your attachment against Okta."
+    assert_eq!(interims(&log), ["Checking your attachment against Okta"]);
+}
+
+/// An attempt that fails after it proposed its first call was never
+/// accepted: it leaves no message, and the step that replaces it leaves its
+/// own.
+#[tokio::test]
+async fn an_attempt_that_fails_after_its_first_call_leaves_no_message() {
+    let log = FakeLog::default();
+    let model = FakeModel::new(vec![
+        vec![
+            text("Okta has 9 admins."),
+            call("read", json!({})),
+            Err(dex_loop::ModelError {
+                class: dex_loop::ErrorClass::DispatchUnknown,
+                message: "the connection dropped".into(),
+            }),
+        ],
+        vec![text(LEAD_IN), call("read", json!({}))],
+        vec![text(HELD_ANSWER)],
+    ]);
+    let tools = FakeTools::new(vec![read_tool("read")]);
+    let mut ctx = start(&log, TurnContentPolicy::default());
+    let exit = engine(&log, &model, &tools, budget())
+        .with_final_check(std::sync::Arc::new(QueuedNotDone))
+        .run(&mut ctx, &CancellationToken::new())
+        .await;
+    assert_eq!(exit, Ok(Exit::Done));
+    assert_eq!(interims(&log), [LEAD_IN]);
+    assert!(
+        !log.events().iter().any(|event| matches!(
+            event,
+            Event::Interim { text, .. } | Event::ModelStepCompleted { text, .. }
+                if text.contains("9 admins")
+        )),
+        "the failed attempt's words were kept"
     );
 }
 
-/// The line is not reviewed, so anything that could be a fact shows nothing:
-/// the lookup's own label stays the status.
+/// A step that goes straight to its lookups leaves no message.
 #[tokio::test]
-async fn a_lead_in_that_could_state_a_fact_shows_nothing() {
-    let too_long = format!("Checking {}.", "the admin accounts ".repeat(8).trim_end());
-    assert!(too_long.chars().count() > 140);
-    for lead_in in [
-        // A digit.
-        "Checking the 3 admin accounts in Okta.",
-        // A count in words.
-        "Checking the three admin accounts in Okta.",
-        // An internal id, here one with no digit in it.
-        "Checking record aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.",
-        "Checking connection conn_oauth_0123456789abcdef.",
-        // A link.
-        "Checking https://acme.okta.com/admin.",
-        "Checking [the admin list](https://acme.okta.com).",
-        // A finding, with and without an opening that reads as intent.
-        "Okta admins are missing MFA.",
-        "Everything in Okta passes.",
-        "I found admins without MFA in Okta.",
-        "Checking Okta again because the admins have no MFA.",
-        "Checking why the admin accounts in Okta lost MFA.",
-        // A question, a fragment and a paragraph.
-        "Should I check the admin accounts in Okta?",
-        "Okta.",
-        too_long.as_str(),
-    ] {
-        let (log, tools, _) = held_lead_in(lead_in).await;
-        assert_eq!(tools.runs().len(), 1, "{lead_in}");
-        assert_eq!(
-            work_updates(&log),
-            ["Checking the answer against your records."],
-            "{lead_in}"
-        );
-    }
-}
-
-/// A step that goes straight to its lookups says nothing of its own.
-#[tokio::test]
-async fn a_held_step_with_no_lead_in_shows_nothing() {
+async fn a_held_step_with_no_text_leaves_no_message() {
     let (log, tools, _) = held_turn(
         vec![call("read", json!({}))],
         std::sync::Arc::new(QueuedNotDone),
@@ -935,6 +943,7 @@ async fn a_held_step_with_no_lead_in_shows_nothing() {
     )
     .await;
     assert_eq!(tools.runs().len(), 1);
+    assert!(interims(&log).is_empty());
     assert_eq!(
         work_updates(&log),
         ["Checking the answer against your records."]
@@ -954,6 +963,7 @@ async fn an_answer_that_reads_like_a_lead_in_is_still_held() {
         .run(&mut ctx, &CancellationToken::new())
         .await;
     assert_eq!(exit, Ok(Exit::Done));
+    assert!(interims(&log).is_empty());
     assert_eq!(
         work_updates(&log),
         ["Checking the answer against your records."]
@@ -971,10 +981,12 @@ async fn an_answer_that_reads_like_a_lead_in_is_still_held() {
     assert_eq!(log.text_writes().concat(), LEAD_IN);
 }
 
-/// A workspace's writing rules apply to the line as they do to progress text:
-/// a line that breaks one is not shown, and the step still runs.
+/// Held text beside calls was never kept, so a message that breaks one of
+/// the workspace's rules for progress text is withheld as before: nothing
+/// shows, the step is not sent back to be written again and the turn ends
+/// with its answer.
 #[tokio::test]
-async fn a_lead_in_that_breaks_a_writing_rule_shows_nothing() {
+async fn a_held_message_that_breaks_a_workspace_rule_is_withheld_and_the_step_runs() {
     let (log, tools, _) = held_turn(
         vec![text(LEAD_IN), call("read", json!({}))],
         std::sync::Arc::new(QueuedNotDone),
@@ -986,15 +998,24 @@ async fn a_lead_in_that_breaks_a_writing_rule_shows_nothing() {
     )
     .await;
     assert_eq!(tools.runs().len(), 1);
-    assert_eq!(
-        work_updates(&log),
-        ["Checking the answer against your records."]
-    );
+    assert!(interims(&log).is_empty());
+    let events = log.events();
+    assert!(!events.iter().any(|event| matches!(
+        event,
+        Event::ContentPolicyRepairRequested { .. } | Event::ModelAttemptAbandoned { .. }
+    )));
+    assert!(!events.iter().any(|event| matches!(
+        event, Event::ModelStepCompleted { text, .. } if text.contains("Okta")
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event, Event::Final { text, .. } if text == HELD_ANSWER
+    )));
 }
 
-/// The step that offers no tools runs none, so its text announces nothing.
+/// The step that offers no tools runs none, so its text is not a message
+/// about work under way.
 #[tokio::test]
-async fn the_answer_only_step_shows_no_lead_in() {
+async fn the_answer_only_step_leaves_no_message() {
     let (log, tools, _) = held_turn(
         vec![text(LEAD_IN), call("read", json!({}))],
         std::sync::Arc::new(QueuedNotDone),
@@ -1006,6 +1027,7 @@ async fn the_answer_only_step_shows_no_lead_in() {
     )
     .await;
     assert!(tools.runs().is_empty());
+    assert!(interims(&log).is_empty());
     assert!(work_updates(&log).is_empty());
 }
 
@@ -1041,9 +1063,9 @@ impl dex_loop::FinalCheck for HostHandledReply {
 }
 
 /// Where the host renders or writes the reply, model prose beside a call is
-/// a candidate or is discarded. Neither is a line to show.
+/// a candidate or is discarded. Neither is a message.
 #[tokio::test]
-async fn a_host_handled_reply_shows_no_lead_in() {
+async fn a_host_handled_reply_leaves_no_message() {
     for authors in [false, true] {
         let (log, tools, _) = held_turn(
             vec![text(LEAD_IN), call("read", json!({}))],
@@ -1053,6 +1075,7 @@ async fn a_host_handled_reply_shows_no_lead_in() {
         )
         .await;
         assert_eq!(tools.runs().len(), 1, "authors: {authors}");
+        assert!(interims(&log).is_empty(), "authors: {authors}");
         assert!(
             !work_updates(&log).iter().any(|line| line == LEAD_IN),
             "authors: {authors}"

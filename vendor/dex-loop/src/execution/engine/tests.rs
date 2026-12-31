@@ -29,64 +29,30 @@ mod search_spec_tests {
     }
 }
 
-mod lead_in_tests {
-    use super::super::progress::lead_in_update;
+mod interim_tests {
+    use super::super::progress::interim;
+    use crate::event::Event;
 
     #[test]
-    fn a_statement_of_intent_is_kept_as_one_closed_sentence() {
-        for (text, line) in [
-            (
-                "Checking who still has admin access in Okta.",
-                "Checking who still has admin access in Okta.",
-            ),
-            (
-                "I'll check your AWS findings, then the open exceptions. After that, the owners.",
-                "I'll check your AWS findings, then the open exceptions.",
-            ),
-            (
-                "Let me pull the access review",
-                "Let me pull the access review.",
-            ),
-            (
-                "First, I’ll compare those accounts with your access review.",
-                "First, I’ll compare those accounts with your access review.",
-            ),
-            (
-                "I'm going to look at the device list...",
-                "I'm going to look at the device list.",
-            ),
-            (
-                "Now reading the vendor's security report.",
-                "Now reading the vendor's security report.",
-            ),
-            (
-                "\n\n  Checking the access review.\nAdmins lack MFA.",
-                "Checking the access review.",
-            ),
-        ] {
-            assert_eq!(lead_in_update(text).as_deref(), Some(line), "{text}");
+    fn a_step_that_wrote_nothing_has_no_message() {
+        for text in ["", "  \n\t"] {
+            assert_eq!(interim(2, text), None, "{text:?}");
         }
     }
 
     #[test]
-    fn a_line_that_is_not_a_statement_of_intent_is_dropped() {
-        for text in [
-            "",
-            "   \n",
-            "Nothing is failing in Okta.",
-            "According to Okta, the admins lack MFA.",
-            "Missing MFA on the Okta admins.",
-            "I'll note that the admins lack MFA.",
-            "I checked Okta and the admins lack MFA.",
-            "The admins lack MFA.",
-            "Checking Okta, so far every admin has MFA.",
-            "Checking `okta_admins`.",
-            "Checking Okta (admins).",
-            "Checking Okta: admins lack MFA.",
-            "Checking Okta!",
-        ] {
-            assert_eq!(lead_in_update(text), None, "{text}");
-        }
+    fn a_message_keeps_what_dex_found_and_loses_only_internal_ids() {
+        let said = "Okta has 4 admins and 1 has no MFA.\nNext: the access review for \
+                    conn_oauth_0123456789abcdef, see [the list](https://acme.okta.com/a/org_0123456789abcdef).";
+        assert_eq!(
+            interim(3, said),
+            Some(Event::Interim {
+                step: 3,
+                text: "Okta has 4 admins and 1 has no MFA.\nNext: the access review for \
+                       that record, see [the list](https://acme.okta.com/a/org_0123456789abcdef)."
+                    .into(),
+            })
+        );
     }
 }
 

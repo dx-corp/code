@@ -616,9 +616,9 @@ where
             if self.exhausted_budget(ctx, started.elapsed()).is_some() {
                 continue;
             }
-            // Compare full requests with the same admitted controls and
-            // advisory budget even when rough history grows.
-            let comparison_context = ctx.clone();
+            // Compare with the same controls and budget. Saving just the cursor
+            // avoids keeping history shared across the next append.
+            let comparison_control = ctx.control_cursor();
             let comparison_budget =
                 self.budget
                     .remaining(ctx.step(), ctx.usage(), started.elapsed());
@@ -631,7 +631,7 @@ where
                 let remaining_wall = self.budget.wall.saturating_sub(started.elapsed());
                 tokio::select! {
                     _ = cancel.cancelled() => return self.interrupt(ctx, &prefetch).await,
-                    result = tokio::time::timeout(remaining_wall, self.next_request_size(&comparison_context, comparison_budget)) => result.unwrap_or(None),
+                    result = tokio::time::timeout(remaining_wall, self.next_request_size(ctx, comparison_budget)) => result.unwrap_or(None),
                 }
             } else {
                 None
@@ -644,7 +644,7 @@ where
                 if ctx.interrupt_requested() || cancel.is_cancelled() {
                     return self.interrupt(ctx, &prefetch).await;
                 }
-                if ctx.control_cursor() != comparison_context.control_cursor() {
+                if ctx.control_cursor() != comparison_control {
                     continue;
                 }
             }
@@ -740,7 +740,7 @@ where
             }
             // A fitting request has no planning I/O. Poll again only after
             // actual planning or a possibly incomplete page of controls.
-            if !fits || comparison_context.control_cursor() != before_poll {
+            if !fits || comparison_control != before_poll {
                 self.read_control(ctx).await?;
             }
             if ctx.interrupt_requested() || cancel.is_cancelled() {
@@ -866,8 +866,6 @@ where
         let buffered = content_policy.is_some() || reply_check.is_some() || defer_publication;
         let mut visible_thinking = Vec::new();
         let mut writing_shown = false;
-        // A held step's text before its first tool call, as the model sent it.
-        let mut lead_in = String::new();
         let mut controlled_bytes = 0usize;
         let mut calls = Vec::new();
         let mut failure = None;
@@ -958,7 +956,7 @@ where
                     }
                     StreamStep::Chunk(Ok(ModelChunk::Text(delta))) => {
                         // Held text shows nothing until it is checked, so say
-                        // what is happening. A short lead-in to a tool call
+                        // what is happening. A short line beside a tool call
                         // is not an answer.
                         if defer_publication
                             && !writing_shown
@@ -968,9 +966,6 @@ where
                             writing_shown = true;
                             let note = progress::work_update(progress::WRITING_ANSWER);
                             prefetch.reads.drive(self.log.append(&[note])).await?;
-                        }
-                        if defer_publication && calls.is_empty() {
-                            progress::collect_lead_in(&mut lead_in, &delta);
                         }
                         if let Some(summary) = thinking.flush() {
                             if buffered {
@@ -1002,15 +997,6 @@ where
                             self.routed(ctx, &principal, &proposed, &name, args);
                         let call = ProposedCall::new(id, name, args, principal.clone())
                             .interpreted(interpreted);
-                        // The held text never shows. Its opening line does,
-                        // once per step and before any tool starts.
-                        if index == 0
-                            && defer_publication
-                            && !answer_only
-                            && let Some(note) = self.lead_in_note(ctx, &lead_in, &content_policy)
-                        {
-                            prefetch.reads.drive(self.log.append(&[note])).await?;
-                        }
                         // The answer-only call offers no tools, so nothing may
                         // start on it.
                         if !answer_only {
@@ -1130,9 +1116,6 @@ where
                 text.clear();
             }
         }
-        if defer_publication && !calls.is_empty() {
-            text.clear();
-        }
 
         if failure.is_none()
             && !wall_exceeded
@@ -1149,8 +1132,18 @@ where
             } else {
                 ContentPolicyScope::Progress
             };
-            let response =
+            let mut response =
                 evaluate_content_policy(policy, &AuthoredContent::from_text(&text), scope);
+            if defer_publication && !calls.is_empty() && !response.violations.is_empty() {
+                // Held text beside calls was never kept before, so it is no
+                // reason to send the step back or fail the turn. A message
+                // that breaks the workspace's rules for progress text is
+                // withheld, as all such text used to be, and counted
+                // without its text. The step runs.
+                progress::log_interim_rule_breaks(step, &response.violations);
+                response.violations.clear();
+                text.clear();
+            }
             if let Some(violation) = progress
                 .violations
                 .first()
@@ -1328,7 +1321,9 @@ where
             if !events.is_empty() {
                 prefetch.reads.drive(self.log.append(&events)).await?;
             }
-            if !text.is_empty() && !calls.is_empty() {
+            // Held text is not answer text: beside calls it is the step's
+            // `Interim` message only, written with the step below.
+            if !text.is_empty() && !calls.is_empty() && !defer_publication {
                 prefetch
                     .reads
                     .drive(self.log.append_text(text.clone()))
@@ -1420,6 +1415,10 @@ where
             *capacity_recovery = CapacityRecovery::Available;
             return Ok(exit);
         }
+        // What Dex wrote beside these calls becomes a message of its own, in
+        // the append that accepts the step: an attempt that failed, was cut
+        // off or was refused above leaves none, and a step has one at most.
+        let interim = progress::interim(step, &text);
         let mut events = pending_usage;
         events.push(Event::ModelStepCompleted {
             interruption: None,
@@ -1430,6 +1429,7 @@ where
             served,
             timing,
         });
+        events.extend(interim);
         // The reads started during the stream are still running: keep
         // polling them through the commit (see `ReadsHandle`).
         prefetch.reads.drive(self.emit(ctx, events)).await?;

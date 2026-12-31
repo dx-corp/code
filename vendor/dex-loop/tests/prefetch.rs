@@ -78,14 +78,17 @@ async fn reads_start_while_the_model_streams_and_the_step_adopts_their_results()
         strings(&["step:1", "started:t1-1-0", "started:t1-1-1", "delta:tail",])
     );
     assert_eq!(shapes[4], "completed:tail:[t1-1-0,t1-1-1]");
-    let mut finished = shapes[5..7].to_vec();
+    // What the step wrote beside its reads is kept as a message, written
+    // with the step.
+    assert_eq!(shapes[5], "interim:1:tail");
+    let mut finished = shapes[6..8].to_vec();
     finished.sort();
     assert_eq!(
         finished,
         strings(&["finished:t1-1-0:ok", "finished:t1-1-1:ok"])
     );
     assert_eq!(
-        shapes[7..],
+        shapes[8..],
         strings(&["step:2", "delta:done", "completed:done:[]", "final:done"])
     );
     // Adopted, not run again.
