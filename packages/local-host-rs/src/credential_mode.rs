@@ -928,6 +928,39 @@ pub(crate) fn verified_platform_session_for_scope(
     Ok(session)
 }
 
+/// Providers considered, in order, for someone who chose no model and has no
+/// usable Deixic session. Only ones whose credential can be seen here belong.
+const OWN_PROVIDER_DEFAULTS: &[&str] = &[
+    "openai-codex",
+    "anthropic",
+    "openai",
+    "google",
+    "xai",
+    "openrouter",
+];
+
+/// The model for someone who chose none: the Deixic model when their session
+/// can run it, else the default of a provider they already have a credential
+/// for. With neither, the Deixic model, whose turn asks them to sign in.
+#[must_use]
+pub fn default_model_from(
+    snapshot: Option<&EvalOpsCredentialSnapshot>,
+    env: &HashMap<String, String>,
+) -> String {
+    let usable = |model: &str| require_ready_from(snapshot, env, model).is_ok();
+    if usable(DEFAULT_MANAGED_MODEL) {
+        return DEFAULT_MANAGED_MODEL.to_owned();
+    }
+    OWN_PROVIDER_DEFAULTS
+        .iter()
+        .filter_map(|provider| {
+            crate::model_catalog::default_model_for_provider(provider)
+                .map(|model| format!("{provider}/{model}"))
+        })
+        .find(|model| byok_ready(model, env) && usable(model))
+        .unwrap_or_else(|| DEFAULT_MANAGED_MODEL.to_owned())
+}
+
 fn prefers_local_byok(model: &str) -> bool {
     ProviderRegistry::resolve_descriptor(model)
         .is_ok_and(|descriptor| descriptor.id == "openrouter")
@@ -1823,6 +1856,73 @@ mod tests {
         let mut snapshot = snapshot(org, token);
         snapshot.agent_mcp = None;
         snapshot
+    }
+
+    #[test]
+    fn default_model_uses_only_what_the_person_can_run() {
+        if crate::config::test_reexec_for_process_isolation() {
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        unsafe {
+            std::env::set_var("HOME", home.path());
+            std::env::set_var("MAESTRO_HOME", home.path());
+            std::env::set_var("CODEX_HOME", home.path());
+        }
+        let signed_in = snapshot("org_1", "tok");
+        let none = HashMap::new();
+        let own_key = HashMap::from([("ANTHROPIC_API_KEY".to_owned(), "key".to_owned())]);
+        let blank_key = HashMap::from([("ANTHROPIC_API_KEY".to_owned(), " ".to_owned())]);
+        let anthropic = format!(
+            "anthropic/{}",
+            crate::model_catalog::default_model_for_provider("anthropic").unwrap()
+        );
+
+        assert_eq!(
+            default_model_from(Some(&signed_in), &none),
+            DEFAULT_MANAGED_MODEL
+        );
+        assert_eq!(
+            default_model_from(Some(&signed_in), &own_key),
+            DEFAULT_MANAGED_MODEL
+        );
+        assert_eq!(default_model_from(None, &own_key), anthropic);
+
+        for env in [&none, &blank_key] {
+            let model = default_model_from(None, env);
+            assert_eq!(model, DEFAULT_MANAGED_MODEL);
+            let error = require_ready_from(None, env, &model).unwrap_err();
+            assert_eq!(error.to_string(), IDENTITY_REQUIRED_MESSAGE);
+        }
+    }
+
+    #[test]
+    fn default_model_uses_a_codex_login_only_where_a_turn_would_accept_it() {
+        if crate::config::test_reexec_for_process_isolation() {
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        unsafe {
+            std::env::set_var("HOME", home.path());
+            std::env::set_var("MAESTRO_HOME", home.path());
+            std::env::set_var("CODEX_HOME", home.path());
+        }
+        let env = HashMap::new();
+        let no_workspace = snapshot_without_workspace("org_1", "tok");
+        assert_eq!(
+            default_model_from(Some(&no_workspace), &env),
+            DEFAULT_MANAGED_MODEL
+        );
+
+        std::fs::write(
+            home.path().join("auth.json"),
+            r#"{"auth_mode":"chatgpt","tokens":{"access_token":"token"}}"#,
+        )
+        .unwrap();
+
+        assert!(default_model_from(Some(&no_workspace), &env).starts_with("openai-codex/"));
+        // Codex turns still need a Deixic identity, so a Codex login alone is not usable.
+        assert_eq!(default_model_from(None, &env), DEFAULT_MANAGED_MODEL);
     }
 
     #[test]

@@ -496,16 +496,7 @@ fn zero_model_cost() -> ModelCost {
 }
 
 pub(crate) async fn default_model(config: &Config) -> ModelInfo {
-    let registry = available_models(config).await;
-    if config.native_code_hosted {
-        if let Some(model) = env::var("MAESTRO_DEFAULT_MODEL")
-            .ok()
-            .and_then(|input| resolve_hosted_model(&input, &registry))
-        {
-            return model;
-        }
-    }
-    default_model_from_registry(&registry)
+    default_model_from_registry(&available_models(config).await)
 }
 
 fn resolve_hosted_model(input: &str, registry: &ModelRegistry) -> Option<ModelInfo> {
@@ -545,18 +536,46 @@ fn resolve_hosted_model(input: &str, registry: &ModelRegistry) -> Option<ModelIn
     })
 }
 
+/// The model for a request that names none: `MAESTRO_DEFAULT_MODEL`, then the
+/// default the command line uses. A chosen model missing from the catalog keeps
+/// its route, so the turn reports it instead of running a different model.
 pub(crate) fn default_model_from_registry(registry: &ModelRegistry) -> ModelInfo {
-    env::var("MAESTRO_DEFAULT_MODEL")
+    let route = env::var("MAESTRO_DEFAULT_MODEL")
         .ok()
-        .and_then(|model| resolve_model(&model, registry))
-        .or_else(|| {
-            let default_id = shared_catalog::default_model_for_provider("openai")?;
-            resolve_model(&format!("openai-codex/{default_id}"), registry)
-        })
-        .or_else(|| registry.models.first().cloned())
-        .unwrap_or_else(emergency_default_model)
+        .filter(|model| !model.trim().is_empty())
+        .unwrap_or_else(maestro_local_host::codex_auth::resolve_default_model);
+    resolve_model(&route, registry)
+        .or_else(|| resolve_hosted_model(&route, registry))
+        .unwrap_or_else(|| uncatalogued_model(&route))
 }
 
+fn uncatalogued_model(route: &str) -> ModelInfo {
+    let route = route.trim();
+    let (provider, id) = route.split_once('/').unwrap_or_else(|| {
+        let provider = ProviderRegistry::resolve_descriptor(route)
+            .map_or("openai", |descriptor| descriptor.id);
+        (provider, route)
+    });
+    ModelInfo {
+        id: id.into(),
+        provider: provider.into(),
+        name: id.into(),
+        api: "openai-completions".into(),
+        context_window: 0,
+        max_tokens: 0,
+        reasoning: false,
+        cost: zero_model_cost(),
+        capabilities: ModelCapabilities {
+            attachments: true,
+            streaming: true,
+            tools: false,
+            vision: false,
+            reasoning: false,
+        },
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn emergency_default_model() -> ModelInfo {
     let models = builtin_models();
     let default_id = shared_catalog::default_model_for_provider("openai").unwrap_or("gpt-5.6");
