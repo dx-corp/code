@@ -352,6 +352,7 @@ fn begin_turn_inner(
 
     let mut pre_dirty = HashMap::new();
     let mut unreadable = HashSet::new();
+    let mut native_blobs = HashMap::new();
     let mut budget = 512 * 1024;
     for path in status.dirty {
         match checked_worktree_path(&repo_root, &path).and_then(|path| {
@@ -371,6 +372,13 @@ fn begin_turn_inner(
             budget = budget.saturating_sub(bytes.len() as u64);
             Ok(bytes)
         }) {
+            Ok(bytes) if bounded => {
+                // Read in order so each path still consumes its share of the
+                // review budget. Only independent writes can overlap.
+                let hash = sha256(&bytes);
+                native_blobs.entry(hash.clone()).or_insert(bytes);
+                pre_dirty.insert(path, Some(hash));
+            }
             Ok(bytes) => match store_blob(&cp_dir, &bytes) {
                 Ok(hash) => {
                     pre_dirty.insert(path, Some(hash));
@@ -389,8 +397,13 @@ fn begin_turn_inner(
         }
     }
 
+    let cleanup = PendingDirectory(Some(cp_dir.clone()));
+    if !native_blobs.is_empty() {
+        // Any failed write invalidates the whole bounded snapshot.
+        store_native_preimages(&cp_dir, native_blobs).ok()?;
+    }
     Some(PendingTurn {
-        cleanup: PendingDirectory(Some(cp_dir)),
+        cleanup,
         excluded_root,
         user_turn_index: None,
         store,
@@ -402,6 +415,40 @@ fn begin_turn_inner(
         pre_dirty,
         pre_untracked: status.untracked,
         unreadable,
+    })
+}
+
+/// Keep the file and directory syncs of each atomic write, but let the
+/// filesystem flush several together. All writes finish before tools can
+/// run. Only bounded captures stage bytes here (at most 512 KiB of input).
+fn store_native_preimages(cp_dir: &Path, blobs: HashMap<String, Vec<u8>>) -> io::Result<()> {
+    let blobs: Vec<_> = blobs.into_iter().collect();
+    // Include the calling thread in the four writers. Small captures
+    // stay on the caller, as do chunks for which no thread is available.
+    let mut chunks = blobs.chunks(blobs.len().div_ceil(4).max(4));
+    let Some(local) = chunks.next() else {
+        return Ok(());
+    };
+    let write = |chunk: &[(String, Vec<u8>)]| {
+        chunk
+            .iter()
+            .try_for_each(|(hash, bytes)| write_blob(cp_dir, hash, bytes))
+    };
+    std::thread::scope(|scope| {
+        let mut workers = Vec::new();
+        for chunk in chunks {
+            match std::thread::Builder::new().spawn_scoped(scope, move || write(chunk)) {
+                Ok(worker) => workers.push(worker),
+                Err(_) => write(chunk)?,
+            }
+        }
+        write(local)?;
+        for worker in workers {
+            worker
+                .join()
+                .map_err(|_| io::Error::other("Checkpoint writer failed"))??;
+        }
+        Ok(())
     })
 }
 
@@ -1227,7 +1274,12 @@ fn checked_worktree_path(root: &Path, relative: &str) -> io::Result<PathBuf> {
 
 fn store_blob(cp_dir: &Path, bytes: &[u8]) -> io::Result<String> {
     let hash = sha256(bytes);
-    let blob_path = cp_dir.join("blobs").join(&hash);
+    write_blob(cp_dir, &hash, bytes)?;
+    Ok(hash)
+}
+
+fn write_blob(cp_dir: &Path, hash: &str, bytes: &[u8]) -> io::Result<()> {
+    let blob_path = cp_dir.join("blobs").join(hash);
     if !blob_path.exists() {
         // The blob's filename *is* its content hash, so a torn write here
         // (name present, content wrong) would be silently trusted by
@@ -1236,7 +1288,7 @@ fn store_blob(cp_dir: &Path, bytes: &[u8]) -> io::Result<String> {
         // half-write window entirely.
         crate::fs_atomic::write_atomic(&blob_path, bytes)?;
     }
-    Ok(hash)
+    Ok(())
 }
 
 fn read_blob(cp_dir: &Path, hash: &str) -> io::Result<Vec<u8>> {
@@ -1653,6 +1705,47 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn native_capture_persists_unique_dirty_blobs_before_returning() {
+        let fx = git_fixture();
+        for index in 0..32 {
+            fs::write(
+                fx.repo.join(format!("file-{index}")),
+                format!("before-{}", index % 16),
+            )
+            .unwrap();
+        }
+        let mut pending = begin_turn_snapshot(&fx.repo, &fx.sessions, "session-1", "edit").unwrap();
+        pending.user_turn_index = Some(0);
+        let dir = pending.store.new_checkpoint_dir(&pending.id);
+        assert_eq!(fs::read_dir(dir.join("blobs")).unwrap().count(), 16);
+        for index in 0..32 {
+            let path = format!("file-{index}");
+            let hash = pending.pre_dirty[&path].as_ref().unwrap();
+            assert_eq!(
+                read_blob(&dir, hash).unwrap(),
+                format!("before-{}", index % 16).as_bytes()
+            );
+        }
+        fs::write(fx.repo.join("file-2"), "after").unwrap();
+        let checkpoint = finalize_turn_snapshot(pending).unwrap().unwrap();
+        assert_eq!(checkpoint.entries.len(), 1);
+        assert_eq!(checkpoint.entries[0].path, "file-2");
+        restore_latest(&store(&fx)).unwrap().unwrap();
+        assert_eq!(fs::read(fx.repo.join("file-2")).unwrap(), b"before-2");
+    }
+
+    #[test]
+    fn native_preimages_report_failed_atomic_writes() {
+        let fx = git_fixture();
+        // A regular file where the blob directory belongs forces writes
+        // to fail even when the test runs as root.
+        fs::write(fx.sessions.join("blobs"), b"occupied").unwrap();
+        let blobs = (0..16u8).map(|i| (sha256(&[i]), vec![i])).collect();
+        assert!(store_native_preimages(&fx.sessions, blobs).is_err());
+        assert_eq!(fs::read(fx.sessions.join("blobs")).unwrap(), b"occupied");
     }
 
     #[test]
