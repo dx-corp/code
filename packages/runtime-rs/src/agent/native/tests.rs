@@ -1,8 +1,8 @@
 use super::super::native_host::{
-    NativeCodexAuth, NativeExecutionHost, NativeExecutionHostHandle, NativeFirewallVerdict,
-    NativeHookEvent, NativeHookResult, NativeHostFuture, NativeModelRoute, NativeReadOnlyToolCall,
-    NativeResolvedClient, NativeToolAnnotations, NativeToolExecutionOptions,
-    NativeToolOperationAdmission, ToolDefinition,
+    CodexSignInError, NativeCodexAuth, NativeExecutionHost, NativeExecutionHostHandle,
+    NativeFirewallVerdict, NativeHookEvent, NativeHookResult, NativeHostFuture, NativeModelRoute,
+    NativeReadOnlyToolCall, NativeResolvedClient, NativeToolAnnotations,
+    NativeToolExecutionOptions, NativeToolOperationAdmission, ToolDefinition,
 };
 use super::super::protocol::InlineToolApprovalContext;
 use super::super::{
@@ -765,8 +765,8 @@ impl NativeExecutionHost for RuntimeTestHost {
         requested
     }
 
-    fn codex_auth_context(&self) -> Result<NativeCodexAuth, String> {
-        Err("Codex process fixtures belong to the TUI host".to_owned())
+    fn codex_auth_context(&self) -> Result<NativeCodexAuth, CodexSignInError> {
+        Err(CodexSignInError::Refused("belongs to the TUI host".into()))
     }
 
     fn codex_auth_is_usable(&self, _path: &Path) -> bool {

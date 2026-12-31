@@ -15,12 +15,12 @@ use std::sync::{
 };
 
 use maestro_runtime::agent::{
-    FromAgent, InlineToolApprovalContext, NativeCodexAuth, NativeCodingCompletion,
-    NativeContextEffect, NativeExecutionHost, NativeExecutionHostHandle, NativeFirewallVerdict,
-    NativeHookEvent, NativeHookResult, NativeHostFuture, NativeModelCapabilities, NativeModelRoute,
-    NativeReadOnlyToolCall, NativeResolvedClient, NativeToolAnnotations,
-    NativeToolExecutionOptions, NativeToolOperationAdmission, SteerSignal, ToolDefinition,
-    ToolExecution, WorkflowStateSnapshot,
+    CodexSignInError, FromAgent, InlineToolApprovalContext, NativeCodexAuth,
+    NativeCodingCompletion, NativeContextEffect, NativeExecutionHost, NativeExecutionHostHandle,
+    NativeFirewallVerdict, NativeHookEvent, NativeHookResult, NativeHostFuture,
+    NativeModelCapabilities, NativeModelRoute, NativeReadOnlyToolCall, NativeResolvedClient,
+    NativeToolAnnotations, NativeToolExecutionOptions, NativeToolOperationAdmission, SteerSignal,
+    ToolDefinition, ToolExecution, WorkflowStateSnapshot,
 };
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -284,6 +284,14 @@ impl LocalNativeExecutionHost {
             idempotent_hint: annotations.idempotent_hint,
             open_world_hint: annotations.open_world_hint,
         })
+    }
+}
+
+fn codex_sign_in_error(error: anyhow::Error) -> CodexSignInError {
+    if crate::credential_mode::is_identity_outage(&error) {
+        CodexSignInError::Unreachable(format!("{error:#}"))
+    } else {
+        CodexSignInError::Refused(format!("{error:#}"))
     }
 }
 
@@ -911,17 +919,20 @@ impl NativeExecutionHost for LocalNativeExecutionHost {
         crate::model_dynamics::boost_choice(current, config)
     }
 
-    fn codex_auth_context(&self) -> Result<NativeCodexAuth, String> {
+    fn codex_auth_context(&self) -> Result<NativeCodexAuth, CodexSignInError> {
         let requested_profile =
             crate::service_connections::selected_delegated_profile_from_env("openai-codex")
-                .map_err(|error| format!("Codex managed connection selection failed: {error:#}"))?;
+                .map_err(codex_sign_in_error)?;
         let identity = crate::codex_identity::resolve_codex_identity(
             requested_profile.as_deref(),
             Path::new(self.executor.cwd()),
         )
-        .map_err(|error| format!("Codex identity selection failed: {error:#}"))?;
-        let state_root = crate::path_utils::maestro_home_dir()
-            .ok_or_else(|| "Maestro home is unavailable for Codex thread bindings".to_owned())?;
+        .map_err(codex_sign_in_error)?;
+        let state_root = crate::path_utils::maestro_home_dir().ok_or_else(|| {
+            CodexSignInError::Refused(
+                "Maestro home is unavailable for Codex thread bindings".to_owned(),
+            )
+        })?;
         Ok(NativeCodexAuth {
             profile_name: identity.profile_name.clone(),
             child_env: identity.child_env(),

@@ -7,7 +7,7 @@ use std::sync::{
 use std::time::Duration;
 
 use maestro_runtime::agent::{
-    ApprovalMode, CredentialVault, ExecutionPhase, ExecutionSource, FromAgent,
+    ApprovalMode, CodexSignInError, CredentialVault, ExecutionPhase, ExecutionSource, FromAgent,
     InlineToolApprovalContext, ModelChoice, ModelDynamicsConfig, NativeAgent, NativeAgentConfig,
     NativeCodexAuth, NativeCodingCompletion, NativeExecutionHost, NativeExecutionHostHandle,
     NativeFirewallVerdict, NativeHookEvent, NativeHookResult, NativeHostFuture, NativeModelRoute,
@@ -55,6 +55,7 @@ struct FixtureHost {
     shutdown_tx: watch::Sender<usize>,
     shutdown_count: Arc<AtomicUsize>,
     session_id: Arc<Mutex<Option<String>>>,
+    sign_in_unreachable: bool,
 }
 
 impl FixtureHost {
@@ -90,6 +91,7 @@ impl FixtureHost {
             shutdown_tx,
             shutdown_count: Arc::new(AtomicUsize::new(0)),
             session_id: Arc::new(Mutex::new(None)),
+            sign_in_unreachable: false,
         })
     }
 
@@ -522,8 +524,14 @@ impl NativeExecutionHost for FixtureHost {
         requested
     }
 
-    fn codex_auth_context(&self) -> Result<NativeCodexAuth, String> {
-        Err("Codex transport is outside this direct-provider fixture".to_owned())
+    fn codex_auth_context(&self) -> Result<NativeCodexAuth, CodexSignInError> {
+        // Each message says the opposite of what its type means.
+        if self.sign_in_unreachable {
+            return Err(CodexSignInError::Unreachable("401 unauthorized".into()));
+        }
+        Err(CodexSignInError::Refused(
+            "The connection timeout belongs to someone else.".into(),
+        ))
     }
 
     fn codex_auth_is_usable(&self, path: &Path) -> bool {
@@ -794,6 +802,68 @@ async fn runtime_fixture_completes_real_scripted_turn_and_explicit_shutdown_owns
         host.shutdown_count(),
         1,
         "explicit shutdown owns host cleanup exactly once"
+    );
+}
+
+/// Sends one ChatGPT-plan turn and returns its first retry or final error.
+async fn first_sign_in_outcome(unreachable: bool) -> FromAgent {
+    let workspace = tempfile::tempdir().expect("fixture workspace");
+    let mut host = FixtureHost::clone(&FixtureHost::new(
+        workspace.path(),
+        UnifiedClient::Scripted(ScriptedClient::new("fixture/unused", Vec::new())),
+        &[],
+        ExecutionMode::Immediate,
+    ));
+    host.sign_in_unreachable = unreachable;
+    let (agent, mut events) = NativeAgent::start_with_resolved_client(
+        config(workspace.path(), "openai-codex/gpt-5.6", ApprovalMode::Yolo),
+        NativeExecutionHostHandle::new(Arc::new(host)),
+        Vec::new(),
+        CredentialVault::new(),
+        None,
+        NativeResolvedClient {
+            client: None,
+            provider_name: "openai-codex".to_owned(),
+            model_route: NativeModelRoute::CodexAppServer {
+                model_id: "gpt-5.6".to_owned(),
+            },
+        },
+    )
+    .expect("public runtime constructor");
+    agent
+        .prompt("hello".to_owned(), Vec::new())
+        .await
+        .expect("prompt");
+    tokio::time::timeout(TURN_TIMEOUT, async {
+        loop {
+            let event = events.recv().await.expect("events");
+            if matches!(
+                event,
+                FromAgent::RequestRetryScheduled { .. } | FromAgent::Error { terminal: true, .. }
+            ) {
+                return event;
+            }
+        }
+    })
+    .await
+    .expect("the turn answers at once")
+}
+
+#[tokio::test]
+async fn a_sign_in_failure_is_retried_by_its_type_not_its_words() {
+    match first_sign_in_outcome(false).await {
+        FromAgent::Error {
+            message, retryable, ..
+        } => {
+            assert_eq!(message, "The connection timeout belongs to someone else.");
+            assert!(!retryable);
+        }
+        other => panic!("a refusal must not be retried: {other:?}"),
+    }
+    let outage = first_sign_in_outcome(true).await;
+    assert!(
+        matches!(outage, FromAgent::RequestRetryScheduled { .. }),
+        "an outage is retried: {outage:?}"
     );
 }
 

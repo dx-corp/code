@@ -62,7 +62,7 @@ pub use native::{
 };
 pub use native::{managed_turn_lineage_id, runtime_system_prompt};
 pub use native_host::{
-    ApprovalMode, NativeCodexAuth, NativeCodingCompletion, NativeContextEffect,
+    ApprovalMode, CodexSignInError, NativeCodexAuth, NativeCodingCompletion, NativeContextEffect,
     NativeExecutionHost, NativeExecutionHostHandle, NativeFirewallVerdict, NativeHookEvent,
     NativeHookResult, NativeHostFuture, NativeModelCapabilities, NativeModelRoute,
     NativeReadOnlyToolCall, NativeResolvedClient, NativeToolAnnotations,

@@ -186,6 +186,14 @@ fn read_rows(dir: &Path) -> io::Result<Vec<String>> {
         .collect()
 }
 
+/// Paired under the log lock so even a page starting at the committed
+/// boundary can stop before decoding any bytes of a failed append.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ObserverPosition {
+    pub(crate) bytes: u64,
+    cursor: i64,
+}
+
 struct Inner {
     dir: PathBuf,
     generation: u64,
@@ -230,7 +238,7 @@ impl LocalLog {
     }
 
     /// Start observing after the existing rows, under the append lock.
-    pub(crate) async fn observer_offset(&self) -> Result<u64, LogError> {
+    pub(crate) async fn observer_position(&self) -> Result<ObserverPosition, LogError> {
         // A longer exclusive group commit could otherwise get ahead of the
         // reader's first shared lock. Keep writing single rows until it catches
         // up, without ever waiting for the reader.
@@ -239,10 +247,16 @@ impl LocalLog {
             .store(true, Ordering::Relaxed);
         let dir = self.inner.dir.clone();
         tokio::task::spawn_blocking(move || {
-            lease::with_shared_lock(&dir, || match fs::metadata(log_path(&dir)) {
-                Ok(metadata) => Ok(metadata.len()),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
-                Err(error) => Err(error),
+            lease::with_shared_lock(&dir, || {
+                let bytes = match fs::metadata(log_path(&dir)) {
+                    Ok(metadata) => metadata.len(),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+                    Err(error) => return Err(error),
+                };
+                Ok(ObserverPosition {
+                    bytes,
+                    cursor: lease::read_meta(&dir)?.last_cursor,
+                })
             })
         })
         .await?
@@ -254,9 +268,9 @@ impl LocalLog {
     /// a failed write or another lease cannot become observer output.
     pub(crate) async fn read_observed(
         &self,
-        offset: u64,
+        offset: ObserverPosition,
         limit: usize,
-    ) -> Result<(u64, Vec<(Cursor, Event)>), LogError> {
+    ) -> Result<(ObserverPosition, Vec<(Cursor, Event)>), LogError> {
         let dir = self.inner.dir.clone();
         let generation = self.inner.generation;
         let page = tokio::task::spawn_blocking(move || {
@@ -264,6 +278,9 @@ impl LocalLog {
                 let meta = lease::read_meta(&dir)?;
                 if meta.generation != generation {
                     return Err(io::Error::other("the observed log lease was superseded"));
+                }
+                if offset.cursor == meta.last_cursor {
+                    return Ok((offset, Vec::new()));
                 }
                 let file = match fs::File::open(log_path(&dir)) {
                     Ok(file) => file,
@@ -273,11 +290,11 @@ impl LocalLog {
                     Err(error) => return Err(error),
                 };
                 let mut reader = io::BufReader::new(file);
-                reader.seek(SeekFrom::Start(offset))?;
+                reader.seek(SeekFrom::Start(offset.bytes))?;
                 let mut next_offset = offset;
                 let mut rows = Vec::with_capacity(limit);
                 let mut line = String::new();
-                while rows.len() < limit {
+                while rows.len() < limit && next_offset.cursor < meta.last_cursor {
                     line.clear();
                     if reader.read_line(&mut line)? == 0 || !line.ends_with('\n') {
                         break;
@@ -288,9 +305,10 @@ impl LocalLog {
                         if row.cursor.0 > meta.last_cursor {
                             break;
                         }
+                        next_offset.cursor = row.cursor.0;
                         rows.push((row.cursor, row.event));
                     }
-                    next_offset = reader.stream_position()?;
+                    next_offset.bytes = reader.stream_position()?;
                 }
                 Ok((next_offset, rows))
             })
@@ -372,6 +390,46 @@ mod tests {
     use dex_loop::{PrincipalId, TurnId};
     use tempfile::TempDir;
 
+    impl LocalLog {
+        pub(crate) fn stage_torn_utf8(&self) {
+            let dir = &self.inner.dir;
+            let mut next = lease::read_meta(dir).unwrap();
+            let first = Cursor(next.last_cursor + 1);
+            next.last_cursor += 2;
+            text_commit::stage(dir, next).unwrap();
+            let row = serde_json::to_vec(&Row {
+                cursor: first,
+                event: Event::TextDelta {
+                    text: "🪐".into()
+                },
+            })
+            .unwrap();
+            let split = row.iter().position(|&byte| byte == 0xf0).unwrap() + 2;
+            let mut file = OpenOptions::new().append(true).open(log_path(dir)).unwrap();
+            file.write_all(&row[..split]).unwrap();
+            file.sync_data().unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn observer_rejects_corrupt_committed_utf8_even_with_a_pending_group() {
+        let dir = TempDir::new().unwrap();
+        let log = LocalLog::acquire(dir.path(), &thread()).await.unwrap();
+        log.append_text("🪐".into()).await.unwrap();
+        let path = log_path(&log.inner.dir);
+        let mut bytes = fs::read(&path).unwrap();
+        let start = bytes.iter().position(|&byte| byte == 0xf0).unwrap();
+        bytes[start] = 0xff;
+        fs::write(&path, bytes).unwrap();
+        log.stage_torn_utf8();
+        assert!(
+            matches!(log.read_observed(ObserverPosition::default(), 32).await,
+            Err(LogError::Io(error)) if error.kind() == io::ErrorKind::InvalidData)
+        );
+        assert!(log.read_all().await.is_err());
+        assert!(LocalLog::acquire(dir.path(), &thread()).await.is_err());
+    }
+
     fn thread() -> ThreadId {
         ThreadId {
             org: "org-1".into(),
@@ -434,7 +492,13 @@ mod tests {
             drop(file);
             let expected = vec![(Cursor(1), committed)];
             assert_eq!(log.read_all().await.unwrap(), expected);
-            assert_eq!(log.read_observed(0, 16).await.unwrap().1, expected);
+            assert_eq!(
+                log.read_observed(ObserverPosition::default(), 16)
+                    .await
+                    .unwrap()
+                    .1,
+                expected
+            );
 
             let reopened = LocalLog::acquire(dir.path(), &thread()).await.unwrap();
             assert_eq!(reopened.read_all().await.unwrap(), expected);
@@ -542,7 +606,10 @@ mod tests {
         let local = LocalLog::acquire(dir.path(), &thread()).await.unwrap();
         local.append(&[user_message("hello")]).await.unwrap();
         let mut ctx = dex_loop::rehydrate(thread(), &local.read_all().await.unwrap());
-        let offset = fs::metadata(log_path(&local.inner.dir)).unwrap().len();
+        let offset = ObserverPosition {
+            bytes: fs::metadata(log_path(&local.inner.dir)).unwrap().len(),
+            cursor: 1,
+        };
         let (log, _observer) = crate::ObservedLog::new(local.clone());
         let cancel = CancellationToken::new();
         let engine = Engine::new(
@@ -602,7 +669,7 @@ mod tests {
         log.append(&[user_message("already visible")])
             .await
             .expect("prefix");
-        let mut offset = log.observer_offset().await.expect("offset");
+        let mut offset = log.observer_position().await.expect("offset");
         assert!(!log.batch_ready_text());
         for index in 0..5 {
             log.append_text(format!("delta-{index}"))
@@ -619,7 +686,7 @@ mod tests {
                 assert_eq!(next, offset, "EOF does not advance the reader");
                 break;
             }
-            assert!(next > offset);
+            assert!(next.bytes > offset.bytes);
             offset = next;
             seen.extend(page);
         }
@@ -661,8 +728,12 @@ mod tests {
             },
         )
         .expect("row");
-        file.write_all(b"\n{\"cursor\":3").expect("partial row");
-        let (offset, rows) = log.read_observed(0, 32).await.expect("accepted rows");
+        file.write_all(b"\n{\"cursor\":3,\"event\":\"\xf0\x9f")
+            .expect("partial row");
+        let (offset, rows) = log
+            .read_observed(ObserverPosition::default(), 32)
+            .await
+            .expect("accepted rows");
         assert_eq!(rows, vec![(Cursor(1), Event::Interrupted)]);
         let (next, rows) = log
             .read_observed(offset, 32)
@@ -704,7 +775,7 @@ mod tests {
             .await
             .expect("replacement write");
         assert!(
-            matches!(first.read_observed(0, 32).await, Err(error) if error.to_string().contains("superseded"))
+            matches!(first.read_observed(ObserverPosition::default(), 32).await, Err(error) if error.to_string().contains("superseded"))
         );
     }
 

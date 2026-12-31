@@ -125,6 +125,21 @@ pub struct ConnectionMcpProvenance {
     pub reference: String,
 }
 
+/// The linked subscription is another person's or organization's, so it is
+/// never used and trying again cannot help.
+#[derive(Debug)]
+pub struct LinkedToAnotherUser;
+
+impl std::fmt::Display for LinkedToAnotherUser {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(
+            "The subscription for this model is linked to a different Deixic account or organization. Choose another model, or sign in to Deixic with the account that linked it.",
+        )
+    }
+}
+
+impl std::error::Error for LinkedToAnotherUser {}
+
 /// Local attribution to a verified Deixic user. This is not proof of an
 /// external vendor identity and carries no provider credential.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,7 +161,7 @@ impl ConnectionOwner {
 
     pub fn require_session(&self, current: &crate::credential_mode::PlatformSession) -> Result<()> {
         if !self.matches(&current.organization_id, current.user_id.as_deref()) {
-            bail!("subscription connection belongs to another Deixic user or organization");
+            return Err(LinkedToAnotherUser.into());
         }
         Ok(())
     }
@@ -1098,6 +1113,39 @@ pub fn selected_delegated_profile_from_env(provider_id: &str) -> Result<Option<S
         explicit_connection.as_deref(),
         &ConnectionStore::default_path()?,
     )
+}
+
+/// Whether the Codex plan a turn would use is known to be linked to someone
+/// other than `session`. Only avoids offering it; the turn still verifies the
+/// person live before using it.
+pub(crate) fn codex_plan_is_someone_elses(
+    session: &crate::credential_mode::PlatformSession,
+    env: &HashMap<String, String>,
+) -> bool {
+    let set = |name: &str| {
+        env.get(name)
+            .map(|value| value.trim())
+            .filter(|value| !value.is_empty())
+    };
+    if set("MAESTRO_CODEX_PROFILE").is_some() {
+        return false;
+    }
+    let Ok(store) = ConnectionStore::default_path().and_then(|path| ConnectionStore::load(&path))
+    else {
+        return false;
+    };
+    store
+        .selected("openai-codex", set("MAESTRO_CONNECTION"))
+        .ok()
+        .flatten()
+        .and_then(|connection| connection.owner.as_ref())
+        .is_some_and(|owner| {
+            owner.organization_id != session.organization_id
+                || session
+                    .user_id
+                    .as_ref()
+                    .is_some_and(|user| *user != owner.user_id)
+        })
 }
 
 /// Subscription CLIs keep the vendor token, while this owned local record

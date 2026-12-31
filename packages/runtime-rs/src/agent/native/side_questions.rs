@@ -228,10 +228,7 @@ impl NativeAgentRunner {
             .credential_vault
             .attest_provider_text(&question)
             .map_err(anyhow::Error::msg)?;
-        let auth = self
-            .tool_executor
-            .codex_auth_context()
-            .map_err(anyhow::Error::msg)?;
+        let auth = self.tool_executor.codex_auth_context()?;
         prepared_request.ensure_current(&self.credential_vault)?;
         let session =
             crate::agent::codex_app_server_turns::CodexAppServerTurnSession::connect_with_auth(

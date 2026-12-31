@@ -104,6 +104,25 @@ pub struct NativeResolvedClient {
     pub model_route: NativeModelRoute,
 }
 
+/// Why the ChatGPT sign-in for a turn could not be used. Whether to try again
+/// follows from the variant, never from words in the message.
+#[derive(Debug)]
+pub enum CodexSignInError {
+    /// Trying again cannot help. The message is shown as it is.
+    Refused(String),
+    /// The sign-in could not be checked because of the network or an outage.
+    Unreachable(String),
+}
+
+impl std::fmt::Display for CodexSignInError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::Refused(message) | Self::Unreachable(message)) = self;
+        formatter.write_str(message)
+    }
+}
+
+impl std::error::Error for CodexSignInError {}
+
 /// Authenticated Codex app-server launch context resolved by the composing
 /// host.  The runtime carries the opaque child environment and persistence
 /// roots to the existing transport, but never reads credential files or
@@ -504,7 +523,7 @@ pub trait NativeExecutionHost: Send + Sync {
         model: &str,
         requested: super::model_dynamics::ThinkingLevel,
     ) -> super::model_dynamics::ThinkingLevel;
-    fn codex_auth_context(&self) -> Result<NativeCodexAuth, String>;
+    fn codex_auth_context(&self) -> Result<NativeCodexAuth, CodexSignInError>;
     fn codex_auth_is_usable(&self, path: &Path) -> bool;
     fn report_diagnostic(&self, message: String);
     fn clamp_tool_output(
@@ -1007,7 +1026,7 @@ impl NativeExecutionHostHandle {
         self.0.normalize_thinking(model, requested)
     }
 
-    pub fn codex_auth_context(&self) -> Result<NativeCodexAuth, String> {
+    pub fn codex_auth_context(&self) -> Result<NativeCodexAuth, CodexSignInError> {
         self.0.codex_auth_context()
     }
 

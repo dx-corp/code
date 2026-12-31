@@ -1069,6 +1069,9 @@ async fn refresh_credentials(
         .send()
         .await?;
     let status = response.status();
+    if status.is_server_error() {
+        return Err(crate::credential_mode::IdentityUnavailable(status).into());
+    }
     let payload: Value = response.json().await.unwrap_or_else(|_| json!({}));
     if !status.is_success() {
         bail!(
