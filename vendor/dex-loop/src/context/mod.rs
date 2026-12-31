@@ -803,6 +803,20 @@ impl Context {
             .join("\n")
     }
 
+    /// What the acting person wrote in this thread, one message at a time.
+    /// Empty for a turn that acts for nobody.
+    pub fn acting_person_messages(&self) -> impl Iterator<Item = &str> {
+        let person = self.acting_principal();
+        self.history
+            .iter()
+            .filter_map(move |entry| match &entry.message {
+                Message::User {
+                    principal, text, ..
+                } if person == Some(principal) => Some(text.as_str()),
+                _ => None,
+            })
+    }
+
     /// Final replaces the visible answer on web and channel replay; a resumed
     /// suffix must therefore include the already committed prefix.
     pub(crate) fn final_answer(&self, suffix: &str) -> String {
