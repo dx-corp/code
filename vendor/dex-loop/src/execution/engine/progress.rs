@@ -1,19 +1,18 @@
 //! The engine's side of the no-progress detector
 //! (docs/design/dex-turn-state-machine.md, Progress): an answer-only call
 //! that proposes tools after the turn stopped making progress ends the turn
-//! with what it has, not with an error. Also the lines a surface shows while
-//! an answer is held back: what Dex is doing, never what it found.
+//! with what it has, not with an error. Also the fixed lines a surface shows
+//! while an answer is held back, and the message a step leaves for what Dex
+//! wrote beside its tool calls.
 
 use super::Engine;
 use crate::budget::BudgetAxis;
+use crate::chat_style;
 use crate::compaction::Compactor;
-use crate::content_policy::{AuthoredContent, ContentPolicyScope, evaluate_content_policy};
 use crate::context::Context;
 use crate::event::{Event, Outcome, Output, ProposedCall, ToolResult};
 use crate::ports::{Effects, Log, Model, Tools};
-use crate::sanitize::{DeltaFilter, Sanitizer};
-use crate::voice_check::line_sentences;
-use crate::{TurnContentPolicy, chat_style};
+use crate::sanitize::Sanitizer;
 
 /// What a surface shows while an answer that is checked before it is shown is
 /// being written, then checked. Fixed lines: they say what Dex is doing and
@@ -21,8 +20,9 @@ use crate::{TurnContentPolicy, chat_style};
 pub(super) const WRITING_ANSWER: &str = "Writing your answer.";
 pub(super) const CHECKING_ANSWER: &str = "Checking the answer against your records.";
 
-/// Text a step writes before it counts as an answer. A lead-in to a tool call
-/// is shorter, and a work update would stay over that call's own label.
+/// Text a step writes before it counts as an answer. A line beside a tool
+/// call is usually shorter, and a work update would stay over that call's
+/// own label.
 pub(super) const ANSWER_UNDERWAY_BYTES: usize = 200;
 
 pub(super) fn work_update(line: &str) -> Event {
@@ -31,212 +31,50 @@ pub(super) fn work_update(line: &str) -> Event {
     }
 }
 
-/// The bounds of a lead-in line, in characters: shorter is a fragment, longer
-/// is a paragraph. The same bounds as the Slack status line.
-const LEAD_IN_MIN_CHARS: usize = 8;
-const LEAD_IN_MAX_CHARS: usize = 140;
-
-/// Held text beside a tool call that is longer than this is a draft, not a
-/// lead-in, and shows nothing.
-const LEAD_IN_MAX_BYTES: usize = 1024;
-
-/// Keeps `delta` of a held step's text for [`lead_in_update`], until there is
-/// more of it than a lead-in holds.
-pub(super) fn collect_lead_in(lead_in: &mut String, delta: &str) {
-    if lead_in.len() <= LEAD_IN_MAX_BYTES {
-        lead_in.push_str(delta);
-    }
+/// The message for what an accepted step wrote beside its tool calls, or
+/// `None` when it wrote nothing. `text` is already customer-safe (the
+/// engine's `Sanitizer`). Internal identifiers are taken out, the one fix
+/// that needs no judgement; everything else is shown as Dex wrote it.
+pub(super) fn interim(step: u32, text: &str) -> Option<Event> {
+    let text = without_internal_ids(text.trim());
+    (!text.is_empty()).then_some(Event::Interim { step, text })
 }
 
-/// What Dex does before it answers, as the verb and its "-ing" form. A
-/// lead-in is recognised by one of these in an opening that states intent
-/// ("Checking…", "I'll check…", "Let me check…").
-const ACTIVITIES: &[(&str, &str)] = &[
-    ("check", "checking"),
-    ("double-check", "double-checking"),
-    ("cross-check", "cross-checking"),
-    ("look", "looking"),
-    ("read", "reading"),
-    ("review", "reviewing"),
-    ("compare", "comparing"),
-    ("search", "searching"),
-    ("pull", "pulling"),
-    ("gather", "gathering"),
-    ("fetch", "fetching"),
-    ("get", "getting"),
-    ("grab", "grabbing"),
-    ("list", "listing"),
-    ("open", "opening"),
-    ("load", "loading"),
-    ("scan", "scanning"),
-    ("collect", "collecting"),
-    ("query", "querying"),
-    ("inspect", "inspecting"),
-    ("examine", "examining"),
-    ("trace", "tracing"),
-    ("match", "matching"),
-    ("map", "mapping"),
-    ("verify", "verifying"),
-    ("start", "starting"),
-    ("work", "working"),
-    ("run", "running"),
-    ("prepare", "preparing"),
-    ("draft", "drafting"),
-    ("create", "creating"),
-    ("update", "updating"),
-    ("add", "adding"),
-    ("remove", "removing"),
-    ("assign", "assigning"),
-    ("apply", "applying"),
-    ("fix", "fixing"),
-    ("send", "sending"),
-    ("save", "saving"),
-];
+/// What stands in for an internal identifier in a between-step message.
+const A_RECORD: &str = "that record";
 
-/// Words that order the work and say nothing about it; skipped when looking
-/// for the opening.
-const ORDERING: &[&str] = &["first", "next", "now", "then", "also", "just"];
-
-/// Words that carry a result even inside a statement of intent: a count in
-/// words, or a clause that says what was found or why.
-const RESULT_WORDS: &[&str] = &[
-    "zero",
-    "one",
-    "two",
-    "three",
-    "four",
-    "five",
-    "six",
-    "seven",
-    "eight",
-    "nine",
-    "ten",
-    "eleven",
-    "twelve",
-    "dozen",
-    "twenty",
-    "thirty",
-    "forty",
-    "fifty",
-    "hundred",
-    "thousand",
-    "several",
-    "no",
-    "none",
-    "nothing",
-    "because",
-    "since",
-    "but",
-    "however",
-    "although",
-    "though",
-    "so",
-    "why",
-    "already",
-    "found",
-    "shows",
-    "showed",
-    "confirmed",
-    "means",
-    "turns",
-];
-
-/// The line a held step shows before its tool calls run: the first sentence
-/// of `text`, the customer-safe text the model wrote beside those calls, when
-/// it says what Dex is about to do. `None` shows nothing new.
-///
-/// The line has not been through the answer review, so it may not state a
-/// fact. It is kept only when it is plain words (letters, spaces, commas,
-/// apostrophes and hyphens: no digit, link, markup or internal id), opens
-/// with a recognised statement of intent, and holds no word that carries a
-/// result. Anything else is dropped, including honest lines this does not
-/// recognise.
-pub(super) fn lead_in_update(text: &str) -> Option<String> {
-    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
-    let sentences = line_sentences(line);
-    let line = sentences
-        .first()?
-        .trim()
-        .trim_end_matches(['.', '…'])
-        .trim_end();
-    // The closing period is counted.
-    let chars = line.chars().count().saturating_add(1);
-    let plain = line
-        .chars()
-        .all(|c| c.is_alphabetic() || matches!(c, ' ' | ',' | '\'' | '’' | '-'));
-    if !(LEAD_IN_MIN_CHARS..=LEAD_IN_MAX_CHARS).contains(&chars)
-        || !plain
-        || !chat_style::internal_ids(line).is_empty()
-    {
-        return None;
-    }
-    let lower = line.to_lowercase().replace('’', "'");
-    let carries_result = lower
-        .split(|c: char| !c.is_alphabetic() && c != '\'')
-        .any(|word| RESULT_WORDS.contains(&word));
-    if carries_result || !states_intent(&lower) {
-        return None;
-    }
-    Some(format!("{line}."))
+/// `text` with each internal identifier in its prose replaced. A word that
+/// is or holds a link is left alone: an identifier inside a URL is not one a
+/// person reads, and the link must keep working.
+fn without_internal_ids(text: &str) -> String {
+    text.split_inclusive(char::is_whitespace)
+        .map(|word| {
+            if word.contains("://") || word.contains("](") {
+                return word.to_owned();
+            }
+            chat_style::internal_ids(word)
+                .iter()
+                .fold(word.to_owned(), |word, id| {
+                    word.replace(id.as_str(), A_RECORD)
+                })
+        })
+        .collect()
 }
 
-/// Whether lowercased `line` opens by saying what Dex is doing or about to do.
-fn states_intent(line: &str) -> bool {
-    let opening: Vec<&str> = line
-        .split([' ', ','])
-        .filter(|word| !word.is_empty() && !ORDERING.contains(word))
-        .take(5)
-        .collect();
-    match opening.as_slice() {
-        ["i'll", verb, ..]
-        | ["i", "will", verb, ..]
-        | ["let", "me", verb, ..]
-        | ["going", "to", verb, ..]
-        | ["i'm", "going", "to", verb, ..]
-        | ["i", "am", "going", "to", verb, ..] => {
-            ACTIVITIES.iter().any(|(activity, _)| activity == verb)
-        }
-        ["i'm", doing, ..] | ["i", "am", doing, ..] | [doing, ..] => {
-            ACTIVITIES.iter().any(|(_, activity)| activity == doing)
-        }
-        [] => false,
-    }
-}
-
-impl<L, M, T, E, S, C> Engine<L, M, T, E, S, C>
-where
-    S: Sanitizer,
-{
-    /// The work update for a held step's lead-in, `raw` as the model sent it:
-    /// made customer-safe like any text the engine writes, reduced by
-    /// [`lead_in_update`], and dropped when the workspace's writing rules for
-    /// progress text reject it, or when the turn's mode runs no tools.
-    pub(super) fn lead_in_note(
-        &self,
-        ctx: &Context,
-        raw: &str,
-        policy: &Option<TurnContentPolicy>,
-    ) -> Option<Event> {
-        if raw.len() > LEAD_IN_MAX_BYTES
-            || raw.trim().is_empty()
-            || !ctx.interaction_mode().tools_allowed()
-        {
-            return None;
-        }
-        let mut filter = self.sanitizer.filter();
-        let mut safe = filter.push(raw);
-        safe.push_str(&filter.finish());
-        let line = lead_in_update(&safe)?;
-        let allowed = policy.as_ref().is_none_or(|policy| {
-            evaluate_content_policy(
-                policy,
-                &AuthoredContent::from_text(&line),
-                ContentPolicyScope::Progress,
-            )
-            .violations
-            .is_empty()
-        });
-        allowed.then(|| work_update(&line))
+/// Counts, without their text, the workspace rules a held step's
+/// between-step message broke. That message is withheld; the step runs.
+pub(super) fn log_interim_rule_breaks(
+    step: u32,
+    violations: &[crate::content_policy::ContentPolicyViolation],
+) {
+    if let Some(first) = violations.first() {
+        tracing::info!(
+            event = "dex_interim_withheld",
+            step,
+            broken = violations.len(),
+            code = %first.code,
+            "a held between-step message broke a workspace rule and was withheld"
+        );
     }
 }
 

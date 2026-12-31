@@ -296,7 +296,13 @@ pub struct Context {
     /// covered. A summary is model-written over all of them, so only a
     /// principal that is the sole member may be shown it.
     summarised_principals: Vec<PrincipalId>,
-    tool_evidence: Vec<ToolEvidence>,
+    // Model projections share the result payloads just like history. Only
+    // the event fold and principal filtering can change these records.
+    #[expect(
+        clippy::rc_buffer,
+        reason = "copy-on-write evidence grows and is filtered"
+    )]
+    tool_evidence: Arc<Vec<ToolEvidence>>,
     context_pocket_authority_lost: bool,
     /// The graph read a script started. Its result reaches the model inside
     /// the script's output, not as a graph-read message, so the transcript
@@ -345,8 +351,13 @@ pub struct Context {
     pending_turns: Vec<PendingTurn>,
     /// What this turn's tools returned, derived from the durable log, for a
     /// final check. Kept outside compactable history.
-    turn_outputs: Vec<TurnOutput>,
-    turn_failures: Vec<TurnFailure>,
+    #[expect(clippy::rc_buffer, reason = "copy-on-write results grow on completion")]
+    turn_outputs: Arc<Vec<TurnOutput>>,
+    #[expect(
+        clippy::rc_buffer,
+        reason = "copy-on-write failures grow on completion"
+    )]
+    turn_failures: Arc<Vec<TurnFailure>>,
     authorized_principal: Option<PrincipalId>,
     /// Unknown call outcomes in this turn, derived from the durable log.
     /// Kept outside model history so compaction cannot permit a fresh retry.
@@ -431,7 +442,7 @@ impl Context {
             budget_exhausted: false,
             history: Arc::new(Vec::new()),
             summarised_principals: Vec::new(),
-            tool_evidence: Vec::new(),
+            tool_evidence: Arc::default(),
             context_pocket_authority_lost: false,
             grc_script_read: None,
             nested_calls: Vec::new(),
@@ -467,8 +478,8 @@ impl Context {
             action_questions: Vec::new(),
             policy_blocks: Vec::new(),
             pending_turns: Vec::new(),
-            turn_outputs: Vec::new(),
-            turn_failures: Vec::new(),
+            turn_outputs: Arc::default(),
+            turn_failures: Arc::default(),
             pre_started: Vec::new(),
             last_compaction: None,
             failed_call: None,
@@ -1587,10 +1598,10 @@ impl Context {
                     receipt: receipt.clone(),
                 };
                 if *outcome == Outcome::Succeeded {
-                    self.turn_outputs.push(record);
+                    Arc::make_mut(&mut self.turn_outputs).push(record);
                 } else {
                     let ran = self.unstarted_call(call).is_none();
-                    self.turn_failures.push(TurnFailure {
+                    Arc::make_mut(&mut self.turn_failures).push(TurnFailure {
                         call: record,
                         outcome: *outcome,
                         ran,
@@ -1603,7 +1614,8 @@ impl Context {
                         .iter()
                         .any(|record| record.call.id == *call)
                 {
-                    self.tool_evidence.push(ToolEvidence {
+                    let evidence = Arc::make_mut(&mut self.tool_evidence);
+                    evidence.push(ToolEvidence {
                         cursor,
                         turn: self.turn.clone(),
                         call: proposal,
@@ -1613,8 +1625,8 @@ impl Context {
                             receipt: receipt.clone(),
                         },
                     });
-                    if self.tool_evidence.len() > TOOL_EVIDENCE_LIMIT {
-                        let evicted = self.tool_evidence.remove(0);
+                    if evidence.len() > TOOL_EVIDENCE_LIMIT {
+                        let evicted = evidence.remove(0);
                         if evicted.call.tool.as_str() == crate::CONTEXT_POCKET_TOOL_NAME
                             && evicted.result.outcome == Outcome::Succeeded
                         {
@@ -2000,8 +2012,8 @@ impl Context {
             self.exposed.clear();
         }
         self.turn = Some(turn.clone());
-        self.turn_outputs.clear();
-        self.turn_failures.clear();
+        self.turn_outputs = Arc::default();
+        self.turn_failures = Arc::default();
         self.slack_draft_submission = None;
         self.acting = Some(principal.clone());
         self.status = Status::Running;

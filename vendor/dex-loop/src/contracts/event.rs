@@ -1306,9 +1306,8 @@ pub enum Event {
         label: String,
     },
     /// One short sentence on what a turn is working on. While the engine holds
-    /// an answer back it appends a fixed line as it writes and checks it, and
-    /// the line the model wrote before a step's tool calls when that line only
-    /// says what Dex is about to do; a host may append its own. A surface shows
+    /// an answer back it appends a fixed line as it writes and checks it; a
+    /// host may append its own. A surface shows
     /// the newest in its one status line, in place of the line before it.
     /// Never part of the answer or of model history, and never a finding: it
     /// is unverified.
@@ -1317,12 +1316,11 @@ pub enum Event {
     },
     /// What Dex wrote beside a step's tool calls: a message of its own in the
     /// thread, in the order written, that stays after the answer. The engine
-    /// writes it in the append that accepts the step, before any of the
-    /// step's tools start, so a failed or abandoned attempt leaves none and a
-    /// step has at most one. The text is customer-safe (through the
-    /// `Sanitizer`) and is also the step's text in model history. It is what
-    /// Dex has read so far, not checked as the answer is: `Final` carries
-    /// the claims.
+    /// writes it in the append that accepts the step (`ModelStepCompleted`
+    /// with the same `step`), so a failed or abandoned attempt leaves none
+    /// and a step has at most one. The text is customer-safe (through the
+    /// `Sanitizer`, internal identifiers removed). It is what Dex has read
+    /// so far, not checked as the answer is: `Final` carries the claims.
     Interim {
         step: u32,
         text: String,
