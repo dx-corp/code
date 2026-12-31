@@ -140,9 +140,8 @@ pub const PREPAID_DEFAULT_PRICING: PrepaidModelPricing = PrepaidModelPricing {
     output_micros_per_million_tokens: 4_400_000,
 };
 /// Reviewed text/tool price contracts for managed routes.
-/// Rates are microdollars per million tokens. September 13 additions were checked
-/// against Fireworks model pages and Google standard pricing; Gemini promotional
-/// rates apply through December 2026 and require a new price version thereafter.
+/// Legacy anchors remain readable for configuration and settlement. Use
+/// prepaid_model_pricing for new requests.
 pub const PREPAID_MODEL_PRICING: &[PrepaidModelPricing] = &[
     PREPAID_DEFAULT_PRICING,
     PrepaidModelPricing {
@@ -200,22 +199,62 @@ pub const PREPAID_MODEL_PRICING: &[PrepaidModelPricing] = &[
         cached_input_micros_per_million_tokens: 250_000,
         output_micros_per_million_tokens: 6_000_000,
     },
-    PrepaidModelPricing {
-        provider: "google",
-        model: "gemini-3.8-flash",
-        display_name: "Gemini 3.8 Flash",
-        pricing_version: "google-gemini-3.8-flash-2026-09-13",
-        input_micros_per_million_tokens: 750_000,
-        cached_input_micros_per_million_tokens: 75_000,
-        output_micros_per_million_tokens: 3_750_000,
-    },
+    GEMINI_PROMO,
 ];
 
-/// Exact provider/model lookup; unknown routes never inherit the default price.
-pub fn prepaid_model_pricing(provider: &str, model: &str) -> Option<&'static PrepaidModelPricing> {
+// Google AI and Vertex global standard pricing, USD per million tokens.
+// https://cloud.google.com/model-garden/pricing
+const GEMINI_PROMO: PrepaidModelPricing = PrepaidModelPricing {
+    provider: "google",
+    model: "gemini-3.8-flash",
+    display_name: "Gemini 3.8 Flash",
+    pricing_version: "google-gemini-3.8-flash-2026-09-13",
+    input_micros_per_million_tokens: 750_000,
+    cached_input_micros_per_million_tokens: 75_000,
+    output_micros_per_million_tokens: 3_750_000,
+};
+const GEMINI_STANDARD: PrepaidModelPricing = PrepaidModelPricing {
+    pricing_version: "google-gemini-3.8-flash-2027-01-01",
+    input_micros_per_million_tokens: 1_500_000,
+    cached_input_micros_per_million_tokens: 150_000,
+    output_micros_per_million_tokens: 7_500_000,
+    ..GEMINI_PROMO
+};
+const JANUARY_2027_UTC: u64 = 1_798_761_600;
+
+/// Immutable lookup for registry anchors and in-flight reservations.
+pub fn prepaid_price_by_version(
+    provider: &str,
+    version: &str,
+) -> Option<&'static PrepaidModelPricing> {
     PREPAID_MODEL_PRICING
         .iter()
-        .find(|price| price.provider == provider && price.model == model)
+        .chain([&GEMINI_STANDARD])
+        .find(|p| p.provider == provider && p.pricing_version == version)
+}
+
+fn price_at(
+    provider: &str,
+    model: &str,
+    unix_seconds: u64,
+) -> Option<&'static PrepaidModelPricing> {
+    if provider == GEMINI_PROMO.provider
+        && model == GEMINI_PROMO.model
+        && unix_seconds >= JANUARY_2027_UTC
+    {
+        return Some(&GEMINI_STANDARD);
+    }
+    PREPAID_MODEL_PRICING
+        .iter()
+        .find(|p| p.provider == provider && p.model == model)
+}
+
+/// Exact provider/model lookup for new requests. Unknown routes never inherit a default.
+pub fn prepaid_model_pricing(provider: &str, model: &str) -> Option<&'static PrepaidModelPricing> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    price_at(provider, model, now.as_secs())
 }
 
 /// Canonical shared credential reference for a reviewed managed model.
@@ -894,8 +933,14 @@ mod tests {
             assert!(models.insert(price.model));
             assert!(versions.insert(price.pricing_version));
             assert_eq!(
-                prepaid_model_pricing(price.provider, price.model),
+                prepaid_price_by_version(price.provider, price.pricing_version),
                 Some(price)
+            );
+            assert_eq!(
+                prepaid_model_pricing(price.provider, price.model)
+                    .unwrap()
+                    .model,
+                price.model
             );
             assert!(prepaid_model_credential_name(price.provider, price.model).is_some());
             assert!(price.input_micros_per_million_tokens > 0);
@@ -1161,7 +1206,38 @@ mod tests {
 
 #[cfg(test)]
 mod pricing_tests {
-    use super::PREPAID_DEFAULT_PRICING;
+    use super::*;
+
+    #[test]
+    fn gemini_changes_at_midnight_without_repricing_existing_reservations() {
+        let price = |time| price_at("google", "gemini-3.8-flash", time).unwrap();
+        let before = price(1_798_761_599);
+        let after = price(1_798_761_600);
+        assert_eq!(before, &GEMINI_PROMO);
+        assert_eq!(after, &GEMINI_STANDARD);
+        assert_ne!(before.pricing_version, after.pricing_version);
+        assert_eq!(
+            [
+                after.input_usd_per_million(),
+                after.cached_input_usd_per_million(),
+                after.output_usd_per_million()
+            ],
+            [1.5, 0.15, 7.5]
+        );
+        for p in [before, after] {
+            assert_eq!(
+                prepaid_price_by_version("google", p.pricing_version),
+                Some(p)
+            );
+            assert!(prepaid_price_by_version("fireworks", p.pricing_version).is_none());
+        }
+        assert!(prepaid_price_by_version("google", "unknown").is_none());
+        assert!(price_at("vertex-ai", before.model, JANUARY_2027_UTC).is_none());
+        assert_eq!(
+            price_at("fireworks", PREPAID_DEFAULT_PRICING.model, JANUARY_2027_UTC),
+            Some(&PREPAID_DEFAULT_PRICING)
+        );
+    }
 
     #[test]
     fn published_prices_convert_exactly_to_the_gateway_contract() {
