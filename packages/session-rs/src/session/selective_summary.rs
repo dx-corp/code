@@ -290,7 +290,14 @@ pub(super) fn restore_display_timestamps(
             })
             .collect()
     }
-    fn key(message: &AppMessage) -> Result<String, serde_json::Error> {
+    #[derive(PartialEq)]
+    enum DisplayKey<'a> {
+        Blocks(String),
+        // Tool output can dominate the history. Compare the same three
+        // fields directly instead of escaping the output into a JSON key.
+        Tool(&'a str, &'a str, bool),
+    }
+    fn key(message: &AppMessage) -> Result<DisplayKey<'_>, serde_json::Error> {
         let value = match message {
             AppMessage::User { content, .. } => {
                 let blocks = match content {
@@ -309,9 +316,9 @@ pub(super) fn restore_display_timestamps(
                 content,
                 is_error,
                 ..
-            } => serde_json::json!(["tool", tool_call_id, content, is_error]),
+            } => return Ok(DisplayKey::Tool(tool_call_id, content, *is_error)),
         };
-        serde_json::to_string(&value)
+        serde_json::to_string(&value).map(DisplayKey::Blocks)
     }
     let keys = original.iter().map(key).collect::<Result<Vec<_>, _>>()?;
     // Selective summaries replace one contiguous range. Match the retained
@@ -470,6 +477,33 @@ mod tests {
                 serde_json::to_value(&history).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn tool_result_replay_matches_id_output_and_error_in_order() {
+        let result = |id: &str, output: &str, error: bool, timestamp: u64| AppMessage::ToolResult {
+            tool_call_id: id.into(),
+            tool_name: "read".into(),
+            content: output.into(),
+            details: Some(serde_json::json!({"turn":timestamp})),
+            receipt: None,
+            is_error: error,
+            timestamp,
+        };
+        let output = "line\n\"quoted\" 🦀";
+        let original = [
+            result("other", output, false, 1),
+            result("id", "different", false, 2),
+            result("id", output, true, 3),
+            result("id", output, false, 4),
+            result("id", output, false, 5),
+        ];
+        let mut projected = vec![result("id", output, false, 0); 2];
+        restore_display_timestamps(&mut projected, &original, &[], 9999).unwrap();
+        assert_eq!(
+            serde_json::to_value(projected).unwrap(),
+            serde_json::to_value(&original[3..]).unwrap()
+        );
     }
 
     #[test]

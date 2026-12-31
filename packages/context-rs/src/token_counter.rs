@@ -9,8 +9,9 @@ use crate::token_counting::{self, CountConfidence};
 use crate::token_estimation;
 
 /// Upper bound on memoized token counts, so a long session cannot grow the
-/// table without limit. The table is cleared wholesale when it is reached.
+/// table without limit.
 const TOKEN_COUNT_CACHE_MAX_ENTRIES: usize = 4_096;
+const EVICTION_STRIDE: usize = 32;
 
 /// The token counter behind context accounting and compaction decisions.
 ///
@@ -80,8 +81,16 @@ impl TokenCounter {
             }
             let counted = token_counting::count_tokens(text, self.model.as_deref());
             if let Ok(mut cache) = self.cache.lock() {
-                if cache.len() >= TOKEN_COUNT_CACHE_MAX_ENTRIES {
-                    cache.clear();
+                if cache.len() >= TOKEN_COUNT_CACHE_MAX_ENTRIES && !cache.contains_key(&key) {
+                    // The runtime scans history in the same order several times per
+                    // turn. Clearing the table (or evicting in insertion order)
+                    // would miss on every pass just beyond capacity. Drop one in
+                    // 32 in randomized map order, varying the offset on each fill.
+                    let mut position = key.1 as usize % EVICTION_STRIDE;
+                    cache.retain(|_, _| {
+                        position += 1;
+                        !position.is_multiple_of(EVICTION_STRIDE)
+                    });
                 }
                 cache.insert(key, counted);
             }
@@ -131,6 +140,29 @@ fn content_hash(text: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measured_counts_survive_repeated_scans_just_beyond_capacity() {
+        let model = "gpt-5";
+        let counter = TokenCounter::new(Some(model.into()));
+        assert!(counter.is_measured());
+        let history: Vec<_> = (0..=TOKEN_COUNT_CACHE_MAX_ENTRIES)
+            .map(|i| {
+                let text = format!("read src/module_{i}.rs");
+                let tokens = token_counting::count_tokens(&text, Some(model));
+                (text, tokens)
+            })
+            .collect();
+
+        for _ in 0..3 {
+            for (text, tokens) in &history {
+                assert_eq!(counter.count(text), *tokens);
+            }
+            let entries = counter.cache.lock().unwrap().len();
+            assert!(entries <= TOKEN_COUNT_CACHE_MAX_ENTRIES);
+            assert!(entries > TOKEN_COUNT_CACHE_MAX_ENTRIES / 2);
+        }
+    }
 
     #[test]
     fn heuristic_counter_recalibrates_from_an_observed_request() {

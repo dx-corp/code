@@ -908,21 +908,43 @@ pub fn platform_base_url() -> Option<String> {
 /// token. The workspace the session is bound to selects the document; an
 /// organization-only session reads the organization document.
 pub fn fetch_managed_setup(session: &PlatformSession) -> Result<ManagedSetup, ManagedSetupError> {
+    fetch_managed_setup_from(session, &checked_platform_base_url()?)
+}
+
+fn checked_platform_base_url() -> Result<String, ManagedSetupError> {
     crate::safety::require_vendor_network()
         .map_err(|error| ManagedSetupError::Request(error.to_string()))?;
-    let base_url = platform_base_url().ok_or(ManagedSetupError::NotConfigured)?;
-    fetch_managed_setup_from(session, &base_url)
+    platform_base_url().ok_or(ManagedSetupError::NotConfigured)
 }
 
 fn fetch_managed_setup_from(
     session: &PlatformSession,
     base_url: &str,
 ) -> Result<ManagedSetup, ManagedSetupError> {
-    let client = reqwest::blocking::Client::builder()
+    request_managed_setup(session, base_url, setup_http_client()?)
+}
+
+fn setup_http_client() -> Result<reqwest::blocking::Client, ManagedSetupError> {
+    reqwest::blocking::Client::builder()
         .timeout(FETCH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|error| ManagedSetupError::Request(error.to_string()))?;
+        .map_err(|error| ManagedSetupError::Request(error.to_string()))
+}
+
+/// Prepare only the transport. Resolve network policy and the destination
+/// when the verified session is supplied, just as for an ordinary fetch.
+pub(crate) fn prepare_managed_setup_fetch()
+-> impl FnOnce(&PlatformSession) -> Result<ManagedSetup, ManagedSetupError> {
+    let client = setup_http_client();
+    move |session| request_managed_setup(session, &checked_platform_base_url()?, client?)
+}
+
+fn request_managed_setup(
+    session: &PlatformSession,
+    base_url: &str,
+    client: reqwest::blocking::Client,
+) -> Result<ManagedSetup, ManagedSetupError> {
     let body = wire::GetManagedSetupRequest {
         scope: Some(crate::public_protocol::Scope {
             organization_id: session.organization_id.clone(),

@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use super::{CustomEntry, SessionEntry, writer::SessionWriteError};
 
 const PART_TYPE: &str = "runtime_context_part_v1";
-const COMMIT_TYPE: &str = "runtime_context_commit_v1";
+pub(super) const COMMIT_TYPE: &str = "runtime_context_commit_v1";
 // JSON can expand a raw control byte to six bytes. Leave room for that and
 // the small envelope, including the terminating newline.
 const CHUNK_BYTES: usize = super::fork::MAX_SESSION_LINE_BYTES / 8;
@@ -140,8 +140,12 @@ impl PendingCheckpoint {
         self.consume_with_limit(incoming, MAX_CONTEXT_BYTES)
     }
 
-    fn consume_with_limit(&mut self, incoming: SessionEntry, limit: usize) -> Option<SessionEntry> {
-        let SessionEntry::Custom(custom) = &incoming else {
+    fn consume_with_limit(
+        &mut self,
+        mut incoming: SessionEntry,
+        limit: usize,
+    ) -> Option<SessionEntry> {
+        let SessionEntry::Custom(custom) = &mut incoming else {
             self.current = None;
             return Some(incoming);
         };
@@ -149,7 +153,7 @@ impl PendingCheckpoint {
             PART_TYPE => {
                 let part = custom
                     .data
-                    .clone()
+                    .take()
                     .and_then(|data| serde_json::from_value::<Part>(data).ok());
                 let Some(part) = part.filter(|part| {
                     uuid::Uuid::parse_str(&part.checkpoint_id).is_ok()
@@ -178,7 +182,7 @@ impl PendingCheckpoint {
                 let pending = self.current.take();
                 let commit = custom
                     .data
-                    .clone()
+                    .take()
                     .and_then(|data| serde_json::from_value::<Commit>(data).ok())?;
                 let (id, parts, text) = pending?;
                 if id != commit.checkpoint_id
@@ -188,16 +192,10 @@ impl PendingCheckpoint {
                 {
                     return None;
                 }
-                let data: serde_json::Value = serde_json::from_str(&text).ok()?;
-                super::selective_summary::decode_context(Some(data.clone())).ok()?;
-                // Reuse the established reducer only after the entire checkpoint
-                // is validated. Earlier valid context and turn suffix survive
-                // abandoned parts, forged counts, and a torn final commit.
-                Some(SessionEntry::Custom(CustomEntry {
-                    custom_type: super::selective_summary::RUNTIME_CONTEXT_TYPE.into(),
-                    data: Some(data),
-                    ..custom.clone()
-                }))
+                // Keep the commit tag so the reader can validate the assembled
+                // context once and ignore an invalid transaction on replay.
+                custom.data = Some(serde_json::from_str(&text).ok()?);
+                Some(incoming)
             }
             _ => {
                 self.current = None;
@@ -309,6 +307,30 @@ mod tests {
         }
         writer.write_entry(out_of_order).unwrap();
         writer.write_entry(parts.last().unwrap().clone()).unwrap();
+        // A complete transaction can pass its checksum but still fail schema
+        // validation. It must leave both the old context and suffix intact.
+        let id = uuid::Uuid::new_v4().to_string();
+        let invalid = serde_json::json!({
+            "messages":[{"role":"user","content":"replacement","unknown":true}]
+        });
+        let text = invalid.to_string();
+        writer
+            .write_entry(entry(
+                PART_TYPE,
+                serde_json::json!({
+                    "checkpoint_id":id,"index":0,"text":text
+                }),
+            ))
+            .unwrap();
+        writer
+            .write_entry(entry(
+                COMMIT_TYPE,
+                serde_json::json!({
+                    "checkpoint_id":id,"parts":1,"bytes":text.len(),
+                    "sha256":format!("{:x}", Sha256::digest(text.as_bytes()))
+                }),
+            ))
+            .unwrap();
         writer.flush().unwrap();
         drop(writer);
         assert_previous();
@@ -327,6 +349,20 @@ mod tests {
         .unwrap();
         drop(file);
         assert_previous();
+        // The same malformed payload as a legacy single entry still fails
+        // the read. Only multipart transactions can be abandoned.
+        let mut writer = SessionWriter::open_existing(&path).unwrap();
+        writer
+            .write_entry(entry(
+                super::super::selective_summary::RUNTIME_CONTEXT_TYPE,
+                invalid,
+            ))
+            .unwrap();
+        writer.flush().unwrap();
+        assert!(matches!(
+            SessionReader::read_file(&path),
+            Err(crate::SessionReadError::InvalidFormat(_))
+        ));
     }
 
     #[test]

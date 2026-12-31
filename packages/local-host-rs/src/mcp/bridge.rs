@@ -44,13 +44,26 @@ fn fresh_managed_policy(
 
 fn production_authority(session: crate::credential_mode::PlatformSession) -> AuthorityResolver {
     Arc::new(move || {
-        let session = crate::credential_mode::verified_identity_session_matches(&session)?;
+        // Both HTTP clients load the system trust store. Overlap that local
+        // work, but send no setup request until Identity verifies the session.
+        let (session, fetch) = std::thread::scope(|scope| -> Result<_> {
+            let transport = std::thread::Builder::new()
+                .spawn_scoped(scope, crate::managed_setup::prepare_managed_setup_fetch);
+            let verified = crate::credential_mode::verified_identity_session_matches(&session)?;
+            let fetch = match transport {
+                Ok(worker) => worker
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("Setup client preparation failed"))?,
+                Err(_) => crate::managed_setup::prepare_managed_setup_fetch(),
+            };
+            Ok((verified, fetch))
+        })?;
         let setup = crate::managed_setup::ManagedSetupClient::resolve_with(
             Some(&session),
             None,
             0,
             Duration::ZERO,
-            crate::managed_setup::fetch_managed_setup,
+            fetch,
         );
         Ok(BridgeAuthority {
             policy: fresh_managed_policy(&setup)?,
@@ -124,7 +137,10 @@ impl Bridge {
         };
         let mut catalog = Vec::new();
         for tool in tools {
-            if !self.selected.contains(&tool.name) {
+            // Only a listing needs the other tools' fingerprints and grants.
+            if call.as_ref().is_some_and(|(name, _)| name != &tool.name)
+                || !self.selected.contains(&tool.name)
+            {
                 continue;
             }
             let (server, _) = split_name(&tool.name)?;
@@ -134,18 +150,15 @@ impl Bridge {
             if !permitted {
                 continue;
             }
-            if let Some((name, arguments)) = &call {
-                if name == &tool.name {
-                    return match self.client.call_tool(name, arguments.clone()).await {
-                        Ok(result) => Ok(serde_json::to_value(result)?),
-                        Err(_) => Ok(
-                            json!({"isError":true,"content":[{"type":"text","text":"Upstream call failed. Check the upstream before retrying."}]}),
-                        ),
-                    };
-                }
-            } else {
-                catalog.push(json!({"name":tool.name,"description":tool.description,"inputSchema":tool.input_schema}));
+            if let Some((name, arguments)) = call {
+                return match self.client.call_tool(&name, arguments).await {
+                    Ok(result) => Ok(serde_json::to_value(result)?),
+                    Err(_) => Ok(
+                        json!({"isError":true,"content":[{"type":"text","text":"Upstream call failed. Check the upstream before retrying."}]}),
+                    ),
+                };
             }
+            catalog.push(json!({"name":tool.name,"description":tool.description,"inputSchema":tool.input_schema}));
         }
         ensure!(call.is_none(), "Tool unavailable");
         catalog.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
@@ -303,11 +316,18 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn real_stdio_requires_both_selection_and_permission() {
+        let _env_lock = crate::config::test_process_env_lock_async().await;
+        let temp = tempfile::tempdir().unwrap();
+        let _permissions = set_env_path(
+            "MAESTRO_MCP_PERMISSIONS_PATH",
+            &temp.path().join("grants.json"),
+        );
         let script = r#"while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   [ -n "$id" ] || continue
   case "$line" in
     *tools/list*) result='{"tools":[{"name":"get","inputSchema":{"type":"object"}},{"name":"other","inputSchema":{"type":"object"}}]}' ;;
+    *tools/call*'"name":"other"'*) result='{"content":[{"type":"text","text":"other"}]}' ;;
     *tools/call*) result='{"content":[{"type":"text","text":"ok"}]}' ;;
     *) result='{"protocolVersion":"2024-11-05","serverInfo":{"name":"test","version":"1"},"capabilities":{"tools":{}}}' ;;
   esac
@@ -320,7 +340,7 @@ done"#;
         let client = McpClient::new();
         client.connect(server.clone()).await.unwrap();
         let name = "mcp__bridgefixture__get".to_owned();
-        let bridge = Bridge {
+        let mut bridge = Bridge {
             client,
             servers: BTreeMap::from([(server.name.clone(), server.clone())]),
             selected: vec![name.clone()],
@@ -332,18 +352,33 @@ done"#;
                 .await
                 .is_err()
         );
-        for tool in [&name[..], "mcp__bridgefixture__other"] {
-            let grant = permission_identity(&server, tool, &json!({"type":"object"})).unwrap();
-            crate::mcp::grant_session_permission(&grant);
-        }
+        let other = "mcp__bridgefixture__other".to_owned();
+        let schema = json!({"type":"object"});
+        crate::mcp::grant_session_permission(
+            &permission_identity(&server, &name, &schema).unwrap(),
+        );
+        crate::mcp::grant_persistent_permission(
+            &permission_identity(&server, &other, &schema).unwrap(),
+        )
+        .unwrap();
         let listing = bridge.dispatch(None).await.unwrap();
         assert_eq!(listing["tools"].as_array().unwrap().len(), 1);
         assert!(
             bridge
-                .dispatch(Some(("mcp__bridgefixture__other".into(), json!({}))))
+                .dispatch(Some((other.clone(), json!({}))))
                 .await
                 .is_err()
         );
+        bridge.selected.push(other.clone());
+        let listing = bridge.dispatch(None).await.unwrap();
+        assert_eq!(listing["tools"].as_array().unwrap().len(), 2);
+        let output = bridge
+            .dispatch(Some((other.clone(), json!({}))))
+            .await
+            .unwrap();
+        assert_eq!(output["content"][0]["text"], "other");
+        assert!(crate::mcp::revoke_permission(&server.name, "other").unwrap());
+        assert!(bridge.dispatch(Some((other, json!({})))).await.is_err());
         let output = bridge.dispatch(Some((name, json!({})))).await.unwrap();
         assert_eq!(output["content"][0]["text"], "ok");
         bridge.client.disconnect_all().await;
@@ -596,6 +631,23 @@ done"#;
             "the production resolver must fail closed on a tenant-mismatched fresh document"
         );
         foreign_server.join().expect("foreign managed setup server");
+
+        let unused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        unused.set_nonblocking(true).unwrap();
+        std::env::set_var(
+            "MAESTRO_MANAGED_SETUP_URL",
+            format!("http://{}", unused.local_addr().unwrap()),
+        );
+        crate::credential_mode::test_support::write_test_identity_credentials(
+            &maestro_home,
+            "desktop-other-user-token",
+        );
+        assert!(resolve_authority(&resolver).await.is_err());
+        assert_eq!(
+            unused.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock,
+            "a different Identity must never reach managed setup"
+        );
     }
 
     #[cfg(unix)]

@@ -106,3 +106,83 @@ fn resume_scaling_probe() {
         })
     );
 }
+
+/// Measure the same select, lock, restore and adopt sequence as a native resume.
+/// The fixture is written through the ordinary result and snapshot APIs.
+#[test]
+#[ignore = "measures cumulative tool-result checkpoints; run in a dedicated process"]
+fn resume_tool_checkpoints() {
+    use maestro_session::{SessionWriter, runtime_context_entries};
+    use serde_json::json;
+
+    for turns in [4, 80] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tools.jsonl");
+        let timestamp = "2026-09-10T00:00:00Z";
+        let mut writer = SessionWriter::create(
+            &path,
+            serde_json::from_value(json!({
+                "id":"tools","timestamp":timestamp,"cwd":"/tmp","model":"gpt-4o"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut history: Vec<maestro_ai::Message> = Vec::new();
+        for turn in 0..turns {
+            let id = format!("call-{turn}");
+            let output = format!("result {turn}\n{}", "line of output.\n".repeat(256));
+            for message in [
+                json!({"role":"user","content":"inspect file"}),
+                json!({"role":"assistant","content":[{"type":"toolCall","name":"read","id":id,"arguments":{}}]}),
+                json!({"role":"toolResult","toolCallId":id,"toolName":"read","content":output,"timestamp":turn+1}),
+            ] {
+                writer
+                    .write_entry(
+                        serde_json::from_value(json!({
+                            "type":"message","timestamp":timestamp,"message":message
+                        }))
+                        .unwrap(),
+                    )
+                    .unwrap();
+            }
+            history.extend(serde_json::from_value::<Vec<maestro_ai::Message>>(json!([
+                {"role":"user","content":"inspect file"},
+                {"role":"assistant","content":[{"type":"tool_use","name":"read","id":id,"input":{}}]},
+                {"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":output,"is_error":false}]}
+            ])).unwrap());
+            for entry in runtime_context_entries(&history).unwrap() {
+                writer.write_entry(entry).unwrap();
+            }
+            writer.flush().unwrap();
+        }
+        drop(writer);
+
+        let mut manager = SessionManager::with_sessions_dir("/tmp", dir.path());
+        let started = Instant::now();
+        let selected = manager.find_session("tools").unwrap();
+        let prepared = manager.prepare_session_adoption(&selected.path).unwrap();
+        let restored = black_box(model_history(prepared.session()));
+        // The ordinary messages alone could also reconstruct this history.
+        // Verify that replay actually accepted the last complete snapshot.
+        let checkpoint_len = prepared
+            .session()
+            .selective_summary_context
+            .as_ref()
+            .map(|(messages, _, _)| messages.len());
+        let timestamp = prepared.session().messages.last().unwrap().timestamp();
+        manager.adopt_prepared_session(prepared);
+        let elapsed = started.elapsed();
+        assert_eq!(manager.current_session_id(), Some("tools"));
+        assert_eq!(checkpoint_len, Some(history.len()));
+        assert_eq!(timestamp, turns);
+        assert_eq!(
+            serde_json::to_value(restored).unwrap(),
+            serde_json::to_value(history).unwrap()
+        );
+        eprintln!(
+            "TOOL_RESUME turns={turns} bytes={} ns={}",
+            path.metadata().unwrap().len(),
+            elapsed.as_nanos()
+        );
+    }
+}
