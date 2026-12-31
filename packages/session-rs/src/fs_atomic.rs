@@ -72,16 +72,45 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// anything that derefs to `[u8]`, so both `&str` (via UTF-8 text) and
 /// `Vec<u8>`/`&[u8]` (binary content) callers can use the same helper.
 pub fn write_atomic<C: AsRef<[u8]>>(path: impl AsRef<Path>, contents: C) -> io::Result<()> {
-    write_atomic_impl(path.as_ref(), contents.as_ref(), false)
+    write_atomic_impl(path.as_ref(), contents.as_ref(), false, None)
 }
 
 /// Atomically write sensitive contents, creating the replacement inode with
 /// owner-only permissions even when the process umask is permissive.
 pub fn write_atomic_private<C: AsRef<[u8]>>(path: impl AsRef<Path>, contents: C) -> io::Result<()> {
-    write_atomic_impl(path.as_ref(), contents.as_ref(), true)
+    write_atomic_impl(path.as_ref(), contents.as_ref(), true, None)
 }
 
-fn write_atomic_impl(path: &Path, contents: &[u8], private: bool) -> io::Result<()> {
+/// Files in a private, unpublished directory can share the final directory
+/// sync. Each file is still synced before its atomic rename. Only the return
+/// from `write_batch` establishes durability, and a failed batch must be
+/// discarded by its owner. This does not provide multi-file atomicity.
+pub(crate) struct AtomicBatch<'a>(&'a Path);
+
+pub(crate) fn write_batch(
+    dir: &Path,
+    write: impl FnOnce(&AtomicBatch<'_>) -> io::Result<()>,
+) -> io::Result<()> {
+    write(&AtomicBatch(dir))?;
+    sync_dir(dir)
+}
+
+impl AtomicBatch<'_> {
+    pub(crate) fn write_if_missing(&self, name: &str, contents: &[u8]) -> io::Result<()> {
+        let path = self.0.join(name);
+        if path.exists() {
+            return Ok(());
+        }
+        write_atomic_impl(&path, contents, false, Some(self.0))
+    }
+}
+
+fn write_atomic_impl(
+    path: &Path,
+    contents: &[u8],
+    private: bool,
+    batch_dir: Option<&Path>,
+) -> io::Result<()> {
     // Follow symlinks like `fs::write` did: when the target is a symlink,
     // write through to the referent instead of replacing the link itself
     // with a regular file. Resolved by following `read_link` hops manually
@@ -128,7 +157,15 @@ fn write_atomic_impl(path: &Path, contents: &[u8], private: bool) -> io::Result<
     // see `write_and_rename`.
     let existing_metadata = fs::metadata(path).ok();
 
-    let result = write_and_rename(&temp_path, path, file, contents, existing_metadata, private);
+    let result = write_and_rename(
+        &temp_path,
+        path,
+        file,
+        contents,
+        existing_metadata,
+        private,
+        batch_dir,
+    );
     if result.is_err() {
         let _ = fs::remove_file(&temp_path);
     }
@@ -268,6 +305,7 @@ fn write_and_rename(
     contents: &[u8],
     existing_metadata: Option<fs::Metadata>,
     private: bool,
+    batch_dir: Option<&Path>,
 ) -> io::Result<()> {
     // Preserve the target's existing ownership and permissions (e.g. a
     // user-owned `0600` secrets file during a one-off privileged run) on the
@@ -291,13 +329,15 @@ fn write_and_rename(
 
     fs::rename(temp_path, target)?;
 
-    // Durability guarantee #2 (power loss): fsync the parent directory so
-    // the rename's directory-entry update survives an unclean shutdown.
-    // Propagated (not best-effort) on platforms where directory fsync is
-    // supported: the rename has already published the file by this point,
-    // so a failure here means the advertised power-loss guarantee was not
-    // actually met, and a caller relying on that guarantee needs to know.
-    sync_dir(temp_path.parent().unwrap_or_else(|| Path::new(".")))
+    // Durability guarantee #2: the batch syncs its directory after all
+    // renames. Any other parent (including a symlink's referent) needs its
+    // own sync here, and failures must reach the caller.
+    let parent = temp_path.parent().unwrap_or_else(|| Path::new("."));
+    if batch_dir == Some(parent) {
+        Ok(())
+    } else {
+        sync_dir(parent)
+    }
 }
 
 #[cfg(unix)]
@@ -395,6 +435,24 @@ pub fn rotate_corrupt_aside(path: &Path) -> Option<std::path::PathBuf> {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[cfg(unix)]
+    #[test]
+    fn batch_reports_directory_sync_failure_after_writes_finish() {
+        let root = TempDir::new().unwrap();
+        let dir = root.path().join("blobs");
+        let result = write_batch(&dir, |batch| {
+            batch.write_if_missing("first", b"one")?;
+            batch.write_if_missing("second", b"two")?;
+            // Both renames succeeded, but the directory can no longer be
+            // opened for the final sync. The capture must fail.
+            fs::rename(&dir, root.path().join("moved")).unwrap();
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(fs::read(root.path().join("moved/first")).unwrap(), b"one");
+        assert_eq!(fs::read(root.path().join("moved/second")).unwrap(), b"two");
+    }
 
     #[test]
     fn writes_and_reads_back_str_contents() {

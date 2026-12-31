@@ -417,10 +417,16 @@ fn begin_turn_inner(
     })
 }
 
-/// Keep the file and directory syncs of each atomic write, but let the
-/// filesystem flush several together. All writes finish before tools can
-/// run. Only bounded captures stage bytes here (at most 512 KiB of input).
+/// The pending directory is private until capture succeeds. Sync its blob
+/// entries together after joining all writers and before tools can run.
 fn store_native_preimages(cp_dir: &Path, blobs: HashMap<String, Vec<u8>>) -> io::Result<()> {
+    crate::fs_atomic::write_batch(&cp_dir.join("blobs"), |batch| write_preimages(blobs, batch))
+}
+
+fn write_preimages(
+    blobs: HashMap<String, Vec<u8>>,
+    batch: &crate::fs_atomic::AtomicBatch<'_>,
+) -> io::Result<()> {
     let blobs: Vec<_> = blobs.into_iter().collect();
     // Include the calling thread in the four writers. Small captures
     // stay on the caller, as do chunks for which no thread is available.
@@ -431,7 +437,7 @@ fn store_native_preimages(cp_dir: &Path, blobs: HashMap<String, Vec<u8>>) -> io:
     let write = |chunk: &[(String, Vec<u8>)]| {
         chunk
             .iter()
-            .try_for_each(|(hash, bytes)| write_blob(cp_dir, hash, bytes))
+            .try_for_each(|(hash, bytes)| batch.write_if_missing(hash, bytes))
     };
     std::thread::scope(|scope| {
         let mut workers = Vec::new();
