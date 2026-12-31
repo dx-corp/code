@@ -141,33 +141,14 @@ pub struct WebFetchArgs {
 }
 
 /// Web fetch tool for retrieving and processing web content
-pub struct WebFetchTool {
-    /// HTTP client with redirect handling
-    client: Option<reqwest::Client>,
-    /// Initialization error for the HTTP client
-    init_error: Option<String>,
-}
+pub struct WebFetchTool;
 
 impl WebFetchTool {
-    /// Create a new `WebFetchTool` instance
+    /// Tool registration never needs a network client. The network guard
+    /// constructs one for each validated, pinned destination at execution.
     #[must_use]
-    pub fn new() -> Self {
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(DEFAULT_TIMEOUT_SECS))
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(net_guard::DEFAULT_USER_AGENT)
-            .build();
-
-        match client {
-            Ok(client) => Self {
-                client: Some(client),
-                init_error: None,
-            },
-            Err(err) => Self {
-                client: None,
-                init_error: Some(err.to_string()),
-            },
-        }
+    pub const fn new() -> Self {
+        Self
     }
 
     /// Get the tool definition for registration
@@ -203,10 +184,6 @@ impl WebFetchTool {
             return ToolResult::failure("URL is required");
         }
 
-        if self.client.is_none() {
-            return self.build_init_error(url, start_time);
-        }
-
         // Parse and validate URL
         let parsed_url = match normalize_web_fetch_url(url) {
             Ok(u) => u,
@@ -227,12 +204,7 @@ impl WebFetchTool {
         .await
         {
             Ok(r) => r,
-            Err(e) => {
-                let details = WebFetchDetails::new(&normalized_url)
-                    .with_duration(start_time.elapsed().as_millis() as u64);
-                return ToolResult::failure(format!("Failed to fetch URL: {e}"))
-                    .with_details(details.to_json());
-            }
+            Err(error) => return fetch_failure(error, url, &normalized_url, start_time),
         };
 
         // Check for success status
@@ -363,17 +335,21 @@ impl WebFetchTool {
 
         ToolResult::success(result).with_details(details.to_json())
     }
+}
 
-    fn build_init_error(&self, url: &str, start_time: Instant) -> ToolResult {
-        let details =
-            WebFetchDetails::new(url).with_duration(start_time.elapsed().as_millis() as u64);
-        let error = self
-            .init_error
-            .as_deref()
-            .unwrap_or("HTTP client unavailable");
-        ToolResult::failure(format!("Web fetch unavailable: {error}"))
-            .with_details(details.to_json())
-    }
+fn fetch_failure(
+    error: net_guard::FetchError,
+    url: &str,
+    normalized_url: &str,
+    start_time: Instant,
+) -> ToolResult {
+    let (source, message) = match error {
+        net_guard::FetchError::InitialClient(e) => (url, format!("Web fetch unavailable: {e}")),
+        net_guard::FetchError::Request(e) => (normalized_url, format!("Failed to fetch URL: {e}")),
+    };
+    let details =
+        WebFetchDetails::new(source).with_duration(start_time.elapsed().as_millis() as u64);
+    ToolResult::failure(message).with_details(details.to_json())
 }
 
 impl Default for WebFetchTool {
@@ -775,20 +751,47 @@ mod tests {
         assert!(!result.success);
     }
 
+    #[test]
+    fn unavailable_client_preserves_the_web_fetch_error_and_original_url() {
+        let url = "example.invalid";
+        let normalized = normalize_web_fetch_url(url).unwrap();
+        // An invalid user agent fails client construction without any I/O.
+        let error = net_guard::pinned_client(
+            &normalized,
+            "127.0.0.1:443".parse().unwrap(),
+            std::time::Duration::from_secs(1),
+            "invalid\nheader",
+        )
+        .unwrap_err();
+        let result = fetch_failure(
+            net_guard::FetchError::InitialClient(error.clone()),
+            url,
+            normalized.as_str(),
+            Instant::now(),
+        );
+        assert!(!result.success);
+        assert_eq!(
+            result.error.unwrap(),
+            format!("Web fetch unavailable: {error}")
+        );
+        assert_eq!(result.details.unwrap()["url"], url);
+    }
+
     #[tokio::test]
-    async fn test_execute_without_http_client() {
-        let tool = WebFetchTool {
-            client: None,
-            init_error: Some("init failed".to_string()),
-        };
-        let result = tool
+    async fn registration_needs_no_client_and_execution_still_rejects_loopback() {
+        const TOOL: WebFetchTool = WebFetchTool::new();
+        let result = TOOL
             .execute(WebFetchArgs {
-                url: "https://example.com".to_string(),
+                url: "http://127.0.0.1".into(),
                 prompt: None,
             })
             .await;
         assert!(!result.success);
-        assert!(result.error.unwrap().contains("Web fetch unavailable"));
+        assert_eq!(
+            result.error.unwrap(),
+            "Failed to fetch URL: blocked network target: 127.0.0.1"
+        );
+        assert_eq!(result.details.unwrap()["url"], "http://127.0.0.1/");
     }
 
     // ─────────────────────────────────────────────────────────────────────────

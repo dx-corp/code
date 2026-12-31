@@ -123,6 +123,22 @@ pub(crate) fn pinned_client(
         .map_err(|err| err.to_string())
 }
 
+/// Preserve the web tool's initialization error without building a second,
+/// unpinned client just to check whether construction succeeds.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum FetchError {
+    #[error("{0}")]
+    InitialClient(String),
+    #[error("{0}")]
+    Request(String),
+}
+
+impl From<String> for FetchError {
+    fn from(message: String) -> Self {
+        Self::Request(message)
+    }
+}
+
 /// Fetch `initial_url`, validating and pinning the resolved address at every
 /// hop. Never delegates redirect-following to reqwest, so a redirect to a
 /// blocked address (e.g. cloud metadata) is rejected before it is connected
@@ -131,12 +147,19 @@ pub(crate) async fn fetch_with_validated_redirects(
     initial_url: reqwest::Url,
     timeout: Duration,
     user_agent: &str,
-) -> Result<reqwest::Response, String> {
+) -> Result<reqwest::Response, FetchError> {
     let mut current_url = initial_url;
 
     for redirect_count in 0..=MAX_REDIRECTS {
         let resolved_addr = resolve_public_endpoint(&current_url).await?;
-        let response = pinned_client(&current_url, resolved_addr, timeout, user_agent)?
+        let response = pinned_client(&current_url, resolved_addr, timeout, user_agent)
+            .map_err(|error| {
+                if redirect_count == 0 {
+                    FetchError::InitialClient(error)
+                } else {
+                    FetchError::Request(error)
+                }
+            })?
             .get(current_url.clone())
             .send()
             .await
@@ -147,7 +170,7 @@ pub(crate) async fn fetch_with_validated_redirects(
         }
 
         if redirect_count == MAX_REDIRECTS {
-            return Err(format!("too many redirects (max {MAX_REDIRECTS})"));
+            return Err(format!("too many redirects (max {MAX_REDIRECTS})").into());
         }
 
         let location = response
