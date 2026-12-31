@@ -445,7 +445,7 @@ impl NativeAgentRunner {
         request_messages: &[Message],
         include_tools: bool,
     ) -> Result<RequestConfig> {
-        self.build_config_with_usage(request_messages, include_tools)
+        self.build_config_with_usage(request_messages, include_tools, None)
             .await
             .map(|(config, _)| config)
     }
@@ -454,6 +454,7 @@ impl NativeAgentRunner {
         &mut self,
         request_messages: &[Message],
         include_tools: bool,
+        misses: Option<&mut PatternMisses>,
     ) -> Result<(RequestConfig, crate::agent::RequestContextUsage)> {
         if let Some(state) = self.process_budget.as_ref() {
             if !include_tools {
@@ -571,7 +572,7 @@ impl NativeAgentRunner {
         } else {
             tools
         };
-        let tools = vault_provider_tools(&tools, &self.credential_vault)?;
+        let tools = provider_payload::vault_tools(&tools, &self.credential_vault, misses)?;
         self.tool_executor.set_subagent_parent_model(
             self.config.model.clone(),
             crate::agent::model_dynamics::thinking_level(

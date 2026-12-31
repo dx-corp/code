@@ -57,6 +57,9 @@ use std::fmt::Write;
 use std::sync::{Arc, LazyLock, Mutex};
 use zeroize::{Zeroize, Zeroizing};
 
+mod pattern_misses;
+pub(crate) use pattern_misses::PatternMisses;
+
 /// Credential types that can be stored
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CredentialType {
@@ -901,11 +904,19 @@ impl CredentialVault {
 
     /// Vault credentials in a plain text value.
     pub fn vault_in_text(&self, value: &str) -> String {
+        self.vault_provider_text(value, None)
+    }
+
+    pub(crate) fn vault_provider_text(
+        &self,
+        value: &str,
+        misses: Option<&mut PatternMisses>,
+    ) -> String {
         let mut state = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        vault_credentials_in_string(&mut state.store, value)
+        vault_scanned_text(&mut state.store, value, misses)
     }
 
     /// Vault credentials only when the execution still belongs to this session.
@@ -1405,18 +1416,33 @@ impl CredentialStore {
 }
 
 fn vault_credentials_in_string(store: &mut CredentialStore, input: &str) -> String {
+    vault_scanned_text(store, input, None)
+}
+
+fn vault_scanned_text(
+    store: &mut CredentialStore,
+    input: &str,
+    misses: Option<&mut PatternMisses>,
+) -> String {
     // Protect full pattern matches while replacing already-known values. This
     // keeps a known value such as `word` from corrupting the `password` label
     // before the original segment is scanned for a newly discovered secret.
-    let protected_ranges = CREDENTIAL_PATTERNS
-        .iter()
-        .flat_map(|pattern| {
-            pattern
-                .regex
-                .find_iter(input)
-                .map(|matched| (matched.start(), matched.end()))
-        })
-        .collect::<Vec<_>>();
+    // Only the immutable pattern set can be memoized. Config or later
+    // results may have introduced a known value in the very same text.
+    let reused = misses.as_ref().is_some_and(|cache| cache.contains(input));
+    let protected_ranges = if reused {
+        Vec::new()
+    } else {
+        CREDENTIAL_PATTERNS
+            .iter()
+            .flat_map(|pattern| {
+                pattern
+                    .regex
+                    .find_iter(input)
+                    .map(|matched| (matched.start(), matched.end()))
+            })
+            .collect::<Vec<_>>()
+    };
     let mut output = store.vault_known_values(input, &protected_ranges);
 
     // The range pass already tried every pattern. Only reuse that negative
@@ -1424,6 +1450,9 @@ fn vault_credentials_in_string(store: &mut CredentialStore, input: &str) -> Stri
     // known values can change the text and references are masked before
     // matching (and may need canonicalization).
     if protected_ranges.is_empty() && output == input && !CredentialStore::has_references(input) {
+        if let Some(cache) = misses.filter(|_| !reused) {
+            cache.remember(input);
+        }
         return output;
     }
 
