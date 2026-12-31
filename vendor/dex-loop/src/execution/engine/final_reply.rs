@@ -274,14 +274,23 @@ where
         if events.is_empty() {
             return Ok(());
         }
-        let cursors = if ctx.thread().context_profile()
-            == crate::ThreadContextProfile::SharedWorkspace
+        // formal: begin dex_message_redirect/MessageRedirect.Publish
+        // A person's message can join the running turn of a shared or a
+        // private thread. An answer written before one arrived must not be
+        // published as if it covered it: the log refuses the `Final` when a
+        // steer landed after the last one this engine read, and the turn is
+        // picked up again with that message in its input.
+        let steerable = matches!(
+            ctx.thread().context_profile(),
+            crate::ThreadContextProfile::SharedWorkspace | crate::ThreadContextProfile::Workspace
+        );
+        let cursors = if steerable
             && events
                 .iter()
                 .any(|event| matches!(event, Event::Final { .. }))
         {
             if ctx.has_queued_steers() {
-                return Err(Fenced::new("shared guidance arrived before publication"));
+                return Err(Fenced::new("guidance arrived before publication"));
             }
             self.log
                 .append_shared_reply(&events, ctx.control_cursor())
@@ -289,6 +298,7 @@ where
         } else {
             self.log.append(&events).await?
         };
+        // formal: end dex_message_redirect/MessageRedirect.Publish
         if cursors.len() != events.len() {
             return Err(Fenced::new(format!(
                 "log returned {} cursors for {} events",

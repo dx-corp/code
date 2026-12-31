@@ -36,7 +36,10 @@ pub trait Log: Send + Sync {
     /// buffered by `append_text` is written first.
     fn append(&self, events: &[Event]) -> impl Future<Output = Result<Vec<Cursor>, Fenced>> + Send;
 
-    /// Publish a shared reply only while the author's view of steering is current.
+    /// Publish a reply only while the engine's view of steering is current:
+    /// refuse it when a steer for this turn landed after `_control_through`.
+    /// Used for every thread whose running turn can take a person's message
+    /// (shared and private workspace threads).
     fn append_shared_reply(
         &self,
         events: &[Event],

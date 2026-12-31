@@ -49,6 +49,9 @@ mod prefetch;
 #[path = "prefetch_authority.rs"]
 mod prefetch_authority;
 
+#[path = "private_redirect.rs"]
+mod private_redirect;
+
 #[path = "prod_replays.rs"]
 mod prod_replays;
 
