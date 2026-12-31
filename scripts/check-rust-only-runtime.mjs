@@ -9,14 +9,9 @@ const SCAN_ROOTS = ["."];
 const TYPESCRIPT_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
 const SOURCE_EXTENSIONS = new Set([...TYPESCRIPT_EXTENSIONS, ".js", ".jsx", ".mjs", ".cjs"]);
 const SKIP_SEGMENTS = new Set(["dist", "node_modules", "target", "coverage", ".git"]);
-// #9990 vendored the ZCode desktop client under desktop/. It is a TypeScript
-// Electron app with its own upstream, not Maestro agent-runtime source, so the
-// runtime guard does not read it. Its Agent constructions are undici connection
-// dispatchers and its agent factory calls write agent config files; neither is
-// a TypeScript agent runtime. Anything promoted out of desktop/ into Maestro
-// source is scanned again by this guard. dex-for-mac/ is the Electron menu bar
-// app that moved out of desktop/; it holds no agent runtime either.
-const VENDORED_ROOTS = new Set(["desktop", "dex-for-mac"]);
+// dex-for-mac/ is the Electron menu bar app. It is not agent-runtime source and
+// holds no agent runtime. Anything promoted out of it is scanned again here.
+const VENDORED_ROOTS = new Set(["dex-for-mac"]);
 
 const CONTENT_RULES = [
 	["Agent construction", /\bnew\s+Agent\s*\(/g],

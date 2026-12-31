@@ -269,6 +269,24 @@ fn bounded_replay_requires_snapshot_and_preserves_approval_projection() {
         "approval-1"
     );
     assert!(turn.data.lock().unwrap().replay_bytes <= MAX_REPLAY_BYTES);
+    let end = snapshot["sequence"].as_u64().unwrap();
+    let cursor = end - MAX_REPLAY_EVENTS as u64;
+    let window = turn.snapshot(&runtime.epoch, cursor, vec![]);
+    assert_eq!(window["resetRequired"], false);
+    assert_eq!(
+        window["events"].as_array().unwrap().len(),
+        MAX_REPLAY_EVENTS
+    );
+    for (offset, item) in window["events"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(item["sequence"], cursor + offset as u64 + 1);
+        assert_eq!(item["event"]["status"], format!("event-{}", offset + 5));
+    }
+    let tail = turn.snapshot(&runtime.epoch, end - 1, vec![]);
+    assert_eq!(
+        tail["events"],
+        serde_json::json!([window["events"][MAX_REPLAY_EVENTS - 1]])
+    );
+    assert_eq!(tail, turn.snapshot(&runtime.epoch, end - 1, vec![]));
 }
 
 #[test]
@@ -564,4 +582,58 @@ async fn native_attachment_bytes_use_files_and_never_duplicate_into_prompt_text(
         tokio::fs::read(&prepared.paths[0]).await.unwrap(),
         b"original attachment bytes"
     );
+}
+
+#[test]
+fn projection_replacement_and_eviction_use_exact_encoded_bytes() {
+    use serde_json::json;
+    let runtime = NativeTurnRuntime::default();
+    let turn = accept(&runtime, "turn-1", "one").turn;
+    let status = json!({"type":"status","status":"ready"});
+    let mut tool = json!({"type":"tool_execution_end","toolCallId":"a","result":"\n\"é"});
+    let padding = MAX_PROJECTION_BYTES - status.to_string().len() - tool.to_string().len();
+    tool["result"] = json!(format!("\n\"é{}", "x".repeat(padding)));
+    turn.publish(status.clone());
+    turn.publish(tool.clone());
+    // Replacing status moves it to the end without double-charging its bytes.
+    turn.publish(status.clone());
+    let full = turn.snapshot(&runtime.epoch, 2, vec![]);
+    assert_eq!(full["projectionTruncated"], false);
+    assert_eq!(full["projectionEvents"], json!([tool, status]));
+    assert_eq!(full["events"], json!([{"sequence":3,"event":status}]));
+    // The oversized tool cleared replay. Only the immediately preceding cursor is valid.
+    for cursor in [1, 4, u64::MAX] {
+        let snapshot = turn.snapshot(&runtime.epoch, cursor, vec![]);
+        assert_eq!(snapshot["resetRequired"], true);
+        assert_eq!(snapshot["events"], json!([]));
+    }
+    let larger = json!({"type":"status","status":"ready!"});
+    turn.publish(larger.clone());
+    let evicted = turn.snapshot(&runtime.epoch, 4, vec![]);
+    assert_eq!(evicted["projectionTruncated"], true);
+    assert_eq!(evicted["projectionEvents"], json!([larger]));
+    assert_eq!(evicted["events"], json!([]));
+}
+
+#[test]
+fn approval_budget_and_resolution_are_independent_of_replay() {
+    use serde_json::json;
+    let runtime = NativeTurnRuntime::default();
+    let turn = accept(&runtime, "turn-1", "one").turn;
+    let mut first = json!({"type":"action_approval_required","request":{"id":"a","text":""}});
+    first["request"]["text"] =
+        json!("x".repeat(MAX_APPROVAL_PROJECTION_BYTES - first.to_string().len()));
+    let second = json!({"type":"action_approval_required","request":{"id":"b"}});
+    turn.publish(first.clone());
+    turn.publish(second.clone());
+    let full = turn.snapshot(&runtime.epoch, 0, vec![]);
+    assert_eq!(full["resetRequired"], true);
+    assert_eq!(full["pendingApprovals"], json!([first]));
+    assert_eq!(full["projectionTruncated"], true);
+    turn.publish(json!({"type":"action_approval_resolved","requestId":"a"}));
+    turn.publish(second.clone());
+    let resolved = turn.snapshot(&runtime.epoch, 2, vec![]);
+    assert_eq!(resolved["pendingApprovals"], json!([second]));
+    assert_eq!(resolved["projectionEvents"], json!([second]));
+    assert_eq!(resolved["events"][1], json!({"sequence":4,"event":second}));
 }

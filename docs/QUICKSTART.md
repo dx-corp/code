@@ -4,8 +4,7 @@ The CLI and agent runtime are Rust. From Mono, start in `products/maestro`;
 use the repository
 [pinned toolchain](../../../mise.toml). Agents run Rust builds on the
 [approved build host](../../../docs/development.md#rust-builds-for-agents),
-including the Cargo command inside `npm run build`. The
-[desktop client](../desktop/README.md) has separate setup instructions.
+including the Cargo command inside `npm run build`.
 
 ```sh
 npm ci

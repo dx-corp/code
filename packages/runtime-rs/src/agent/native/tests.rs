@@ -87,6 +87,7 @@ pub(super) struct RuntimeTestHost {
     eval_hook_outputs: Arc<Mutex<Vec<String>>>,
     checkpoint_barrier: Option<Arc<(tokio::sync::Notify, tokio::sync::Notify, AtomicBool)>>,
     completed_tool_executions: Arc<AtomicUsize>,
+    pub(super) tool_completion_times: Option<Arc<Mutex<Vec<Instant>>>>,
     read_only_waves: Arc<Mutex<Vec<Vec<String>>>>,
     tool_operation_records: Option<Arc<Mutex<Vec<maestro_runtime_contracts::ToolOperationRecord>>>>,
     replay_safe_tools: HashSet<String>,
@@ -150,6 +151,7 @@ impl RuntimeTestHost {
             eval_hook_outputs: Arc::new(Mutex::new(Vec::new())),
             checkpoint_barrier: None,
             completed_tool_executions: Arc::new(AtomicUsize::new(0)),
+            tool_completion_times: None,
             read_only_waves: Arc::new(Mutex::new(Vec::new())),
             tool_operation_records: None,
             replay_safe_tools: HashSet::new(),
@@ -2770,13 +2772,12 @@ async fn repeating_model_text_is_steered_once_and_then_aborts_the_turn() {
     );
 }
 
-/// One assistant response that asks to `read` a path unique to `index`.
-///
-/// Unique paths matter: the doom-loop detector in `crate::agent::safety`
-/// blocks three *identical* consecutive calls, so a scripted loop that
-/// repeated one path would be stopped by that detector instead of by the
-/// step budget under test.
+/// Distinct paths keep the identical-call guard from ending step-budget tests.
 fn chat_sse_indexed_tool_response(index: usize) -> String {
+    chat_sse_tool_response(index, "read", json!({"path": format!("loop-{index}.md")}))
+}
+
+pub(super) fn chat_sse_tool_response(index: usize, name: &str, args: Value) -> String {
     let start = serde_json::json!({
         "id": format!("loop-{index}"), "object": "chat.completion.chunk", "created": 0,
         "model": "gpt-4o", "choices": [{"index": 0,
@@ -2786,15 +2787,14 @@ fn chat_sse_indexed_tool_response(index: usize) -> String {
         "id": format!("loop-{index}"), "object": "chat.completion.chunk", "created": 0,
         "model": "gpt-4o", "choices": [{"index": 0,
             "delta": {"tool_calls": [{"index": 0, "id": format!("call-loop-{index}"),
-                "type": "function", "function": {"name": "read",
-                    "arguments": format!("{{\"path\":\"loop-{index}.md\"}}")}}]},
+                "type": "function", "function": {"name": name,
+                    "arguments": args.to_string()}}]},
             "finish_reason": "tool_calls"}]
     });
     format!("data: {start}\n\ndata: {tool}\n\ndata: [DONE]\n\n")
 }
 
-/// A provider that never stops asking for tools, and counts how many
-/// requests the runner made before it gave up.
+/// Count requests until the runner stops the scripted tool loop.
 async fn scripted_tool_loop_provider() -> (String, Arc<AtomicUsize>) {
     scripted_tool_loop_provider_with_repetition(false).await
 }

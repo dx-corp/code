@@ -1287,6 +1287,16 @@ impl CredentialStore {
     }
 
     fn vault_known_values(&self, input: &str, protected_ranges: &[(usize, usize)]) -> String {
+        // Nothing can be replaced unless a stored value occurs literally.
+        // Keep the existing overlap and reference checks for every possible hit.
+        if !self
+            .credentials
+            .values()
+            .any(|credential| input.contains(credential.value.as_str()))
+        {
+            return input.to_owned();
+        }
+
         let mut replacements = self
             .credentials
             .iter()
@@ -1408,6 +1418,14 @@ fn vault_credentials_in_string(store: &mut CredentialStore, input: &str) -> Stri
         })
         .collect::<Vec<_>>();
     let mut output = store.vault_known_values(input, &protected_ranges);
+
+    // The range pass already tried every pattern. Only reuse that negative
+    // result when the replacement pass would see exactly the same bytes:
+    // known values can change the text and references are masked before
+    // matching (and may need canonicalization).
+    if protected_ranges.is_empty() && output == input && !CredentialStore::has_references(input) {
+        return output;
+    }
 
     let ordered_patterns = CREDENTIAL_PATTERNS
         .iter()
