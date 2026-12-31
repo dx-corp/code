@@ -608,6 +608,7 @@ where
                     result = tokio::time::timeout(remaining_wall, self.model.needs_compaction(&model_ctx, &tools)) => result.unwrap_or(None),
                 }
             };
+            let before_poll = ctx.control_cursor();
             self.read_control(ctx).await?;
             if ctx.interrupt_requested() || cancel.is_cancelled() {
                 return self.interrupt(ctx, &prefetch).await;
@@ -615,9 +616,8 @@ where
             if self.exhausted_budget(ctx, started.elapsed()).is_some() {
                 continue;
             }
-            // A request can shrink while the rough history grows (for example,
-            // retiring a historical attachment). Snapshot both the admitted
-            // control view and advisory budget for a comparable before/after read.
+            // Compare full requests with the same admitted controls and
+            // advisory budget even when rough history grows.
             let comparison_context = ctx.clone();
             let comparison_budget =
                 self.budget
@@ -660,6 +660,7 @@ where
             } else {
                 None
             };
+            let fits = pressure == Some(false) && self.compactor.uses_model_budget();
             let planning = async {
                 if recovery_error.is_some() {
                     if before_size.is_some() {
@@ -679,7 +680,7 @@ where
                         plan.declined = false;
                     }
                     plan
-                } else if pressure == Some(false) && self.compactor.uses_model_budget() {
+                } else if fits {
                     crate::CompactionPlan::default()
                 } else {
                     self.compactor.plan(ctx).await
@@ -737,9 +738,11 @@ where
                     self.emit(ctx, events).await?;
                 }
             }
-            // Summarization is an inference call charged to this same turn.
-            // Control changes during it must also win before an ordinary call.
-            self.read_control(ctx).await?;
+            // A fitting request has no planning I/O. Poll again only after
+            // actual planning or a possibly incomplete page of controls.
+            if !fits || comparison_context.control_cursor() != before_poll {
+                self.read_control(ctx).await?;
+            }
             if ctx.interrupt_requested() || cancel.is_cancelled() {
                 return self.interrupt(ctx, &prefetch).await;
             }

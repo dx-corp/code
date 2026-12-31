@@ -131,3 +131,135 @@ mod argument_schema_cache_tests {
         );
     }
 }
+
+mod tool_continuation {
+    use crate::test_support::{
+        FakeEffects, FakeLog, FakeModel, FakeSummarizer, FakeTools, alice, approval, call, call_id,
+        output_for, strings, text, write_tool,
+    };
+    use crate::{
+        Budget, CancellationToken, Context, Cursor, Engine, Event, Exit, Fenced, Lexicon, Log,
+        Message, Model, ModelChunk, ModelError, Threshold, ToolSpec,
+    };
+    use futures_util::Stream;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct PagedLog {
+        log: FakeLog,
+        reads_after_tool: Arc<AtomicUsize>,
+    }
+
+    impl Log for PagedLog {
+        async fn append(&self, events: &[Event]) -> Result<Vec<Cursor>, Fenced> {
+            self.log.append(events).await
+        }
+
+        async fn append_text(&self, text: String) -> Result<(), Fenced> {
+            self.log.append_text(text).await
+        }
+
+        async fn control_since(&self, after: Cursor) -> Result<Vec<(Cursor, Event)>, Fenced> {
+            if matches!(self.log.events().last(), Some(Event::ToolFinished { .. })) {
+                self.reads_after_tool.fetch_add(1, Ordering::Relaxed);
+            }
+            let mut page = self.log.control_since(after).await?;
+            page.truncate(1);
+            Ok(page)
+        }
+    }
+
+    struct Fits {
+        model: FakeModel,
+        stop: Option<FakeLog>,
+    }
+
+    impl Model for Fits {
+        async fn needs_compaction(&self, ctx: &Context, _: &[&ToolSpec]) -> Option<bool> {
+            if let Some(log) = &self.stop
+                && matches!(
+                    ctx.history().last().map(|e| &e.message),
+                    Some(Message::Tool { .. })
+                )
+            {
+                log.host_append(Event::Steer {
+                    principal: alice(),
+                    text: "Wait".into(),
+                });
+                log.host_append(Event::Interrupt {
+                    principal: alice(),
+                    turn: None,
+                });
+            }
+            Some(false)
+        }
+
+        fn stream<'a>(
+            &'a self,
+            ctx: &'a Context,
+            tools: &'a [&'a ToolSpec],
+        ) -> impl Stream<Item = Result<ModelChunk, ModelError>> + Send + 'a {
+            self.model.stream(ctx, tools)
+        }
+    }
+
+    #[tokio::test]
+    async fn fitting_request_polls_once_after_sizing_but_keeps_the_next_control_page() {
+        for stop in [false, true] {
+            let log = FakeLog::default();
+            let mut ctx = log.start_turn("t", "Update the record");
+            let reads = Arc::new(AtomicUsize::new(0));
+            let model = FakeModel::new(vec![
+                vec![call("update", serde_json::json!({"key": "a"}))],
+                vec![text("Updated")],
+            ]);
+            let tools = FakeTools::new(vec![write_tool("update")]).verdict("update", approval("a"));
+            let effects = FakeEffects::default();
+            let engine = Engine::new(
+                PagedLog {
+                    log: log.clone(),
+                    reads_after_tool: reads.clone(),
+                },
+                Fits {
+                    model: model.clone(),
+                    stop: stop.then(|| log.clone()),
+                },
+                tools.clone(),
+                effects.clone(),
+                Lexicon::default(),
+                Budget::default(),
+            )
+            .with_compactor(Threshold::for_model_budget(48 * 1024, FakeSummarizer));
+
+            let exit = engine
+                .run(&mut ctx, &CancellationToken::new())
+                .await
+                .unwrap();
+            let id = call_id("t", 1, 0);
+            assert_eq!(tools.run_ids(), ["t-1-0"]);
+            assert!(log.shapes_after(3).starts_with(&strings(&[
+                "auto_approved:t-1-0",
+                "started:t-1-0",
+                "finished:t-1-0:ok",
+            ])));
+            assert_eq!(effects.recorded(&id), Some(Some(output_for(&id))));
+            assert_eq!(ctx, log.rehydrate());
+            if stop {
+                assert_eq!(exit, Exit::Interrupted);
+                assert_eq!(model.calls(), 1);
+            } else {
+                assert_eq!(exit, Exit::Done);
+                assert_eq!(
+                    reads.load(Ordering::Relaxed),
+                    2,
+                    "one poll before sizing and one after"
+                );
+                assert_eq!(model.calls(), 2);
+                assert!(
+                    matches!(model.seen()[1].last(), Some(Message::Tool { call, output, .. })
+                    if call == &id && output == &output_for(&id).output)
+                );
+            }
+        }
+    }
+}
