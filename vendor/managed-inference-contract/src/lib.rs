@@ -32,9 +32,39 @@ pub struct ManagedInferenceProviderBinding {
     pub team_id: String,
 }
 
+/// Distinct signed coordinates keep managed enterprise traffic out of the
+/// prepaid balance, including on a mixed-version rollout.
+pub const ENTERPRISE_ENVIRONMENT: &str = "enterprise";
+pub const ENTERPRISE_AUTO: &str = "deixic-enterprise-auto";
+pub const ENTERPRISE_PINNED: &str = "deixic-enterprise-pinned";
+
+/// Only reviewed standard text routes are eligible for the signed v1 schedule.
+/// The Gateway quote tests compare this allowlist to the published card.
+pub fn enterprise_model(provider: &str, model: &str) -> bool {
+    matches!(
+        (provider, model),
+        ("openai", "gpt-5.4" | "gpt-5.4-mini")
+            | ("google", "gemini-3.8-flash")
+            | (
+                "fireworks",
+                "accounts/fireworks/models/glm-5p3"
+                    | "accounts/fireworks/models/glm-5p3-flash"
+                    | "accounts/fireworks/models/deepseek-v4p1-flash-1214"
+            )
+    )
+}
+
 impl ManagedInferenceProviderBinding {
     /// Whether these exact coordinates select a reviewed prepaid route.
     pub fn is_prepaid(&self) -> bool {
+        if self.provider_environment == ENTERPRISE_ENVIRONMENT {
+            return self.team_id.is_empty()
+                && matches!(
+                    self.credential_name.as_str(),
+                    ENTERPRISE_AUTO | ENTERPRISE_PINNED
+                )
+                && enterprise_model(&self.provider, &self.model);
+        }
         prepaid_model_credential_name(&self.provider, &self.model)
             == Some(self.credential_name.as_str())
             && self.provider_environment == DEFAULT_MANAGED_ENVIRONMENT
@@ -980,6 +1010,26 @@ mod tests {
         );
         assert!(prepaid_model_credential_name("fireworks", "gemini-3.8-flash").is_none());
         assert!(prepaid_model_credential_name("google", "unknown").is_none());
+    }
+
+    #[test]
+    fn enterprise_dispatch_requires_reviewed_alias_and_environment() {
+        for name in [ENTERPRISE_AUTO, ENTERPRISE_PINNED] {
+            let mut b = ManagedInferenceProviderBinding {
+                provider: "openai".into(),
+                model: "gpt-5.4-mini".into(),
+                provider_environment: ENTERPRISE_ENVIRONMENT.into(),
+                credential_name: name.into(),
+                team_id: String::new(),
+            };
+            assert!(b.is_prepaid());
+            assert_eq!(
+                b.dispatch_route().unwrap().output_token_budget.value,
+                Some(32768)
+            );
+            b.provider_environment = DEFAULT_MANAGED_ENVIRONMENT.into();
+            assert!(!b.is_prepaid());
+        }
     }
 
     #[test]
