@@ -208,6 +208,9 @@ pub struct Reflection {
     /// The reply's statements, verbatim, that the records contradicted, for
     /// [`FinalCheck::salvage_reflected`] to correct or remove.
     pub disputed: Vec<String>,
+    /// The reply's statements, verbatim, that nothing read confirms, for
+    /// [`FinalCheck::salvage_reflected`] to keep and mark.
+    pub unsure: Vec<String>,
     /// A substantive disagreement can use the remaining repair allowance
     /// if the check cannot keep any of the reply.
     pub retry_if_unsalvageable: bool,
