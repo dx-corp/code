@@ -602,3 +602,152 @@ async fn stop_during_governed_http_observation_retains_terminal_saved_changes() 
         "saved after Stop"
     );
 }
+
+#[tokio::test]
+#[ignore = "manual loopback latency measurement"]
+async fn native_turn_delivery_latency() {
+    use crate::chat_output::send_chat_event;
+    use serde_json::json;
+
+    async fn exchange(request: reqwest::RequestBuilder) -> Value {
+        request
+            .header("x-maestro-api-key", "api-key")
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+
+    for tools in [0u64, 48, 192] {
+        for stop in [false, true] {
+            let session = crate::tests::test_session_record("session-1");
+            let created = session.created_at.clone();
+            let state = crate::tests::test_app_state_with_sessions(HashMap::from([(
+                session.id.clone(),
+                session,
+            )]));
+            let auth = AuthContext {
+                unrestricted: true,
+                source: AuthSource::StaticGatewayKey,
+                ..Default::default()
+            };
+            let binding = binding_for(&state, &auth, "session-1", &created)
+                .await
+                .unwrap();
+            // Hold the execution lane so the sole writer is the synthetic actor below.
+            state
+                .native_turns
+                .entries
+                .lock()
+                .unwrap()
+                .lanes
+                .insert(binding.lane());
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/api/native/turns", listener.local_addr().unwrap());
+            let turns = state.native_turns.clone();
+            let server = tokio::spawn(async move {
+                loop {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    crate::handle_connection(socket, state.clone())
+                        .await
+                        .unwrap();
+                }
+            });
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(10))
+                .build()
+                .unwrap();
+            let read = |after| {
+                client.get(format!(
+                    "{url}/test?sessionId=session-1&sessionCreatedAt={created}&after={after}"
+                ))
+            };
+            let submit = client.post(&url).json(&json!({
+                "sessionId":"session-1","sessionCreatedAt":created,"turnId":"test",
+                "request":{"model":"openai/fixture","messages":[{"role":"user","content":"inspect"}]}
+            }));
+            let start = Instant::now();
+            assert_eq!(exchange(submit).await["state"], "queued");
+            let mut writer = NativeTurnOutput(turns.next(&binding.lane()).unwrap());
+            for i in 0..tools {
+                let event = json!({
+                    "type":"tool_execution_end", "toolCallId":format!("call-{i}"),
+                    "result":{"content":"x".repeat(2048)}
+                });
+                send_chat_event(&mut writer, &event).await.unwrap();
+            }
+            send_chat_event(
+                &mut writer,
+                &json!({"type":"action_approval_required","request":{"id":"approval"}}),
+            )
+            .await
+            .unwrap();
+            let initial = exchange(read(0)).await;
+            assert_eq!(initial["resetRequired"], tools == 192);
+            let mut cursor = tools + 1;
+            assert_eq!(initial["sequence"], cursor);
+            let mut reads = vec![];
+            for i in 1..=96 {
+                let update = json!({
+                    "type":"message_update", "message":{"role":"assistant","content":"m".repeat(32*i)}
+                });
+                send_chat_event(&mut writer, &update).await.unwrap();
+                if i % 16 == 0 {
+                    let sent = Instant::now();
+                    let page = exchange(read(cursor)).await;
+                    reads.push(sent.elapsed().as_micros());
+                    assert_eq!(page["resetRequired"], false);
+                    assert_eq!(page["pendingApprovals"][0]["request"]["id"], "approval");
+                    assert_eq!(
+                        page["projectionEvents"].as_array().unwrap().len() as u64,
+                        tools + 2
+                    );
+                    assert_eq!(page["events"].as_array().unwrap().len(), 16);
+                    assert_eq!(page["events"][0]["sequence"], cursor + 1);
+                    cursor += 16;
+                    assert_eq!(page["sequence"], cursor);
+                }
+            }
+            let idle = Instant::now();
+            let caught_up = exchange(read(cursor)).await;
+            let finish = Instant::now();
+            assert_eq!(caught_up["events"], json!([]));
+            assert_eq!(caught_up["sequence"], cursor);
+            if stop {
+                let ack = exchange(client.post(format!("{url}/test/control")).json(&json!({
+                    "sessionId":"session-1","sessionCreatedAt":created,"generation":initial["generation"],"operation":"stop"
+                }))).await;
+                assert_eq!(ack["state"], "stopping");
+                assert!(writer.0.cancel.is_cancelled());
+            }
+            send_chat_event(&mut writer, &json!({"type":"done"}))
+                .await
+                .unwrap();
+            let terminal = exchange(read(cursor)).await;
+            let end = Instant::now();
+            assert_eq!(
+                terminal["state"],
+                if stop { "cancelled" } else { "completed" }
+            );
+            assert_eq!(terminal["pendingApprovals"], json!([]));
+            assert_eq!(
+                terminal["events"],
+                json!([{"sequence":cursor+1,"event":{"type":"done"}}])
+            );
+            reads.sort_unstable();
+            eprintln!(
+                "tools={tools} stop={stop} total_us={} read_us={} idle_us={} terminal_us={}",
+                (end - start).as_micros(),
+                (reads[2] + reads[3]) / 2,
+                (finish - idle).as_micros(),
+                (end - finish).as_micros()
+            );
+            server.abort();
+        }
+    }
+}

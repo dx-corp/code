@@ -1,4 +1,4 @@
-//! Exact identity compatibility and repeatable preparation microbenchmarks.
+//! Exact identity compatibility and repeatable request latency measurements.
 use super::*;
 
 fn legacy_id(kind: &str, model: &str, messages: &[Message], tail: Option<&str>) -> String {
@@ -146,4 +146,130 @@ fn request_preparation_microbench() {
             serde_json::json!({"messages":count,"serialized_history_bytes":serde_json::to_vec(&messages).unwrap().len(),"legacy_identity_ns":median(old_id),"borrowed_identity_ns":median(new_id),"double_accounting_ns":median(old_count),"single_accounting_ns":median(new_count)})
         );
     }
+}
+
+/// Time a native prompt against a loopback provider, including final answers.
+/// Keep per-round gaps to catch work deferred to later calls.
+/// Run with --profile fast-validation --lib native_tool_round_latency -- --ignored --nocapture
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "explicit performance measurement; no timing assertion"]
+async fn native_tool_round_latency() {
+    use super::tests::{
+        RuntimeTestHost, chat_sse_response, chat_sse_tool_response,
+        new_runtime_test_agent_with_host, read_scripted_provider_request,
+    };
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpListener;
+
+    // Keep ordinary rate limits active even with an instant provider.
+    const ROUNDS: usize = 20;
+    let workspace = tempfile::tempdir().unwrap();
+    for index in (0..ROUNDS).step_by(4) {
+        std::fs::write(
+            workspace.path().join(format!("loop-{index}.md")),
+            format!(
+                "fixture-{index}:\n{}",
+                "pub fn example() -> usize { 42 }\n".repeat(400)
+            ),
+        )
+        .unwrap();
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let mut received = Vec::new();
+        for index in 0..=ROUNDS {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request = read_scripted_provider_request(&mut stream).await;
+            if index > 0 {
+                received.push(Instant::now());
+            }
+            let messages = request["messages"].as_array().unwrap();
+            let results: Vec<_> = messages.iter().filter(|m| m["role"] == "tool").collect();
+            assert_eq!(results.len(), index);
+            if let Some(last) = results.last() {
+                let prior = index - 1;
+                assert_eq!(last["tool_call_id"], format!("call-loop-{prior}"));
+                let expected = match prior % 4 {
+                    0 => format!("fixture-{prior}:"),
+                    3 => format!("check-{prior}"),
+                    _ => "fixture tool result".to_owned(),
+                };
+                assert!(last["content"].to_string().contains(&expected));
+            }
+            let body = if index == ROUNDS {
+                chat_sse_response("final", "Finished reading.", false)
+            } else {
+                let (name, args) = match index % 4 {
+                    0 => ("read", json!({"path":format!("loop-{index}.md")})),
+                    1 => ("grep", json!({"pattern":format!("example{index}")})),
+                    2 => ("glob", json!({"pattern":format!("src/{index}/*.rs")})),
+                    _ => ("bash", json!({"command":format!("echo check-{index}")})),
+                };
+                chat_sse_tool_response(index, name, args)
+            };
+            let wire = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(wire.as_bytes()).await.unwrap();
+        }
+        received
+    });
+    let config = NativeAgentConfig {
+        model: "openai/gpt-4o".to_owned(),
+        cwd: workspace.path().display().to_string(),
+        approval_mode: ApprovalMode::Yolo,
+        ..NativeAgentConfig::default()
+    };
+    let client = UnifiedClient::OpenAI(
+        crate::ai::OpenAiClient::with_base_url("test-key", format!("http://{address}/v1")).unwrap(),
+    );
+    let ends = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut host = RuntimeTestHost::new(config.cwd.clone(), client);
+    host.tool_completion_times = Some(Arc::clone(&ends));
+    let (agent, mut events) = new_runtime_test_agent_with_host(config, host).unwrap();
+    let mut first_text = None;
+    let start = Instant::now();
+    let mut answer = String::new();
+    agent
+        .prompt("Inspect the fixture files.".to_owned(), vec![])
+        .await
+        .unwrap();
+    loop {
+        match tokio::time::timeout(Duration::from_secs(30), events.recv())
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            FromAgent::ResponseChunk {
+                content,
+                is_thinking: false,
+                ..
+            } => {
+                if answer.is_empty() && !content.is_empty() {
+                    first_text = Some(start.elapsed().as_micros());
+                }
+                answer.push_str(&content);
+            }
+            FromAgent::TurnCompleted { .. } => break,
+            FromAgent::Error { message, .. } => panic!("{message}"),
+            _ => {}
+        }
+    }
+    assert_eq!(answer, "Finished reading.");
+    let total = start.elapsed();
+    agent.shutdown().await;
+    let received = server.await.unwrap();
+    let ends = ends.lock().unwrap();
+    assert_eq!(ends.len(), ROUNDS);
+    let gaps: Vec<_> = received
+        .iter()
+        .zip(ends.iter())
+        .map(|(next, end)| next.checked_duration_since(*end).unwrap().as_micros())
+        .collect();
+    println!(
+        "{}",
+        serde_json::json!({"turn_us": total.as_micros(), "first_text_us": first_text.unwrap(), "gaps_us": gaps})
+    );
 }

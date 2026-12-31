@@ -76,17 +76,24 @@ pub(crate) enum NativeTurnCommand {
     },
 }
 
+// Replay, projection and approvals can retain the same immutable event.
+// Charge its encoded length independently to each window.
+struct RetainedEvent {
+    value: Value,
+    bytes: usize,
+}
+
 struct TurnData {
     generation: u64,
     state: TurnState,
     request: ChatRequest,
     sequence: u64,
-    replay: VecDeque<(u64, Value, usize)>,
+    replay: VecDeque<(u64, Arc<RetainedEvent>)>,
     replay_bytes: usize,
     message: Option<Value>,
-    projection: VecDeque<Value>,
+    projection: VecDeque<(String, Arc<RetainedEvent>)>,
     projection_truncated: bool,
-    approvals: HashMap<String, Value>,
+    approvals: HashMap<String, Arc<RetainedEvent>>,
     error: Option<String>,
     finished_at: Option<Instant>,
 }
@@ -188,7 +195,7 @@ impl NativeTurn {
         let terminal_error = kind == "error"
             && !(event["fatal"].as_bool() == Some(false)
                 && event["terminal"].as_bool() == Some(false));
-        let encoded_len = event.to_string().len();
+        let mut encoded_len = event.to_string().len();
         if encoded_len > MAX_PROJECTION_BYTES {
             // The transcript stays authoritative. Never retain an unbounded
             // provider event or pretend a truncated projection is complete.
@@ -197,11 +204,9 @@ impl NativeTurn {
                 kind.as_str(),
                 "message_start" | "message_update" | "message_end"
             ) {
-                data.projection
-                    .retain(|prior| projection_key(prior).as_deref() != Some("message"));
+                data.projection.retain(|(key, _)| key != "message");
                 if let Some(message) = event.get("message") {
                     let excerpt = crate::sessions::bounded_public_session_message(message);
-                    data.message = Some(excerpt.clone());
                     event = serde_json::json!({"type":kind,"message":excerpt,"projectionTruncated":true});
                 } else {
                     data.message = None;
@@ -211,6 +216,7 @@ impl NativeTurn {
             } else {
                 event = serde_json::json!({"type":"desktop_projection_truncated","eventType":kind,"message":"Event exceeds the bounded replay projection"});
             }
+            encoded_len = event.to_string().len();
         }
         if matches!(
             kind.as_str(),
@@ -228,18 +234,22 @@ impl NativeTurn {
                     .to_owned(),
             );
         }
+        let retained = Arc::new(RetainedEvent {
+            value: event,
+            bytes: encoded_len,
+        });
+        let event = &retained.value;
         if kind == "action_approval_required" {
             if let Some(id) = event["request"]["id"].as_str() {
-                let retained = data
+                let bytes = data
                     .approvals
                     .values()
-                    .map(|value| value.to_string().len())
+                    .map(|entry| entry.bytes)
                     .sum::<usize>();
                 if data.approvals.len() < MAX_APPROVAL_PROJECTIONS
-                    && retained.saturating_add(event.to_string().len())
-                        <= MAX_APPROVAL_PROJECTION_BYTES
+                    && bytes.saturating_add(encoded_len) <= MAX_APPROVAL_PROJECTION_BYTES
                 {
-                    data.approvals.insert(id.to_owned(), event.clone());
+                    data.approvals.insert(id.to_owned(), retained.clone());
                 } else {
                     data.projection_truncated = true;
                 }
@@ -254,43 +264,37 @@ impl NativeTurn {
             if let Some(id) = event["requestId"].as_str() {
                 data.approvals.remove(id);
                 data.projection
-                    .retain(|value| value["request"]["id"].as_str() != Some(id));
+                    .retain(|(_, entry)| entry.value["request"]["id"].as_str() != Some(id));
             }
         }
         // Latest message/status plus per-tool lifecycle and receipts reconstruct
         // presentation when the sequence ring has rolled over. Approval channels
         // remain in the existing native approval owner, never this projection.
-        let key = projection_key(&event);
-        if let Some(key) = &key {
-            data.projection
-                .retain(|prior| projection_key(prior).as_ref() != Some(key));
-        }
-        if key.is_some() {
-            data.projection.push_back(event.clone());
-        }
-        while data.projection.len() > MAX_PROJECTION_EVENTS
-            || data
+        if let Some(key) = projection_key(event) {
+            data.projection.retain(|(prior, _)| *prior != key);
+            data.projection.push_back((key, retained.clone()));
+            let mut bytes = data
                 .projection
                 .iter()
-                .map(|value| value.to_string().len())
-                .sum::<usize>()
-                > MAX_PROJECTION_BYTES
-        {
-            data.projection.pop_front();
-            data.projection_truncated = true;
+                .map(|(_, entry)| entry.bytes)
+                .sum::<usize>();
+            while data.projection.len() > MAX_PROJECTION_EVENTS || bytes > MAX_PROJECTION_BYTES {
+                let (_, evicted) = data.projection.pop_front().expect("over budget");
+                bytes -= evicted.bytes;
+                data.projection_truncated = true;
+            }
         }
-        let size = event.to_string().len();
         let sequence = data.sequence;
-        if size <= MAX_REPLAY_BYTES {
-            data.replay.push_back((sequence, event, size));
-            data.replay_bytes += size;
+        if encoded_len <= MAX_REPLAY_BYTES {
+            data.replay.push_back((sequence, retained));
+            data.replay_bytes += encoded_len;
         } else {
             data.replay.clear();
             data.replay_bytes = 0;
         }
         while data.replay.len() > MAX_REPLAY_EVENTS || data.replay_bytes > MAX_REPLAY_BYTES {
-            if let Some((_, _, bytes)) = data.replay.pop_front() {
-                data.replay_bytes -= bytes;
+            if let Some((_, entry)) = data.replay.pop_front() {
+                data.replay_bytes -= entry.bytes;
             }
         }
         if kind == "done" {
@@ -316,17 +320,52 @@ impl NativeTurn {
             .map(|entry| entry.0)
             .unwrap_or(data.sequence + 1);
         let reset = after > data.sequence || after.saturating_add(1) < oldest;
-        serde_json::json!({
+        // Replay is a contiguous suffix. A valid cursor selects at most the
+        // bounded ring length, even after a large event cleared the ring.
+        let count = if reset {
+            0
+        } else {
+            (data.sequence - after) as usize
+        };
+        let events = data
+            .replay
+            .range(data.replay.len() - count..)
+            .cloned()
+            .collect::<Vec<_>>();
+        let projection = data
+            .projection
+            .iter()
+            .map(|(_, entry)| entry.clone())
+            .collect::<Vec<_>>();
+        let approvals = data.approvals.values().cloned().collect::<Vec<_>>();
+        let mut snapshot = serde_json::json!({
             "gatewayEpoch":epoch,"turnId":self.id,"sessionId":self.binding.session_id,
             "platformAdmissionId":admission.as_ref().map(|owner| &owner.admission_id),
             "acceptedRequestSha256":admission.as_ref().map(|owner| &owner.request_sha256),
             "sessionCreatedAt":self.binding.session_created_at,"generation":data.generation,
             "state":data.state,"sequence":data.sequence,"resetRequired":reset,
-            "events":if reset { Vec::<Value>::new() } else { data.replay.iter().filter(|entry| entry.0 > after).map(|(sequence,event,_)| serde_json::json!({"sequence":sequence,"event":event})).collect() },
-            "message":data.message,"projectionEvents":data.projection,"projectionTruncated":data.projection_truncated,
-            "pendingApprovals":data.approvals.values().collect::<Vec<_>>(),"error":data.error,
+            "events":[],"message":data.message,"projectionEvents":[],"projectionTruncated":data.projection_truncated,
+            "pendingApprovals":[],"error":data.error,
             "prompt":latest_prompt(&data.request),"interactionMode":data.request.interaction_mode,"steeringSupported":self.steering_supported,"queued":queued
-        })
+        });
+        // Build the large arrays after releasing the lock needed by Stop and publish.
+        drop(data);
+        snapshot["events"] = Value::Array(events.into_iter().map(|(sequence, entry)| {
+            serde_json::json!({"sequence":sequence,"event":entry.value})
+        }).collect());
+        snapshot["projectionEvents"] = Value::Array(
+            projection
+                .into_iter()
+                .map(|entry| entry.value.clone())
+                .collect(),
+        );
+        snapshot["pendingApprovals"] = Value::Array(
+            approvals
+                .into_iter()
+                .map(|entry| entry.value.clone())
+                .collect(),
+        );
+        snapshot
     }
 
     fn edit(&self, generation: u64, request: ChatRequest) -> Result<(), TurnError> {

@@ -160,9 +160,8 @@ Rust owns every agent/runtime path:
 - `packages/session-history-rs`: remote redacted session-history adapter
 - `packages/runtime-gateway-rs`: HTTP/SSE/WebSocket runtime gateway
 
-Agent execution, protocols, adapters, CLI, and TUI are Rust. The separate
-[desktop client](desktop/README.md) uses Electron and React and connects to the
-native runtime. Its dependencies are managed in `desktop/`.
+Agent execution, protocols, adapters, CLI, and TUI are Rust. The desktop
+client is a separate Electron and React app that connects to the native runtime.
 
 Run these commands from `products/maestro` in Mono, or from the root of the
 standalone Code checkout. In Mono, agents use the

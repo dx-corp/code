@@ -2,6 +2,22 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn pattern_free_text_still_tracks_known_values_and_legacy_references() {
+    let vault = CredentialVault::new();
+    let text = "read λ/sample.rs twice";
+    assert_eq!(vault.vault_in_text(text), text);
+    let reference = vault.store("λ/sample", CredentialType::Secret);
+    assert_eq!(vault.vault_in_text("read sample.rs"), "read sample.rs");
+    let expected = format!("read {reference}.rs twice");
+    assert_eq!(vault.vault_in_text(text), expected);
+    let legacy = expected.replace('|', ":");
+    assert_eq!(vault.vault_in_text(&legacy), expected);
+    vault.clear();
+    assert_eq!(vault.vault_in_text(text), text);
+    assert!(vault.attest_provider_text(&legacy).is_err());
+}
+
+#[test]
 fn source_literals_and_types_never_enter_the_vault() {
     let vault = CredentialVault::new();
     let cases = [

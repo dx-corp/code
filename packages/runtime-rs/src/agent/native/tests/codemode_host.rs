@@ -100,6 +100,9 @@ impl RuntimeTestHost {
             ExecutionSource::Native,
             ToolResult::success(output),
         );
+        if let Some(times) = &self.tool_completion_times {
+            times.lock().unwrap().push(Instant::now());
+        }
         self.completed_tool_executions
             .fetch_add(1, Ordering::SeqCst);
         execution
