@@ -401,8 +401,9 @@ pub fn model_uses_openai_codex(model: &str) -> bool {
 ///
 /// Precedence: explicit `MAESTRO_MODEL`, then `model` / `model_provider` from
 /// Maestro config files (`~/.maestro/config.toml` and project overlays), then
-/// the shipped managed model. Discovering another client's credentials does
-/// not opt the user into that client's model; explicit Codex routes still work.
+/// [`crate::credential_mode::default_model_from`], which picks a model the
+/// person can already run. A configured model is returned even when it cannot
+/// run, so its own error shows instead of another provider's model.
 #[must_use]
 pub fn resolve_default_model() -> String {
     if let Ok(model) = std::env::var("MAESTRO_MODEL") {
@@ -422,7 +423,8 @@ pub fn resolve_default_model() -> String {
     ) {
         return route;
     }
-    crate::credential_mode::DEFAULT_MANAGED_MODEL.to_string()
+    let snapshot = crate::init_cli::load_evalops_snapshot().ok().flatten();
+    crate::credential_mode::default_model_from(snapshot.as_ref(), &std::env::vars().collect())
 }
 
 #[cfg(test)]

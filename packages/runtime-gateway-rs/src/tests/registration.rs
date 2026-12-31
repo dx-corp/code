@@ -269,18 +269,74 @@ pub(crate) fn merges_openrouter_model_catalog_payload() {
     assert_eq!(model.cost.cache_write, 0.00000375);
 }
 
+/// A clean home: no configured model and no stored credential.
+fn default_without_user_settings(registry: &ModelRegistry) -> ModelInfo {
+    let home = tempfile::tempdir().unwrap();
+    env::set_current_dir(home.path()).unwrap();
+    env::set_var("HOME", home.path());
+    env::set_var("MAESTRO_HOME", home.path());
+    for name in [
+        "MAESTRO_DEFAULT_MODEL",
+        "MAESTRO_MODEL",
+        "MAESTRO_MODEL_PROVIDER",
+        "MAESTRO_PROFILE",
+    ] {
+        env::remove_var(name);
+    }
+    for (name, _) in env::vars() {
+        if name.ends_with("_API_KEY") || name.starts_with("MAESTRO_EVALOPS_") {
+            env::remove_var(name);
+        }
+    }
+    env::set_var("CODEX_HOME", home.path());
+    env::set_var("MAESTRO_OAUTH_STORAGE_MODE", "file");
+    maestro_local_host::config::clear_config_cache();
+    default_model_from_registry(registry)
+}
+
 #[test]
-pub(crate) fn default_model_handles_empty_registry() {
-    let registry = ModelRegistry {
-        models: Vec::new(),
+pub(crate) fn default_model_without_any_credential_is_the_deixic_model() {
+    if maestro_local_host::config::test_reexec_for_process_isolation() {
+        return;
+    }
+    let mut registry = ModelRegistry {
+        models: builtin_models(),
         aliases: HashMap::new(),
     };
+    for available in [true, false] {
+        if !available {
+            registry.models.clear();
+        }
+        let model = default_without_user_settings(&registry);
+        assert_eq!(
+            format!("{}/{}", model.provider, model.id),
+            maestro_local_host::credential_mode::DEFAULT_MANAGED_MODEL
+        );
+    }
+}
+
+#[test]
+pub(crate) fn default_model_follows_the_configured_model() {
+    if maestro_local_host::config::test_reexec_for_process_isolation() {
+        return;
+    }
+    let registry = ModelRegistry {
+        models: builtin_models(),
+        aliases: HashMap::new(),
+    };
+    default_without_user_settings(&registry);
+    env::set_var("MAESTRO_MODEL", "openai-codex/gpt-5.6");
 
     let model = default_model_from_registry(&registry);
 
     assert_eq!(model.provider, "openai-codex");
     assert_eq!(model.id, "gpt-5.6");
-    assert_eq!(model.api, "openai-codex-app-server");
+
+    // A chosen model this catalog does not know must not become a paid Deixic one.
+    env::set_var("MAESTRO_MODEL", "anthropic/a-model-from-next-year");
+    let model = default_model_from_registry(&registry);
+    assert_eq!(model.provider, "anthropic");
+    assert_eq!(model.id, "a-model-from-next-year");
 }
 
 #[test]
