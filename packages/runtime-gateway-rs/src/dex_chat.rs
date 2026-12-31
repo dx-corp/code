@@ -7,12 +7,11 @@
 //! and web clients already read (`message_*`, `tool_execution_*`,
 //! `action_approval_required`, `status`, `error`, `done`).
 //!
-//! The one human gate is the kernel's: a gated call returns a preview, the
-//! model asks with `user.ask` bound to it, and the turn parks. That question
-//! is shown as the existing approval card, keyed by the `user.ask` call id;
-//! `/api/pending-requests/{id}/resume` delivers the decision through
+//! The one human gate is the kernel's: a gated call parks the turn on a
+//! question about that exact call, shown as the approval card under the call's
+//! own id. `/api/pending-requests/{id}/resume` delivers the decision through
 //! `pending_tool_responses` exactly as it did for the native actor, and it
-//! becomes the `Answer` that confirms or declines the exact call. Caller-run
+//! becomes the `Answer` that runs or declines that same stored call. Caller-run
 //! tools (client tools and the session-messaging tools) park the same way and
 //! resume with a `ClientToolResult`.
 
@@ -243,14 +242,6 @@ async fn tools_for_mode(
     }
 }
 
-fn strip_confirmation(args: &Value) -> Value {
-    let mut args = args.clone();
-    if let Some(map) = args.as_object_mut() {
-        map.remove(maestro_dex_host::CONFIRMATION_FIELD);
-    }
-    args
-}
-
 /// What a turn said and did, in the shape sessions and A2A persist, plus the
 /// chat frames each write projects to.
 #[derive(Default)]
@@ -327,10 +318,7 @@ impl Transcript {
                 for call in calls {
                     self.calls.insert(
                         call.id.as_str().to_owned(),
-                        (
-                            call.tool.as_str().to_owned(),
-                            strip_confirmation(&call.args),
-                        ),
+                        (call.tool.as_str().to_owned(), call.args.clone()),
                     );
                 }
                 self.response_started = false;
@@ -343,10 +331,7 @@ impl Transcript {
                 for call in calls {
                     self.calls.insert(
                         call.id.as_str().to_owned(),
-                        (
-                            call.tool.as_str().to_owned(),
-                            strip_confirmation(&call.args),
-                        ),
+                        (call.tool.as_str().to_owned(), call.args.clone()),
                     );
                 }
             }
@@ -383,7 +368,7 @@ impl Transcript {
                 ..
             } => {
                 let id = call.as_str().to_owned();
-                // A preview or denial finishes a call that never started;
+                // A denial finishes a call that never started;
                 // the transcript shows only calls that ran.
                 if let Some(name) = self.started.remove(&id) {
                     let success = outcome == Outcome::Succeeded;
@@ -937,6 +922,7 @@ async fn drive<W: ChatEventWriter>(
             Step::Park(Park::Confirm {
                 question,
                 binding,
+                reason,
                 args,
             }) => {
                 let approved = match session_mode.as_str() {
@@ -956,7 +942,7 @@ async fn drive<W: ChatEventWriter>(
                                 "id": question.as_str(),
                                 "toolName": binding.tool.as_str(),
                                 "args": args,
-                                "reason": "Tool execution requires approval"
+                                "reason": reason
                             }
                         }))
                         .await;
@@ -1282,7 +1268,7 @@ mod tests {
     }
 
     #[test]
-    fn previews_and_denials_never_reach_the_transcript() {
+    fn denials_never_reach_the_transcript() {
         let mut transcript = Transcript::default();
         let call = maestro_dex_host::dex_loop::CallId::new("c1");
         let finished = Observed::Event(
@@ -1290,7 +1276,7 @@ mod tests {
             Box::new(Event::ToolFinished {
                 call: call.clone(),
                 outcome: Outcome::Failed,
-                output: Output::Text("{\"status\":\"needs_confirmation\"}".into()),
+                output: Output::Text("denied: the person did not approve this action".into()),
                 receipt: None,
                 summary: None,
             }),
@@ -1311,8 +1297,6 @@ mod tests {
         let nested = CallId::new("script:1");
         let tool = "mcp__plugin_posthog_posthog__exec";
         let query = serde_json::json!({"query": "daily signups"});
-        let mut proposed_args = query.clone();
-        proposed_args[maestro_dex_host::CONFIRMATION_FIELD] = serde_json::json!("token");
         let principal = PrincipalId::new(LOCAL_PRINCIPAL);
         transcript.apply(event(
             1,
@@ -1322,7 +1306,7 @@ mod tests {
                 calls: vec![ProposedCall::new(
                     nested.clone(),
                     ToolName::new(tool),
-                    proposed_args,
+                    query.clone(),
                     principal.clone(),
                 )],
             },

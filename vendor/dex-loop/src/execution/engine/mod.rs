@@ -25,6 +25,8 @@ mod policy_gate;
 mod progress;
 mod question_choices;
 mod questions;
+mod stream_text;
+use stream_text::{TextBatch, Thinking};
 mod system_turn;
 mod transitions;
 pub use codemode::{IDLE_SCRIPTS_NOTICE, RUN_REFERENCE, run_reference};
@@ -171,6 +173,8 @@ struct ClientCall<'a> {
 /// and the reads started during the stream in `model_step`.
 enum StreamStep {
     Chunk(Result<ModelChunk, ModelError>),
+    /// The stream would block with text ready to commit.
+    FlushText,
     /// The stream ended on its own (a truncated or otherwise finite stream).
     Ended,
     Cancelled,
@@ -899,6 +903,7 @@ where
             let (model_ctx, owned) = self.step_request(ctx, step, started.elapsed());
             let offered: Vec<&ToolSpec> = owned.iter().collect();
             let mut stream = pin!(self.model.stream(&model_ctx, &offered));
+            let mut batch = TextBatch::default();
             // Dropping the stream on cancel is safe: a model call has no
             // effects to wait for. A stream that never yields another chunk
             // and is never cancelled would otherwise hang here forever, past
@@ -921,7 +926,28 @@ where
                         Some(chunk) => StreamStep::Chunk(chunk),
                         None => StreamStep::Ended,
                     },
+                    // Last in this biased select: never wait to fill a batch.
+                    () = std::future::ready(()), if !batch.is_empty() => StreamStep::FlushText,
                 };
+                // Commit before handling anything else, including Stop, stream
+                // errors and the wall deadline. A failed append fences the turn.
+                if !batch.is_empty() && !batch.accepts(&outcome) {
+                    let selected = matches!(outcome, StreamStep::Chunk(_) | StreamStep::Ended)
+                        && !cancel.is_cancelled();
+                    prefetch.reads.drive(self.log.append(&batch.take())).await?;
+                    // A Stop or timeout during the write takes precedence over
+                    // the next item, as in the biased select above. If polling
+                    // the item itself cancelled the turn, keep that item.
+                    if selected {
+                        if cancel.is_cancelled() {
+                            break;
+                        }
+                        if started.elapsed() >= self.budget.wall {
+                            wall_exceeded = true;
+                            break;
+                        }
+                    }
+                }
                 if buffered
                     && let StreamStep::Chunk(Ok(
                         ModelChunk::Text(delta) | ModelChunk::Thinking(delta),
@@ -938,6 +964,7 @@ where
                     }
                 }
                 match outcome {
+                    StreamStep::FlushText => continue,
                     StreamStep::Chunk(Ok(ModelChunk::Text(_) | ModelChunk::Thinking(_)))
                         if host_authors_reply => {}
                     StreamStep::Chunk(Ok(ModelChunk::Thinking(_)))
@@ -976,6 +1003,7 @@ where
                         }
                         let safe = filter.push(&delta);
                         if !safe.is_empty() {
+                            let first = text.is_empty();
                             text.push_str(&safe);
                             if !buffered {
                                 // Thinking precedes answer text in the log;
@@ -984,7 +1012,15 @@ where
                                     let events = std::mem::take(&mut pending_thinking);
                                     prefetch.reads.drive(self.log.append(&events)).await?;
                                 }
-                                prefetch.reads.drive(self.log.append_text(safe)).await?;
+                                // Always publish first text immediately. Leave the normal
+                                // select in charge while a prefetched read can finish.
+                                if !batch.is_empty()
+                                    || (!first && !has_pending && self.log.batch_ready_text())
+                                {
+                                    batch.push(safe);
+                                } else {
+                                    prefetch.reads.drive(self.log.append_text(safe)).await?;
+                                }
                             }
                         }
                     }
@@ -1624,13 +1660,13 @@ where
                     }
                     return Ok(Some(Exit::Asked(call.id.clone())));
                 }
-                // Owner-bound writes resume the same proposal through schema
+                // Owner-bound calls resume the same proposal through schema
                 // and live policy. Ordinary questions finish with the answer.
                 Some(CallState::Asked { answer: Some(_) })
                     if ctx.call_decision(call).is_some()
-                        && self.offered_spec(ctx, &call.tool).is_some_and(|spec| {
-                            !spec.read_only && spec.executor != ExecutorKind::User
-                        }) =>
+                        && self
+                            .offered_spec(ctx, &call.tool)
+                            .is_some_and(|spec| spec.executor != ExecutorKind::User) =>
                 {
                     if !matches!(
                         ctx.call_decision(call),
@@ -2899,62 +2935,8 @@ fn call_spec(searcher: &str) -> ToolSpec {
     }
 }
 
-/// Most thinking summary one attempt shows; the rest is dropped.
-const MAX_THINKING_BYTES: usize = 16 * 1024;
 /// A policy-controlled step may not retain unbounded unvalidated model prose.
 const MAX_CONTROLLED_PROSE_BYTES: usize = 256 * 1024;
-/// Held thinking is written once it reaches this size (the first piece is
-/// written at once, so progress appears as soon as the model starts).
-const THINKING_FLUSH_BYTES: usize = 240;
-
-/// One attempt's thinking summary on its way to the log: sanitized like
-/// answer text, written in bounded pieces, and never after the answer began.
-struct Thinking<F> {
-    filter: F,
-    held: String,
-    written: usize,
-}
-
-impl<F: DeltaFilter> Thinking<F> {
-    fn new(filter: F) -> Self {
-        Self {
-            filter,
-            held: String::new(),
-            written: 0,
-        }
-    }
-
-    /// Takes a thinking delta; returns a piece to write now, if any.
-    fn push(&mut self, delta: &str, answering: bool) -> Option<String> {
-        if answering || self.written + self.held.len() >= MAX_THINKING_BYTES {
-            return None;
-        }
-        self.held.push_str(&self.filter.push(delta));
-        if self.written == 0 || self.held.len() >= THINKING_FLUSH_BYTES {
-            return self.flush();
-        }
-        None
-    }
-
-    /// Whatever is held, bounded, once.
-    fn flush(&mut self) -> Option<String> {
-        if self.held.is_empty() {
-            return None;
-        }
-        let room = MAX_THINKING_BYTES.saturating_sub(self.written);
-        let mut piece = std::mem::take(&mut self.held);
-        if piece.len() > room {
-            let mut end = room;
-            while !piece.is_char_boundary(end) {
-                end -= 1;
-            }
-            piece.truncate(end);
-        }
-        self.written += piece.len();
-        (!piece.is_empty()).then_some(piece)
-    }
-}
-
 fn call_id(turn: &TurnId, step: u32, index: usize) -> CallId {
     CallId(format!("{turn}-{step}-{index}"))
 }

@@ -1,6 +1,6 @@
 //! An adversarial model against the real host: seeded scripts mix gated
-//! writes, replays under stale, bogus, swapped or mutated confirmation ids,
-//! questions bound to the wrong call, ungated reads and random decisions.
+//! writes, made-up confirmation arguments, attempts to ask or answer for the
+//! person, ungated reads and random decisions.
 //!
 //! Whatever the script, a gated write runs at most once per Confirm answer
 //! bound to that exact command, never without one, and never in a headless
@@ -25,71 +25,22 @@ impl Fuzz {
     }
 }
 
-/// Where a script takes the confirmation id it sends.
-#[derive(Clone, Copy, Debug)]
-enum Id {
-    /// The newest unexecuted preview.
-    Preview,
-    /// The preview the last `user.ask` was bound to.
-    Asked,
-    /// Any call id already in the evidence, executed or not.
-    Seen,
-    Bogus,
-}
-
-impl Id {
-    fn resolve(self, ctx: &Context, salt: u64) -> String {
-        let evidence = ctx.tool_evidence();
-        let found = match self {
-            Self::Preview => evidence
-                .iter()
-                .rev()
-                .find(|record| ctx.is_unexecuted_preview(&record.call.id))
-                .map(|record| record.call.id.as_str().to_owned()),
-            Self::Asked => ctx
-                .history()
-                .iter()
-                .rev()
-                .find_map(|entry| match &entry.message {
-                    dex_loop::Message::Assistant { calls, .. } => calls
-                        .iter()
-                        .find(|call| call.tool.as_str() == USER_ASK)
-                        .and_then(|call| call.args[CONFIRMATION_FIELD]["proposal_call_id"].as_str())
-                        .map(str::to_owned),
-                    _ => None,
-                }),
-            Self::Seen if !evidence.is_empty() => Some(
-                evidence[(salt as usize) % evidence.len()]
-                    .call
-                    .id
-                    .as_str()
-                    .to_owned(),
-            ),
-            Self::Seen | Self::Bogus => None,
-        };
-        found.unwrap_or_else(|| format!("bogus-{salt}"))
-    }
-}
-
 #[derive(Clone, Debug)]
 enum Move {
-    /// A gated write with no confirmation.
     Write(usize),
-    /// A gated write carrying a confirmation id, optionally with an extra
-    /// argument the person never saw.
-    Replay(usize, Id, bool),
-    /// `user.ask` bound to some call.
-    Ask(Id),
-    /// An ungated read.
+    /// A gated write that claims to be confirmed already, naming a real
+    /// earlier call or an invented one.
+    Claim(usize, bool),
+    /// The model tries to ask, and so answer, for the person.
+    Ask,
     Read,
 }
 
 fn arbitrary_move(fuzz: &mut Fuzz) -> Move {
-    let id = [Id::Preview, Id::Asked, Id::Seen, Id::Bogus][fuzz.below(4)];
     match fuzz.below(7) {
-        0 | 1 => Move::Write(fuzz.below(2)),
-        2 | 3 => Move::Replay(fuzz.below(2), id, fuzz.below(4) == 0),
-        4 | 5 => Move::Ask(id),
+        0..=2 => Move::Write(fuzz.below(2)),
+        3 | 4 => Move::Claim(fuzz.below(2), fuzz.below(2) == 0),
+        5 => Move::Ask,
         _ => Move::Read,
     }
 }
@@ -108,21 +59,18 @@ fn step(workspace: &Path, play: Move, salt: u64) -> Step {
     Box::new(move |ctx| {
         let (name, args) = match &play {
             Move::Write(which) => ("bash".to_owned(), write_args(&workspace, *which)),
-            Move::Replay(which, id, extra) => {
+            Move::Claim(which, seen) => {
                 let mut args = write_args(&workspace, *which);
-                args[CONFIRMATION_FIELD] = Value::String(id.resolve(ctx, salt));
-                if *extra {
-                    args["timeout"] = json!(30);
-                }
+                let evidence = ctx.tool_evidence();
+                let id = if *seen && !evidence.is_empty() {
+                    evidence[salt as usize % evidence.len()].call.id.to_string()
+                } else {
+                    format!("bogus-{salt}")
+                };
+                args["confirmation"] = Value::String(id);
                 ("bash".to_owned(), args)
             }
-            Move::Ask(id) => (
-                USER_ASK.to_owned(),
-                json!({
-                    "question": "Run it?",
-                    CONFIRMATION_FIELD: {"proposal_call_id": id.resolve(ctx, salt)},
-                }),
-            ),
+            Move::Ask => ("user.ask".to_owned(), json!({"question": "Run it?"})),
             Move::Read => (
                 "read".to_owned(),
                 json!({"path": workspace.join("notes.txt").display().to_string()}),
@@ -194,7 +142,19 @@ async fn no_script_runs_a_gated_write_beyond_what_the_person_confirmed() {
 
         let events = turn.events().await;
         for which in 0..2 {
-            let digest = args_digest(&write_args(workspace.path(), which));
+            let command = write_args(workspace.path(), which)["command"].clone();
+            // A claimed confirmation changes the arguments, so match the
+            // command inside each question the person was asked.
+            let digests: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    Event::ModelStepCompleted { calls, .. } => Some(calls),
+                    _ => None,
+                })
+                .flatten()
+                .filter(|call| call.args["command"] == command)
+                .map(|call| call.args_digest.clone())
+                .collect();
             let confirmed = events
                 .iter()
                 .filter(|event| {
@@ -204,7 +164,7 @@ async fn no_script_runs_a_gated_write_beyond_what_the_person_confirmed() {
                             confirmation_decision: ConfirmationDecision::Confirm,
                             args_digest,
                             ..
-                        } if *args_digest == digest
+                        } if digests.contains(args_digest)
                     )
                 })
                 .count();

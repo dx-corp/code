@@ -301,27 +301,11 @@ async fn approval_question_is_observed_before_park_and_decline_never_runs_mutati
         name: ToolName::new("bash"),
         args: json!({"command": format!("touch '{}'", marker.display())}),
     });
-    let ask: Script = Box::new(|ctx| {
-        let preview = ctx
-            .tool_evidence()
-            .iter()
-            .rev()
-            .find(|record| ctx.is_unexecuted_preview(&record.call.id))
-            .expect("previewed mutation");
-        vec![Ok(ModelChunk::ToolCall {
-            name: ToolName::new(crate::USER_ASK),
-            args: json!({
-                "question": "Run the mutation?",
-                "confirmation": {"proposal_call_id": preview.call.id.as_str()},
-            }),
-        })]
-    });
     let mut run = start(
         state.path(),
         tools(workspace.path(), NativeApprovalMode::Selective),
         vec![
             scripted(chunks),
-            ask,
             scripted(vec![ModelChunk::Text("declined".into())]),
         ],
     )
@@ -330,12 +314,16 @@ async fn approval_question_is_observed_before_park_and_decline_never_runs_mutati
     let (mut seen, outcome) = pull_until_outcome(&mut run).await;
     assert_eq!(seen, accepted_engine_writes(&run).await);
     let Step::Park(Park::Confirm {
-        question, binding, ..
+        question,
+        binding,
+        args,
+        ..
     }) = outcome
     else {
         panic!("confirmation parks after its question is observed");
     };
-    assert!(!marker.exists(), "the preview cannot execute");
+    assert!(!marker.exists(), "asking cannot execute");
+    assert_eq!(args["command"], format!("touch '{}'", marker.display()));
     run.confirm(question, &binding, false)
         .await
         .expect("decline");
@@ -344,4 +332,60 @@ async fn approval_question_is_observed_before_park_and_decline_never_runs_mutati
     assert_eq!(seen, accepted_engine_writes(&run).await);
     assert!(matches!(outcome, Step::Exit(Exit::Done)));
     assert!(!marker.exists(), "the declined mutation cannot execute");
+}
+
+/// A stop, a second message and quitting all end a turn whose card is open.
+#[tokio::test]
+async fn ending_a_turn_with_an_open_card_never_runs_it_and_the_next_turn_asks_again() {
+    for quit in [false, true] {
+        let workspace = TempDir::new().expect("workspace");
+        let marker = workspace.path().join("marker");
+        let write = || {
+            scripted(vec![ModelChunk::ToolCall {
+                name: ToolName::new("bash"),
+                args: json!({"command": format!("touch '{}'", marker.display())}),
+            }])
+        };
+        let state = TempDir::new().expect("state");
+        let mut run = start(
+            state.path(),
+            tools(workspace.path(), NativeApprovalMode::Selective),
+            vec![write()],
+        )
+        .await;
+        let (_, outcome) = pull_until_outcome(&mut run).await;
+        assert!(matches!(outcome, Step::Park(Park::Confirm { .. })));
+        if !quit {
+            run.cancel();
+            let (_, outcome) = pull_until_outcome(&mut run).await;
+            assert!(
+                !matches!(outcome, Step::Exit(Exit::Done)),
+                "a stopped turn is not a finished one"
+            );
+        }
+        drop(run);
+        assert!(!marker.exists());
+
+        let state = TempDir::new().expect("state");
+        let mut next = start(
+            state.path(),
+            tools(workspace.path(), NativeApprovalMode::Selective),
+            vec![write(), scripted(vec![ModelChunk::Text("done".into())])],
+        )
+        .await;
+        let (_, outcome) = pull_until_outcome(&mut next).await;
+        let Step::Park(Park::Confirm {
+            question: again,
+            binding,
+            ..
+        }) = outcome
+        else {
+            panic!("the next turn asks for itself");
+        };
+        assert!(!marker.exists(), "an old card approves nothing");
+        next.confirm(again, &binding, true).await.expect("confirm");
+        let (_, outcome) = pull_until_outcome(&mut next).await;
+        assert!(matches!(outcome, Step::Exit(Exit::Done)));
+        assert!(marker.exists());
+    }
 }

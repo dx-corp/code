@@ -29,6 +29,18 @@ pub(crate) fn with_locked_meta<R>(
     dir: &Path,
     body: impl FnOnce(&mut Meta) -> io::Result<R>,
 ) -> io::Result<R> {
+    with_exclusive_lock(dir, |mut meta| {
+        let result = body(&mut meta)?;
+        write_meta(dir, &meta)?;
+        Ok(result)
+    })
+}
+
+/// The caller publishes metadata under this lock, after syncing its rows.
+pub(crate) fn with_exclusive_lock<R>(
+    dir: &Path,
+    body: impl FnOnce(Meta) -> io::Result<R>,
+) -> io::Result<R> {
     fs::create_dir_all(dir)?;
     let lock_file = OpenOptions::new()
         .create(true)
@@ -38,10 +50,7 @@ pub(crate) fn with_locked_meta<R>(
         .open(lock_path(dir))?;
     let mut lock = fd_lock::RwLock::new(lock_file);
     let _guard = lock.write()?;
-    let mut meta = read_meta(dir)?;
-    let result = body(&mut meta)?;
-    write_meta(dir, &meta)?;
-    Ok(result)
+    body(read_meta(dir)?)
 }
 
 /// Runs `body` with a shared lock on the same lock file `with_locked_meta`
@@ -83,7 +92,7 @@ pub(crate) fn read_meta(dir: &Path) -> io::Result<Meta> {
     }
 }
 
-fn write_meta(dir: &Path, meta: &Meta) -> io::Result<()> {
+pub(crate) fn write_meta(dir: &Path, meta: &Meta) -> io::Result<()> {
     let path = meta_path(dir);
     let temp = path.with_extension("json.tmp");
     let contents = serde_json::to_vec(meta).map_err(io::Error::other)?;

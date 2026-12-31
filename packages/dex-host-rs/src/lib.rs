@@ -32,7 +32,7 @@ mod tools;
 mod turn;
 
 pub use effects::LocalEffects;
-pub use host_tools::{CONFIRMATION_FIELD, HEADLESS_GATED, HostTools, USER_ASK};
+pub use host_tools::{HEADLESS_GATED, HostTools};
 pub use host_turn::{HostTurn, HostTurnRun, Park, Step, turn_dir};
 pub use log::{LocalLog, LogError};
 pub use model::AiRsModel;

@@ -32,6 +32,13 @@ impl Fenced {
 
 /// The thread's event log, the only source of truth.
 pub trait Log: Send + Sync {
+    /// Opt in only if appending consecutive `TextDelta` rows together gives
+    /// each fragment the same durability, order and visibility as `append_text`.
+    /// Logs with their own text buffers keep using `append_text` exclusively.
+    fn batch_ready_text(&self) -> bool {
+        false
+    }
+
     /// Appends `events` in order and returns one cursor per event. Everything
     /// buffered by `append_text` is written first.
     fn append(&self, events: &[Event]) -> impl Future<Output = Result<Vec<Cursor>, Fenced>> + Send;

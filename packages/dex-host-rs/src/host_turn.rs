@@ -38,13 +38,15 @@ pub struct HostTurn {
 /// Where the turn stopped for its caller.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Park {
-    /// The model asked the person to confirm one previewed call.
+    /// One gated call waits for the person's decision.
     Confirm {
         question: CallId,
         // Boxed: the binding carries the action request, which dwarfs the
         // other steps.
         binding: Box<ActionConfirmation>,
-        /// The previewed call's arguments, without `confirmation`.
+        /// Why it asks, or a plain question when there is no specific reason.
+        reason: String,
+        /// The arguments that run on Confirm, complete.
         args: Value,
     },
     /// A caller-run tool (`ExecutorKind::Client`) was called.
@@ -145,7 +147,7 @@ pub struct HostTurnRun<M: Model + 'static> {
     buffered: VecDeque<Observed>,
     finished: Option<Finished>,
     exited: Option<Exit>,
-    questions: Vec<(CallId, ActionConfirmation)>,
+    questions: Vec<(CallId, String, ActionConfirmation)>,
     client_calls: Vec<(CallId, ToolName, Value)>,
 }
 
@@ -267,9 +269,12 @@ impl<M: Model + 'static> HostTurnRun<M> {
             match event.as_ref() {
                 Event::Question {
                     call,
+                    text,
                     confirmation: Some(binding),
                     ..
-                } => self.questions.push((call.clone(), binding.clone())),
+                } => self
+                    .questions
+                    .push((call.clone(), text.clone(), binding.clone())),
                 Event::ClientToolRequested {
                     call, tool, args, ..
                 } => self
@@ -336,19 +341,20 @@ impl<M: Model + 'static> HostTurnRun<M> {
         let (exit, ctx) = finished?;
         match exit {
             Exit::Asked(call) => {
-                let Some((_, binding)) = self.questions.iter().find(|(asked, _)| *asked == call)
+                let Some((_, reason, binding)) =
+                    self.questions.iter().find(|(asked, ..)| *asked == call)
                 else {
                     return self.exit(Exit::Failed);
                 };
-                let binding = Box::new(binding.clone());
-                let args = ctx
-                    .action_preview(&binding.proposal_call_id)
-                    .map(|proposal| proposal.args.clone())
-                    .unwrap_or(Value::Null);
+                // A card must show what it would run.
+                let Some(proposal) = ctx.proposed_call(&binding.proposal_call_id) else {
+                    return self.exit(Exit::Failed);
+                };
                 Ok(Step::Park(Park::Confirm {
                     question: call,
-                    binding,
-                    args,
+                    binding: Box::new(binding.clone()),
+                    reason: reason.clone(),
+                    args: proposal.args.clone(),
                 }))
             }
             Exit::AwaitingClientTool(call) => {

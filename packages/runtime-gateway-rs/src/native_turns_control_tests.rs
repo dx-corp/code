@@ -1,5 +1,101 @@
 use super::*;
 
+// Exercise pruning at the exact retry boundary, local to a single request.
+tokio::task_local! {
+    pub(super) static AFTER_RETRY_LOOKUP: Box<dyn Fn() + Send + Sync>;
+}
+
+#[tokio::test]
+async fn authenticated_retry_pruned_after_lookup_cannot_restart_the_turn() {
+    async fn post(state: &AppState, body: &Value) -> String {
+        let body = body.to_string();
+        let request = format!(
+            "POST /api/native/turns HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer api-key\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        let (mut client, server) = crate::tests::tcp_stream_pair().await;
+        client.write_all(request.as_bytes()).await.unwrap();
+        crate::handle_connection(server, state.clone())
+            .await
+            .unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).await.unwrap();
+        response
+    }
+
+    let session = crate::tests::test_session_record("session-1");
+    let created = session.created_at.clone();
+    let state =
+        crate::tests::test_app_state_with_sessions(HashMap::from([(session.id.clone(), session)]));
+    let auth = AuthContext {
+        unrestricted: true,
+        source: AuthSource::StaticGatewayKey,
+        ..Default::default()
+    };
+    let binding = binding_for(&state, &auth, "session-1", &created)
+        .await
+        .unwrap();
+    let turns = state.native_turns.clone();
+    // Hold the lane so no model can run, including on an accidental resubmission.
+    turns.entries.lock().unwrap().lanes.insert(binding.lane());
+    let body = serde_json::json!({
+        "sessionId":"session-1","sessionCreatedAt":created,"turnId":"original",
+        "request":{"model":"openai/fixture","messages":[{"role":"user","content":"once"}]}
+    });
+    assert!(post(&state, &body).await.starts_with("HTTP/1.1 200 "));
+    let original = turns.next(&binding.lane()).unwrap();
+    original.publish(serde_json::json!({"type":"done"}));
+    let mut changed = body.clone();
+    changed["request"]["messages"][0]["content"] = Value::String("different".into());
+    assert!(post(&state, &changed).await.starts_with("HTTP/1.1 409 "));
+    assert!(post(&state, &body).await.starts_with("HTTP/1.1 200 "));
+
+    let expire = {
+        let original = original.clone();
+        move || {
+            original.data.lock().unwrap().finished_at =
+                Some(Instant::now() - RETENTION - Duration::from_secs(1));
+        }
+    };
+    // Crossing the age limit alone still allows accept to rejoin a retained ID.
+    let retained = AFTER_RETRY_LOOKUP
+        .scope(Box::new(expire.clone()), post(&state, &body))
+        .await;
+    assert!(retained.starts_with("HTTP/1.1 200 "));
+    original.data.lock().unwrap().finished_at = Some(Instant::now());
+
+    let prune = {
+        let turns = turns.clone();
+        let request: ChatRequest = serde_json::from_value(body["request"].clone()).unwrap();
+        move || {
+            expire();
+            turns
+                .accept(
+                    original.binding.clone(),
+                    "pruner".into(),
+                    request.clone(),
+                    auth.clone(),
+                    false,
+                    None,
+                )
+                .unwrap();
+        }
+    };
+    let retry = AFTER_RETRY_LOOKUP
+        .scope(Box::new(prune), post(&state, &body))
+        .await;
+    assert!(retry.starts_with("HTTP/1.1 409 "));
+    assert!(retry.contains("Accepted turn observation expired"));
+    assert!(post(&state, &body).await.starts_with("HTTP/1.1 409 "));
+    assert!(turns.find(&binding, "original").is_none());
+    assert_eq!(
+        turns.entries.lock().unwrap().accepted.get("original"),
+        Some(&binding)
+    );
+    assert_eq!(turns.next(&binding.lane()).unwrap().id, "pruner");
+    assert!(turns.next(&binding.lane()).is_none());
+}
+
 #[tokio::test]
 async fn unauthenticated_owner_and_reused_session_generation_fail_closed() {
     let session = crate::tests::test_session_record("session-1");

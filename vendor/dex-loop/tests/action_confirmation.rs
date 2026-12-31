@@ -839,7 +839,12 @@ async fn the_owner_question_leads_the_confirmation() {
 }
 
 #[tokio::test]
-async fn suspension_resumes_the_original_call_once_only_for_its_exact_answer() {
+async fn a_question_on_a_call_resumes_it_once_only_for_its_exact_answer() {
+    resumes_for_its_exact_answer(support::write_tool("suspend")).await;
+    resumes_for_its_exact_answer(support::read_tool("suspend")).await;
+}
+
+async fn resumes_for_its_exact_answer(tool: ToolSpec) {
     for (decision, changed, runs) in [
         (ConfirmationDecision::Confirm, false, 1),
         (ConfirmationDecision::Decline, false, 0),
@@ -852,7 +857,7 @@ async fn suspension_resumes_the_original_call_once_only_for_its_exact_answer() {
             vec![support::call("suspend", args.clone())],
             vec![support::text("Finished")],
         ]);
-        let inner = support::FakeTools::new(vec![support::write_tool("suspend")]);
+        let inner = support::FakeTools::new(vec![tool.clone()]);
         let engine = Engine::new(
             log.clone(),
             model,

@@ -766,6 +766,7 @@ impl ActionFirewall {
             // Network tools (web_fetch, webfetch, extract_document, websearch, codesearch)
             // are handled earlier in the NETWORK_TOOLS check with URL policy validation
             "gh_pr" | "gh_issue" | "gh_repo" => FirewallVerdict::Allow,
+            "explore" => self.check_explore(&context),
             _ => {
                 // Unknown tools require approval
                 FirewallVerdict::RequireApproval {
@@ -773,6 +774,91 @@ impl ActionFirewall {
                 }
             }
         }
+    }
+
+    /// `explore` runs several reads and searches in one call. It is allowed
+    /// only when each one would be on its own and stays inside the project.
+    fn check_explore(&self, context: &FirewallContext<'_>) -> FirewallVerdict {
+        let ask = |reason: &str| FirewallVerdict::RequireApproval {
+            reason: reason.to_owned(),
+        };
+        let Some(operations) = context
+            .args
+            .get("operations")
+            .and_then(serde_json::Value::as_array)
+            .filter(|operations| !operations.is_empty())
+        else {
+            return ask("This search does not say what it would read");
+        };
+        for operation in operations {
+            let tool = operation
+                .get("tool")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            // `diff` is left out because it runs git.
+            if !matches!(
+                tool.as_str(),
+                "read" | "glob" | "grep" | "find" | "list" | "search" | "parallel_ripgrep"
+            ) {
+                return ask("This search includes a step that is not a plain read or search");
+            }
+            let Some(args) = operation.get("args").filter(|args| args.is_object()) else {
+                return ask("This search does not say what it would read");
+            };
+            let verdict = self.check_tool_with_context(FirewallContext {
+                tool_name: &tool,
+                args,
+                ..*context
+            });
+            if !verdict.is_allowed() {
+                return verdict;
+            }
+            if !self.stays_in_workspace(&tool, args) {
+                return ask("This search reads outside the project folder");
+            }
+        }
+        FirewallVerdict::Allow
+    }
+
+    /// Whether every place a read or search names is inside the workspace.
+    /// Any text argument not known to be a search pattern counts as a path.
+    fn stays_in_workspace(&self, tool: &str, args: &serde_json::Value) -> bool {
+        let leaves_by_name = |value: &str| {
+            value.starts_with('~') || Path::new(value).is_absolute() || has_path_traversal(value)
+        };
+        let folder = self.config.workspace.join(
+            args.get("cwd")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default(),
+        );
+        args.as_object().is_some_and(|args| {
+            args.iter().all(|(name, value)| {
+                let values = match value {
+                    serde_json::Value::Array(values) => values.as_slice(),
+                    value => std::slice::from_ref(value),
+                };
+                values
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .all(|value| match name.as_str() {
+                        // These tools match file names, so a pattern is a path too.
+                        "pattern" if matches!(tool, "glob" | "find" | "list") => {
+                            !leaves_by_name(value)
+                        }
+                        "pattern" | "patterns" | "glob" => true,
+                        _ => {
+                            let path = folder.join(value);
+                            !value.starts_with('~')
+                                && self.check_file_read(&path.to_string_lossy()).is_allowed()
+                                && matches!(
+                                    is_path_contained(&path, &self.config.workspace, &[]),
+                                    PathContainment::Contained { zone } if zone == "workspace"
+                                )
+                        }
+                    })
+            })
+        })
     }
 
     /// Check if a command is pre-approved
@@ -1495,6 +1581,98 @@ mod tests {
         let fw = test_firewall();
         let verdict = fw.check_tool("glob", &json!({ "pattern": "../secrets/*" }));
         assert!(verdict.is_blocked());
+    }
+
+    #[test]
+    fn explore_asks_unless_every_step_is_a_plain_read_inside_the_project() {
+        // A real folder, because containment resolves links.
+        let project = std::env::current_dir().unwrap();
+        let fw = ActionFirewall::new(&project);
+        let explore = |tool: &str, args: serde_json::Value| {
+            fw.check_tool(
+                "explore",
+                &json!({"operations": [
+                    {"tool": "list", "args": {"path": "src"}},
+                    {"tool": tool, "args": args},
+                ]}),
+            )
+        };
+        let inside = project.join("Cargo.toml");
+        for (tool, args) in [
+            ("read", json!({"path": "Cargo.toml"})),
+            (
+                "Read",
+                json!({"file_path": inside, "mode": "normal", "limit": 5}),
+            ),
+            ("glob", json!({"pattern": "**/*.rs", "path": "src"})),
+            ("find", json!({"pattern": "*.rs"})),
+            ("grep", json!({"pattern": "/etc/passwd|\\.\\./x"})),
+            (
+                "search",
+                json!({"pattern": "fn", "paths": ["safety"], "cwd": "src"}),
+            ),
+            (
+                "parallel_ripgrep",
+                json!({"patterns": ["a", "/b"], "paths": "src", "glob": "*.rs"}),
+            ),
+            ("list", json!({})),
+        ] {
+            assert!(explore(tool, args.clone()).is_allowed(), "{tool} {args}");
+        }
+
+        let outside = dirs::home_dir().unwrap().join("Documents");
+        for (tool, args) in [
+            ("read", json!({"path": outside.join("a.txt")})),
+            ("read", json!({"path": "~/a.txt"})),
+            ("read", json!({"path": ".env"})),
+            ("read", json!({"path": "/etc/hosts"})),
+            ("read", json!({"path": "../a.txt"})),
+            ("read", json!({"path": "Cargo.toml", "file_path": outside})),
+            ("read", json!({})),
+            ("glob", json!({"pattern": "/Users/*/a"})),
+            ("find", json!({"pattern": "~/*"})),
+            ("find", json!({"pattern": "../*"})),
+            ("grep", json!({"pattern": "x", "path": outside})),
+            ("search", json!({"pattern": "x", "paths": ["src", outside]})),
+            ("search", json!({"pattern": "x", "cwd": outside})),
+            (
+                "search",
+                json!({"pattern": "x", "cwd": "src", "paths": "../.."}),
+            ),
+            ("diff", json!({"path": "src"})),
+            ("bash", json!({"command": "ls"})),
+            ("write", json!({"path": "a", "content": ""})),
+            ("explore", json!({"operations": []})),
+            ("", json!({})),
+        ] {
+            assert!(!explore(tool, args.clone()).is_allowed(), "{tool} {args}");
+        }
+        for args in [
+            json!({}),
+            json!({"operations": []}),
+            json!({"operations": "src"}),
+            json!({"operations": [{"tool": "list"}]}),
+        ] {
+            assert!(
+                fw.check_tool("explore", &args).requires_approval(),
+                "{args}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn explore_asks_before_following_a_link_out_of_the_project() {
+        let root = std::env::current_dir().unwrap();
+        let folder = tempfile::tempdir_in(&root).unwrap();
+        std::os::unix::fs::symlink(dirs::home_dir().unwrap(), folder.path().join("away")).unwrap();
+        let verdict = ActionFirewall::new(&root).check_tool(
+            "explore",
+            &json!({"operations": [
+                {"tool": "list", "args": {"path": folder.path().join("away")}}
+            ]}),
+        );
+        assert!(verdict.requires_approval());
     }
 
     #[test]
