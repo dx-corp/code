@@ -87,6 +87,9 @@ struct TurnData {
     generation: u64,
     state: TurnState,
     request: ChatRequest,
+    // Encoded identity of the current, model-pinned request, including attachments.
+    // Update under the same lock as the request on a successful queue edit.
+    request_bytes: usize,
     sequence: u64,
     replay: VecDeque<(u64, Arc<RetainedEvent>)>,
     replay_bytes: usize,
@@ -368,16 +371,6 @@ impl NativeTurn {
         snapshot
     }
 
-    fn edit(&self, generation: u64, request: ChatRequest) -> Result<(), TurnError> {
-        let mut data = self.data.lock().expect("native turn lock");
-        check_generation(&data, generation)?;
-        if data.state != TurnState::Queued {
-            return Err(TurnError::conflict("Only queued prompts can be edited"));
-        }
-        data.request = request;
-        data.generation += 1;
-        Ok(())
-    }
     fn remove(&self, generation: u64) -> Result<(), TurnError> {
         let mut data = self.data.lock().expect("native turn lock");
         check_generation(&data, generation)?;
@@ -520,8 +513,17 @@ impl NativeTurnRuntime {
     ) -> Result<AcceptedTurn, TurnError> {
         use base64::Engine;
         use sha2::{Digest, Sha256};
+        // Retries match the submitted identity. Capacity counts the resolved
+        // request. Do both encodings before taking the lock shared with reads.
+        let identity = request_identity(&request);
         let original_request = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .encode(Sha256::digest(request_identity(&request).as_bytes()));
+            .encode(Sha256::digest(identity.as_bytes()));
+        let mut request_bytes = identity.len();
+        drop(identity);
+        if request.model.is_none() && resolved_model.is_some() {
+            request.model = resolved_model;
+            request_bytes = request_identity(&request).len();
+        }
         let mut entries = self.entries.lock().expect("native registry lock");
         // Look up before pruning. A retained retry always rejoins its exact accepted identity.
         if let Some(turn) = entries.turns.iter().find(|turn| turn.id == id) {
@@ -551,12 +553,14 @@ impl NativeTurnRuntime {
                 message: "Native accepted identity capacity exhausted".into(),
             });
         }
+        let mut retained_bytes = 0usize;
         entries.turns.retain(|turn| {
-            turn.data
-                .lock()
-                .expect("native turn lock")
-                .finished_at
-                .is_none_or(|at| at.elapsed() <= RETENTION)
+            let data = turn.data.lock().expect("native turn lock");
+            if data.finished_at.is_some_and(|at| at.elapsed() > RETENTION) {
+                return false;
+            }
+            retained_bytes += data.request_bytes;
+            true
         });
         if entries.turns.len() >= MAX_TURNS {
             return Err(TurnError {status:429,message:"Native turn observation capacity is full; retained identities cannot be evicted safely".into()});
@@ -576,19 +580,7 @@ impl NativeTurnRuntime {
                 message: "Session prompt queue is full".into(),
             });
         }
-        if request.model.is_none() {
-            request.model = resolved_model;
-        }
-        let retained_bytes = entries
-            .turns
-            .iter()
-            .map(|turn| {
-                request_identity(&turn.data.lock().expect("native turn lock").request).len()
-            })
-            .sum::<usize>();
-        if retained_bytes.saturating_add(request_identity(&request).len())
-            > MAX_RETAINED_REQUEST_BYTES
-        {
+        if retained_bytes.saturating_add(request_bytes) > MAX_RETAINED_REQUEST_BYTES {
             return Err(TurnError {
                 status: 429,
                 message: "Native retained prompt byte capacity is full".into(),
@@ -611,6 +603,7 @@ impl NativeTurnRuntime {
                 generation: 1,
                 state: TurnState::Queued,
                 request,
+                request_bytes,
                 sequence: 0,
                 replay: VecDeque::new(),
                 replay_bytes: 0,
@@ -632,24 +625,29 @@ impl NativeTurnRuntime {
         generation: u64,
         request: ChatRequest,
     ) -> Result<(), TurnError> {
+        let request_bytes = request_identity(&request).len();
         let entries = self.entries.lock().expect("native registry lock");
         let retained_bytes = entries
             .turns
             .iter()
             .filter(|other| other.id != turn.id)
-            .map(|other| {
-                request_identity(&other.data.lock().expect("native turn lock").request).len()
-            })
+            .map(|other| other.data.lock().expect("native turn lock").request_bytes)
             .sum::<usize>();
-        if retained_bytes.saturating_add(request_identity(&request).len())
-            > MAX_RETAINED_REQUEST_BYTES
-        {
+        if retained_bytes.saturating_add(request_bytes) > MAX_RETAINED_REQUEST_BYTES {
             return Err(TurnError {
                 status: 429,
                 message: "Native retained prompt byte capacity is full".into(),
             });
         }
-        turn.edit(generation, request)
+        let mut data = turn.data.lock().expect("native turn lock");
+        check_generation(&data, generation)?;
+        if data.state != TurnState::Queued {
+            return Err(TurnError::conflict("Only queued prompts can be edited"));
+        }
+        data.request = request;
+        data.request_bytes = request_bytes;
+        data.generation += 1;
+        Ok(())
     }
     fn find(&self, binding: &TurnBinding, id: &str) -> Option<Arc<NativeTurn>> {
         self.entries

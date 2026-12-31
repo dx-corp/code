@@ -161,6 +161,7 @@ async fn assert_long_turn(initial_speaker: &str) {
                         .append(&[Event::Steer {
                             principal: PrincipalId::new("bob"),
                             text: "Exact correction: retain uncertainty; no writes.".into(),
+                            page: None,
                         }])
                         .await
                         .unwrap();

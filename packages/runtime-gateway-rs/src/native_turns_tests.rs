@@ -189,7 +189,9 @@ fn queue_edits_removals_stale_generations_and_stop_are_owner_transitions() {
     assert_eq!(active.id, first.turn.id);
     assert!(!second.start_lane);
     let generation = second.turn.data.lock().unwrap().generation;
-    second.turn.edit(generation, request("edited")).unwrap();
+    runtime
+        .edit_turn(&second.turn, generation, request("edited"))
+        .unwrap();
     assert!(second.turn.remove(generation).is_err());
     second.turn.remove(generation + 1).unwrap();
     assert_eq!(second.turn.data.lock().unwrap().state, TurnState::Cancelled);
@@ -485,10 +487,63 @@ fn selected_model_is_pinned_atomically_but_retries_keep_original_identity() {
         )
         .unwrap();
     assert!(Arc::ptr_eq(&accepted.turn, &retry.turn));
+    let data = retry.turn.data.lock().unwrap();
     assert_eq!(
-        retry.turn.data.lock().unwrap().request.model.as_deref(),
+        data.request.model.as_deref(),
         Some("provider/original-model")
     );
+    assert_eq!(data.request_bytes, request_identity(&data.request).len());
+}
+
+#[test]
+fn retained_capacity_tracks_queue_edits_and_releases_only_expired_requests() {
+    let runtime = NativeTurnRuntime::default();
+    let previous = accept(&runtime, "previous", "earlier").turn;
+    previous.remove(1).unwrap();
+    let edited = request("a quoted \"value\" and 🦀");
+    let size = request_identity(&edited).len();
+    // Simulate a nearly full registry without allocating 32 MiB in this test.
+    previous.data.lock().unwrap().request_bytes = MAX_RETAINED_REQUEST_BYTES - size;
+    let queued = accept(&runtime, "queued", "one").turn;
+    runtime.edit_turn(&queued, 1, edited).unwrap();
+    // The original submission still rejoins, without replacing the edited request.
+    let retry = accept(&runtime, "queued", "one");
+    assert!(Arc::ptr_eq(&retry.turn, &queued));
+    assert!(!retry.start_lane);
+    assert_eq!(
+        runtime
+            .edit_turn(&queued, 2, request(&"x".repeat(size)))
+            .unwrap_err()
+            .status,
+        429
+    );
+    assert_eq!(
+        runtime
+            .edit_turn(&queued, 1, request("stale"))
+            .unwrap_err()
+            .status,
+        409
+    );
+    {
+        let data = queued.data.lock().unwrap();
+        assert_eq!(data.generation, 2);
+        assert_eq!(data.request_bytes, size);
+        assert_eq!(data.request_bytes, request_identity(&data.request).len());
+    }
+    let submit = || {
+        runtime.accept(
+            binding(),
+            "new".into(),
+            request("next"),
+            AuthContext::default(),
+            false,
+            None,
+        )
+    };
+    assert_eq!(submit().err().unwrap().status, 429);
+    previous.data.lock().unwrap().finished_at =
+        Some(Instant::now() - RETENTION - Duration::from_secs(1));
+    submit().unwrap();
 }
 
 #[test]
