@@ -3,7 +3,7 @@ use std::fs;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -158,6 +158,27 @@ struct CredentialCache {
     context: Option<CredentialStorageContext>,
     loaded: bool,
     credentials: Option<OAuthCredentials>,
+    /// This process has held a login, so a keychain it cannot read may hold one.
+    had_login: bool,
+    /// Until when a keychain that could not be read is left alone. A locked
+    /// keychain can show a prompt, so it is never asked on every request.
+    keychain_rest: Option<Instant>,
+}
+
+const KEYCHAIN_REST: Duration = Duration::from_secs(30);
+
+/// What the keychain answered when asked for the login.
+enum KeychainRead {
+    Login(String),
+    NoEntry,
+    Failed(anyhow::Error),
+}
+
+/// Where the login stands across the keychain and the file.
+enum SavedLogin {
+    Found(OAuthCredentials),
+    Missing,
+    Unreadable(anyhow::Error),
 }
 
 static EVALOPS_CREDENTIAL_CACHE: OnceLock<Mutex<CredentialCache>> = OnceLock::new();
@@ -700,7 +721,7 @@ async fn ensure_login(options: &InitOptions, client: &Client) -> Result<OAuthCre
     let mut credentials = if options.force_login {
         None
     } else {
-        load_credentials()?
+        load_saved_credentials()?
     };
     if let Some(existing) = credentials.as_ref() {
         if existing.expires > Utc::now().timestamp_millis() + 60_000 {
@@ -1627,12 +1648,23 @@ fn replace_evalops_credentials_cache(credentials: &OAuthCredentials) {
     cache.context = Some(context);
     cache.loaded = true;
     cache.credentials = Some(credentials.clone());
+    cache.had_login = true;
+    cache.keychain_rest = None;
 }
 
 fn load_credentials() -> Result<Option<OAuthCredentials>> {
     let context = credential_storage_context()?;
     let mut cache = lock_credential_cache();
     load_credentials_with_cache(&mut cache, context)
+}
+
+/// Reads the login as it is saved now, for a caller about to spend, replace or
+/// revoke it. Identity accepts each refresh token once, and ends the session
+/// when an old one comes back later, so a token another engine has already
+/// renewed must never be sent from this process's memory.
+fn load_saved_credentials() -> Result<Option<OAuthCredentials>> {
+    let context = credential_storage_context()?;
+    lock_credential_cache().read_saved(context, Instant::now(), read_keychain)
 }
 
 fn load_credentials_with_cache(
@@ -1642,34 +1674,105 @@ fn load_credentials_with_cache(
     if cache.loaded && cache.context.as_ref() == Some(&context) {
         return Ok(cache.credentials.clone());
     }
-
-    let credentials = load_credentials_uncached(&context)?;
-    cache.context = Some(context);
-    cache.loaded = true;
-    cache.credentials = credentials.clone();
-    Ok(credentials)
+    cache.read_saved(context, Instant::now(), read_keychain)
 }
 
-fn load_credentials_uncached(
-    context: &CredentialStorageContext,
-) -> Result<Option<OAuthCredentials>> {
-    if !context.force_file {
-        match crate::native_credentials::entry("maestro-oauth", "evalops") {
-            Ok(entry) => match entry.get_password() {
-                Ok(raw) => return Ok(Some(serde_json::from_str(&raw)?)),
-                Err(keyring::Error::NoEntry) => {}
-                Err(error) if context.force_keychain => {
-                    return Err(error).context("read forced Deixic keychain storage");
-                }
-                Err(_) => {}
-            },
-            Err(error) if context.force_keychain => {
-                return Err(error).context("open forced Deixic keychain storage");
+impl CredentialCache {
+    /// Reads the saved login and remembers it, or that there is none. A keychain
+    /// that could not be read says neither: nothing is returned, what was
+    /// remembered stays, and the keychain is asked again after `KEYCHAIN_REST`.
+    fn read_saved(
+        &mut self,
+        context: CredentialStorageContext,
+        now: Instant,
+        keychain: impl FnOnce() -> KeychainRead,
+    ) -> Result<Option<OAuthCredentials>> {
+        let unreadable = |error: anyhow::Error| {
+            if context.force_keychain {
+                Err(error.context("read forced Deixic keychain storage"))
+            } else {
+                Ok(None)
             }
-            Err(_) => {}
+        };
+        if !context.force_file && self.keychain_rest.is_some_and(|until| now < until) {
+            return unreadable(anyhow!("the keychain could not be read a moment ago"));
         }
+        let login = match read_saved_login(&context, keychain)? {
+            SavedLogin::Found(login) => Some(login),
+            SavedLogin::Missing => None,
+            SavedLogin::Unreadable(error) => {
+                if self.had_login
+                    || context.force_keychain
+                    || keychain_sentinel(&context.home).exists()
+                {
+                    self.keychain_rest = Some(now + KEYCHAIN_REST);
+                    return unreadable(error);
+                }
+                // No login was ever saved here, and there may be no keychain.
+                None
+            }
+        };
+        self.context = Some(context);
+        self.loaded = true;
+        self.had_login |= login.is_some();
+        self.keychain_rest = None;
+        self.credentials.clone_from(&login);
+        Ok(login)
     }
-    let path = context.home.join("oauth.json");
+}
+
+#[cfg(not(test))]
+fn read_keychain() -> KeychainRead {
+    let read = crate::native_credentials::entry("maestro-oauth", "evalops")
+        .map(|entry| entry.get_password());
+    match read {
+        Ok(Ok(raw)) => KeychainRead::Login(raw),
+        Ok(Err(keyring::Error::NoEntry)) => KeychainRead::NoEntry,
+        Ok(Err(error)) => KeychainRead::Failed(error.into()),
+        Err(error) => KeychainRead::Failed(error),
+    }
+}
+
+/// Exists while the keychain holds the latest login. A login still in
+/// `oauth.json` beside it is a leftover from before.
+fn keychain_sentinel(home: &Path) -> PathBuf {
+    home.join("oauth.json.migrated")
+}
+
+fn read_saved_login(
+    context: &CredentialStorageContext,
+    keychain: impl FnOnce() -> KeychainRead,
+) -> Result<SavedLogin> {
+    let found =
+        |login: Option<OAuthCredentials>| login.map_or(SavedLogin::Missing, SavedLogin::Found);
+    if context.force_file {
+        return Ok(found(read_login_file(&context.home)?));
+    }
+    Ok(match keychain() {
+        KeychainRead::Login(raw) => {
+            let login: OAuthCredentials = serde_json::from_str(&raw)?;
+            // A renewal the keychain would not take was saved in the file, and
+            // the keychain still holds the login it replaced.
+            let newer = (!context.force_keychain)
+                .then(|| read_login_file(&context.home).ok().flatten())
+                .flatten()
+                .filter(|file| file.expires > login.expires);
+            SavedLogin::Found(newer.unwrap_or(login))
+        }
+        KeychainRead::NoEntry => found(read_login_file(&context.home)?),
+        KeychainRead::Failed(error) => {
+            let in_file = if context.force_keychain || keychain_sentinel(&context.home).exists() {
+                None
+            } else {
+                read_login_file(&context.home)?
+            };
+            in_file.map_or(SavedLogin::Unreadable(error), SavedLogin::Found)
+        }
+    })
+}
+
+fn read_login_file(home: &Path) -> Result<Option<OAuthCredentials>> {
+    let path = home.join("oauth.json");
     if !path.exists() {
         return Ok(None);
     }
@@ -1721,6 +1824,11 @@ fn save_credentials(credentials: &OAuthCredentials) -> Result<()> {
         .context("OAuth storage root must be an object")?;
     object.insert("evalops".to_owned(), serde_json::to_value(credentials)?);
     atomic_private_write(&path, &serde_json::to_vec_pretty(&storage)?)?;
+    // The file holds the latest login now, not the keychain.
+    let sentinel = keychain_sentinel(&context.home);
+    if sentinel.exists() {
+        fs::remove_file(&sentinel).with_context(|| format!("remove {}", sentinel.display()))?;
+    }
     replace_evalops_credentials_cache(credentials);
     Ok(())
 }
@@ -2380,7 +2488,15 @@ async fn load_current_evalops_snapshot_async() -> Result<Option<EvalOpsCredentia
     let Some(credentials) = load_credentials()? else {
         return Ok(None);
     };
-    if credentials.expires > Utc::now().timestamp_millis() + 60_000 {
+    let expiring =
+        |login: &OAuthCredentials| login.expires <= Utc::now().timestamp_millis() + 60_000;
+    if !expiring(&credentials) {
+        return Ok(Some(snapshot_from_credentials(&credentials)));
+    }
+    let Some(credentials) = load_saved_credentials()? else {
+        return Ok(None);
+    };
+    if !expiring(&credentials) {
         return Ok(Some(snapshot_from_credentials(&credentials)));
     }
     if credentials.refresh.trim().is_empty() {
@@ -2398,9 +2514,18 @@ async fn load_current_evalops_snapshot_async() -> Result<Option<EvalOpsCredentia
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .context("build Deixic refresh client")?;
-    let refreshed = refresh_credentials(&credentials, &client)
-        .await
-        .context("refresh Deixic login; run `maestro login` if the session was revoked")?;
+    let refreshed = match refresh_credentials(&credentials, &client).await {
+        Ok(refreshed) => refreshed,
+        Err(error) => {
+            // Another engine may have renewed the same login while this one tried.
+            return match load_saved_credentials()? {
+                Some(saved) if !expiring(&saved) => Ok(Some(snapshot_from_credentials(&saved))),
+                _ => Err(error).context(
+                    "refresh Deixic login; run `maestro login` if the session was revoked",
+                ),
+            };
+        }
+    };
     save_credentials(&refreshed)?;
     Ok(Some(snapshot_from_credentials(&refreshed)))
 }
@@ -2521,7 +2646,7 @@ pub(crate) fn test_identity_authority_enabled(env: &HashMap<String, String>) -> 
 
 /// Persist the selected org `provider_ref` on the stored EvalOps session.
 pub fn store_evalops_provider_ref(provider_ref: Value) -> Result<()> {
-    let Some(mut credentials) = load_credentials()? else {
+    let Some(mut credentials) = load_saved_credentials()? else {
         bail!(
             "{}",
             crate::localization::cli_locale()
@@ -2638,7 +2763,7 @@ pub async fn perform_evalops_login_in_tui(
 
 /// Best-effort revoke of the EvalOps refresh token, then delete local credentials.
 pub async fn perform_evalops_logout() -> Result<()> {
-    if let Some(credentials) = load_credentials()? {
+    if let Some(credentials) = load_saved_credentials()? {
         if !credentials.refresh.trim().is_empty() {
             let client = Client::builder()
                 .timeout(Duration::from_secs(30))
@@ -2793,5 +2918,9 @@ fn remove_provider_from_registry(provider: &str) -> Result<()> {
     )
 }
 
+#[cfg(test)]
+mod renewal_tests;
+#[cfg(test)]
+use renewal_tests::read_keychain;
 #[cfg(test)]
 mod tests;
