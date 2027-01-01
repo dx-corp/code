@@ -12,7 +12,8 @@ use std::time::Duration;
 use maestro_runtime::agent::native_host::Permissions;
 use serde_json::Value;
 
-use super::ActionFirewall;
+use super::private_files::{Reads, is_private_name, reads};
+use super::{ActionFirewall, CommandRisk, FirewallContext, analyze_bash_command};
 
 /// Names that can run code or change settings, wherever they are in a project.
 const PROTECTED_NAMES: &[&str] = &[
@@ -55,9 +56,12 @@ pub async fn runs_unasked(
     let tool = tool.to_ascii_lowercase();
     match permissions {
         Permissions::Supervised => false,
-        Permissions::Edits => edits_project_file(workspace, &tool, args),
+        Permissions::Edits => {
+            edits_project_file(workspace, &tool, args) || only_unclear(workspace, &tool, args)
+        }
         Permissions::Routine => {
             edits_project_file(workspace, &tool, args)
+                || only_unclear(workspace, &tool, args)
                 || (tool == "bash" && is_plain_file_command(workspace, args).await)
         }
         Permissions::Full => {
@@ -67,10 +71,47 @@ pub async fn runs_unasked(
             match tool.as_str() {
                 "write" | "edit" | "notebook_edit" => true,
                 "bash" | "background_tasks" => !network_rule,
+                "grep" | "search" | "parallel_ripgrep" | "diff" => {
+                    allowed_by_name(workspace, &tool, args)
+                        && reads(workspace, &tool, args) != Reads::Clear
+                }
                 _ => false,
             }
         }
     }
+}
+
+/// A read-only command or search held up only because its files cannot all be
+/// worked out. "Ask first" asks about those; the other settings never did.
+fn only_unclear(workspace: &Path, tool: &str, args: &Value) -> bool {
+    let known = match tool {
+        "bash" => args
+            .get("command")
+            .and_then(Value::as_str)
+            .is_some_and(|command| {
+                let command = analyze_bash_command(command);
+                !command.commands.is_empty()
+                    && !command.has_background
+                    && command.risk == CommandRisk::Safe
+            }),
+        "grep" | "search" | "parallel_ripgrep" | "diff" => true,
+        _ => false,
+    };
+    known
+        && allowed_by_name(workspace, tool, args)
+        && matches!(reads(workspace, tool, args), Reads::Unclear(_))
+}
+
+/// Whether nothing but the files it would read stands in the way.
+fn allowed_by_name(workspace: &Path, tool: &str, args: &Value) -> bool {
+    ActionFirewall::new(workspace)
+        .check_step(&FirewallContext {
+            tool_name: tool,
+            args,
+            workflow_state: None,
+            annotations: None,
+        })
+        .is_allowed()
 }
 
 fn edits_project_file(workspace: &Path, tool: &str, args: &Value) -> bool {
@@ -123,8 +164,8 @@ fn project_place(workspace: &Path, raw: &str) -> Option<PathBuf> {
         typed
     };
     if inside.as_os_str().is_empty()
-        || is_protected(workspace, inside)
-        || is_protected(workspace, named)
+        || is_protected(inside)
+        || is_protected(named)
         || has_other_names(&real)
     {
         return None;
@@ -132,7 +173,7 @@ fn project_place(workspace: &Path, raw: &str) -> Option<PathBuf> {
     Some(real)
 }
 
-fn is_protected(workspace: &Path, path: &Path) -> bool {
+fn is_protected(path: &Path) -> bool {
     let protected = path.components().any(|part| {
         // Some file systems ignore case and invisible characters in names.
         let name: String = part
@@ -144,7 +185,7 @@ fn is_protected(workspace: &Path, path: &Path) -> bool {
             .to_ascii_lowercase();
         PROTECTED_NAMES.contains(&name.as_str())
     });
-    protected || ActionFirewall::new(workspace).is_sensitive_file(path)
+    protected || is_private_name(path)
 }
 
 /// Whether a file is also known by another name, which may be outside the

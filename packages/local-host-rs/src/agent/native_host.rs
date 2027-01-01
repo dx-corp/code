@@ -379,6 +379,27 @@ impl NativeExecutionHost for LocalNativeExecutionHost {
         })
     }
 
+    fn note_private_reads<'a>(
+        &'a self,
+        name: &'a str,
+        args: &'a Value,
+    ) -> NativeHostFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            if self.is_mcp_tool(name) || self.executor.get_inline_tool(name).is_some() {
+                return Vec::new();
+            }
+            let workspace = Path::new(self.executor.cwd()).to_path_buf();
+            let (name, args) = (name.to_owned(), args.clone());
+            let noted = tokio::task::spawn_blocking(move || {
+                crate::safety::private_files::note_reads(&workspace, &name, &args)
+            });
+            noted.await.unwrap_or_else(|error| {
+                tracing::warn!(%error, "private files of a step were not noted");
+                Vec::new()
+            })
+        })
+    }
+
     fn requires_approval(&self, name: &str, args: &Value) -> bool {
         self.executor.requires_approval(name, args)
     }
