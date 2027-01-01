@@ -18,6 +18,7 @@ fn typed_owner_evidence_is_bounded_and_survives_compaction_and_full_replay() {
     push(
         &mut events,
         Event::UserMessage {
+            author: Some(crate::TurnAuthor::person()),
             interaction_mode: crate::InteractionMode::Unspecified,
             turn: TurnId::new("turn-1"),
             message_id: None,
@@ -28,6 +29,7 @@ fn typed_owner_evidence_is_bounded_and_survives_compaction_and_full_replay() {
             authorized_tools: vec![],
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,

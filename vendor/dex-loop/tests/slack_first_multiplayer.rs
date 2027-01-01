@@ -11,6 +11,7 @@ use serde_json::json;
 
 fn message_from(principal: PrincipalId, turn: &str, text: &str) -> Event {
     Event::UserMessage {
+        author: Some(dex_loop::TurnAuthor::person()),
         interaction_mode: dex_loop::InteractionMode::Unspecified,
         turn: TurnId::new(turn),
         message_id: None,
@@ -21,6 +22,7 @@ fn message_from(principal: PrincipalId, turn: &str, text: &str) -> Event {
         authorized_tools: vec![],
         model_binding: None,
         context_window_tokens: None,
+        max_cost_micros: None,
         voice: None,
         approval_mode: ApprovalMode::Interactive,
         page: None,

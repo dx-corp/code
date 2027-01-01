@@ -4,7 +4,10 @@ import { readdir, readFile } from "node:fs/promises";
 import { dirname, extname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// The test points the check at a small tree of its own.
+const ROOT = process.argv[2]
+	? resolve(process.argv[2])
+	: resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SCAN_ROOTS = ["."];
 const TYPESCRIPT_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
 const SOURCE_EXTENSIONS = new Set([...TYPESCRIPT_EXTENSIONS, ".js", ".jsx", ".mjs", ".cjs"]);
@@ -12,6 +15,9 @@ const SKIP_SEGMENTS = new Set(["dist", "node_modules", "target", "coverage", ".g
 // dex-for-mac/ is the Electron menu bar app. It is not agent-runtime source and
 // holds no agent runtime. Anything promoted out of it is scanned again here.
 const VENDORED_ROOTS = new Set(["dex-for-mac"]);
+// switchyard/ is the Deixic Code desktop app, which is written in TypeScript.
+// Only the TypeScript rule is lifted there; the content rules below still apply.
+const TYPESCRIPT_ROOT = "switchyard/";
 
 const CONTENT_RULES = [
 	["Agent construction", /\bnew\s+Agent\s*\(/g],
@@ -58,7 +64,7 @@ const files = (await Promise.all(SCAN_ROOTS.map(collectFiles))).flat().sort();
 
 for (const absolute of files) {
 	const path = normalized(relative(ROOT, absolute));
-	if (TYPESCRIPT_EXTENSIONS.has(extname(path))) {
+	if (TYPESCRIPT_EXTENSIONS.has(extname(path)) && !path.startsWith(TYPESCRIPT_ROOT)) {
 		violations.push({ path, line: 1, rule: "TypeScript source is not allowed" });
 		continue;
 	}

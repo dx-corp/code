@@ -408,13 +408,43 @@ pub struct Usage {
         skip_serializing_if = "is_zero"
     )]
     pub cache_creation_input_tokens: u64,
+    /// What a spend cap counts for the part of this response that came with no
+    /// price ([`Usage::assume_unpriced`]). Never a recorded cost.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub assumed_cost_micros: u64,
 }
 
 fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
+/// Dollars per million tokens assumed for a response with no price: the dearest
+/// rate a turn can be billed, a long prompt on the fast tier of the dearest
+/// model. Input is the cache-write rate. A cap then stops early, never late.
+const UNPRICED_INPUT_USD_PER_MILLION: u64 = 50;
+const UNPRICED_OUTPUT_USD_PER_MILLION: u64 = 150;
+
 impl Usage {
+    /// Counts an unpriced or partly priced response at the assumed price, less
+    /// the part whose cost is known.
+    #[must_use]
+    pub fn assume_unpriced(mut self) -> Self {
+        self.assumed_cost_micros = self
+            .input_tokens
+            .saturating_mul(UNPRICED_INPUT_USD_PER_MILLION)
+            .saturating_add(
+                self.output_tokens
+                    .saturating_mul(UNPRICED_OUTPUT_USD_PER_MILLION),
+            )
+            .saturating_sub(self.cost_micros);
+        self
+    }
+
+    /// What a budget counts: the recorded cost and what is assumed for the rest.
+    pub fn budgeted_cost_micros(&self) -> u64 {
+        self.cost_micros.saturating_add(self.assumed_cost_micros)
+    }
+
     pub fn tokens(&self) -> u64 {
         self.input_tokens.saturating_add(self.output_tokens)
     }
@@ -425,6 +455,9 @@ impl AddAssign for Usage {
         self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
         self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
         self.cost_micros = self.cost_micros.saturating_add(other.cost_micros);
+        self.assumed_cost_micros = self
+            .assumed_cost_micros
+            .saturating_add(other.assumed_cost_micros);
         self.cache_read_input_tokens = self
             .cache_read_input_tokens
             .saturating_add(other.cache_read_input_tokens);
@@ -868,6 +901,7 @@ impl ErrorClass {
             "context_length_exceeded" | "context_capacity" | "governance_input_too_large" => {
                 Self::ContextCapacity
             }
+            crate::TURN_SPEND_CAP => Self::BudgetExhausted,
             "rate_limit_error"
             | "rate_limit_exceeded"
             | "resource_exhausted"
@@ -1091,6 +1125,11 @@ impl QuestionPurpose {
 pub enum Event {
     /// Starts a turn under `principal`.
     UserMessage {
+        /// Who wrote `text`, stated by the code that started the turn. Rows
+        /// written before this field carry none, and none of their text is
+        /// taken as a person's own words.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        author: Option<crate::TurnAuthor>,
         #[serde(default, skip_serializing_if = "InteractionMode::is_unspecified")]
         interaction_mode: InteractionMode,
         turn: TurnId,
@@ -1124,6 +1163,10 @@ pub enum Event {
         /// Host catalog capacity. Absent or zero means unknown.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         context_window_tokens: Option<u64>,
+        /// The most this turn may spend, in millionths of a US dollar, set by the
+        /// authenticated host. Absent means no cap of its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_cost_micros: Option<u64>,
         /// The workspace writing policy and the sender's voice choice,
         /// resolved by the authenticated host. Prompt data only; grants no
         /// authority. Older turns carry none and render no voice.
@@ -1761,6 +1804,7 @@ mod tests {
     fn events_round_trip_through_json() {
         let events = vec![
             Event::UserMessage {
+                author: Some(crate::TurnAuthor::person()),
                 interaction_mode: crate::InteractionMode::Unspecified,
                 turn: TurnId::new("t1"),
                 message_id: Some(MessageId::new("m1")),
@@ -1770,6 +1814,7 @@ mod tests {
                 authorized_tools: Vec::new(),
                 model_binding: None,
                 context_window_tokens: None,
+                max_cost_micros: None,
                 voice: None,
                 approval_mode: ApprovalMode::Interactive,
                 client_tools: vec![ClientToolSpec {
@@ -1886,6 +1931,7 @@ mod tests {
     #[test]
     fn user_message_without_message_id_round_trips_to_none() {
         let event = Event::UserMessage {
+            author: Some(crate::TurnAuthor::person()),
             interaction_mode: crate::InteractionMode::Unspecified,
             turn: TurnId::new("t1"),
             message_id: None,
@@ -1896,6 +1942,7 @@ mod tests {
             authorized_tools: Vec::new(),
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,
@@ -1921,6 +1968,7 @@ mod tests {
         assert_eq!(
             back,
             Event::UserMessage {
+                author: None,
                 interaction_mode: crate::InteractionMode::Unspecified,
                 turn: TurnId::new("t1"),
                 message_id: None,
@@ -1931,6 +1979,7 @@ mod tests {
                 authorized_tools: Vec::new(),
                 model_binding: None,
                 context_window_tokens: None,
+                max_cost_micros: None,
                 voice: None,
                 approval_mode: ApprovalMode::Interactive,
                 page: None,
@@ -2143,6 +2192,7 @@ mod tests {
             cost_micros: 1,
             cache_read_input_tokens: 7,
             cache_creation_input_tokens: 1,
+            assumed_cost_micros: 0,
         });
         let value = serde_json::to_value(&usage).expect("encode");
         assert_eq!(

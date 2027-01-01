@@ -442,6 +442,7 @@ async fn shared_model_preserves_optional_ports_inputs_and_results() {
     context.observe(
         Cursor(1),
         &Event::UserMessage {
+            author: None,
             interaction_mode: dex_loop::InteractionMode::Unspecified,
             turn: TurnId::new("original-turn"),
             message_id: None,
@@ -457,6 +458,7 @@ async fn shared_model_preserves_optional_ports_inputs_and_results() {
             specialist_profile: None,
             asker: None,
             approval_mode: ApprovalMode::Interactive,
+            max_cost_micros: None,
         },
     );
     let entries = vec![dex_loop::Entry {

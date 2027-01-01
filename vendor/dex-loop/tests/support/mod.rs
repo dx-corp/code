@@ -101,6 +101,7 @@ pub struct FakeLog {
 /// Alice's `UserMessage` for `turn`, with no attachments or client tools.
 pub fn user_message(turn: &str, text: &str) -> Event {
     Event::UserMessage {
+        author: Some(dex_loop::TurnAuthor::person()),
         interaction_mode: dex_loop::InteractionMode::Unspecified,
         turn: TurnId::new(turn),
         message_id: None,
@@ -111,6 +112,7 @@ pub fn user_message(turn: &str, text: &str) -> Event {
         authorized_tools: Vec::new(),
         model_binding: None,
         context_window_tokens: None,
+        max_cost_micros: None,
         voice: None,
         approval_mode: dex_loop::ApprovalMode::Interactive,
         page: None,
@@ -149,6 +151,7 @@ impl FakeLog {
         client_tools: Vec<ClientToolSpec>,
     ) -> Context {
         self.host_append(Event::UserMessage {
+            author: Some(dex_loop::TurnAuthor::person()),
             interaction_mode: dex_loop::InteractionMode::Unspecified,
             turn: TurnId::new(turn),
             message_id: None,
@@ -159,6 +162,7 @@ impl FakeLog {
             authorized_tools: Vec::new(),
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode: dex_loop::ApprovalMode::Interactive,
             page: None,
@@ -177,6 +181,7 @@ impl FakeLog {
         approval_mode: dex_loop::ApprovalMode,
     ) -> Context {
         self.host_append(Event::UserMessage {
+            author: Some(dex_loop::TurnAuthor::person()),
             interaction_mode: dex_loop::InteractionMode::Unspecified,
             turn: TurnId::new(turn),
             message_id: None,
@@ -187,6 +192,7 @@ impl FakeLog {
             authorized_tools: Vec::new(),
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode,
             page: None,
@@ -507,6 +513,8 @@ struct ToolState {
     on_run: Option<Hook>,
     runs: Vec<RunRecord>,
     policy_checks: Vec<(CallId, PrincipalId)>,
+    /// What the safety review of each call to a tool costs.
+    review_costs: HashMap<String, u64>,
     /// Every call `Tools::wrap_client_result` was asked to finish, in order.
     wrapped: Vec<CallId>,
     /// Stored outputs of identical calls hold the same content.
@@ -543,6 +551,14 @@ impl FakeTools {
             duplicates: Arc::from([]),
             state: Arc::default(),
         }
+    }
+
+    /// Every call to `tool` is reviewed first, at `cost`, as the host's guardian
+    /// does: one that does not fit what the turn can spend is denied.
+    #[allow(dead_code)] // configured by the spend cap scenarios
+    pub fn with_review_cost(self, tool: &str, cost: u64) -> Self {
+        lock(&self.state).review_costs.insert(tool.into(), cost);
+        self
     }
 
     /// Tools whose identical repeat in a turn is a duplicate (connector
@@ -781,6 +797,19 @@ impl Tools for FakeTools {
         state
             .policy_checks
             .push((call.id.clone(), call.principal.clone()));
+        if let Some(&cost_micros) = state.review_costs.get(call.tool.as_str()) {
+            let review = dex_loop::ReviewSpend::hold(cost_micros);
+            if review.allowed().is_some_and(|left| left < cost_micros) {
+                review.settle(Usage::default());
+                return Verdict::Deny("its safety check does not fit".into());
+            }
+            review.settle(Usage {
+                input_tokens: 100,
+                output_tokens: 10,
+                cost_micros,
+                ..Usage::default()
+            });
+        }
         let by_principal = (call.tool.to_string(), call.principal.clone());
         state
             .principal_verdicts
@@ -1134,6 +1163,7 @@ pub fn approval(id: &str) -> Verdict {
 pub fn crashed_after_start(log: &FakeLog, call: &ProposedCall) {
     for event in [
         Event::UserMessage {
+            author: Some(dex_loop::TurnAuthor::person()),
             interaction_mode: dex_loop::InteractionMode::Unspecified,
             turn: TurnId::new("t1"),
             message_id: None,
@@ -1144,6 +1174,7 @@ pub fn crashed_after_start(log: &FakeLog, call: &ProposedCall) {
             authorized_tools: Vec::new(),
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode: dex_loop::ApprovalMode::Interactive,
             page: None,

@@ -175,11 +175,15 @@ impl<M: Model + 'static> HostTurnRun<M> {
             .collect();
         local
             .append(&[Event::UserMessage {
+                // Chats, schedules and other agents all start turns here, and the
+                // caller does not say which words a person typed.
+                author: None,
                 interaction_mode: dex_loop::InteractionMode::Unspecified,
                 turn: turn.turn,
                 message_id: None,
                 model_binding: None,
                 context_window_tokens: None,
+                max_cost_micros: None,
                 voice: None,
                 page: None,
                 specialist_profile: None,

@@ -2991,6 +2991,7 @@ mod fathom;
 mod mcp_output;
 mod subagent_host;
 mod tool_registry;
+mod tool_server_failures;
 pub use tool_registry::ToolRegistry;
 #[cfg(test)]
 mod tests;

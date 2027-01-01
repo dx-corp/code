@@ -519,6 +519,7 @@ impl ChunkTranslator {
                     cache_read_input_tokens: cache_read_tokens.unwrap_or_default(),
                     cache_creation_input_tokens: cache_creation_tokens.unwrap_or_default(),
                     cost_micros: 0,
+                    assumed_cost_micros: 0,
                 });
                 Vec::new()
             }
@@ -776,11 +777,13 @@ mod tests {
             &[(
                 dex_loop::Cursor(1),
                 dex_loop::Event::UserMessage {
+                    author: None,
                     interaction_mode: dex_loop::InteractionMode::Unspecified,
                     turn: dex_loop::TurnId::new("t1"),
                     message_id: None,
                     model_binding: None,
                     context_window_tokens: None,
+                    max_cost_micros: None,
                     voice: None,
                     page: None,
                     specialist_profile: None,

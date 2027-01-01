@@ -168,6 +168,7 @@ async fn scratch_state_is_partitioned_by_the_accepted_principal() {
     );
     assert_eq!(outer_result(&log, "alice-1-1-0").0, Outcome::Succeeded);
     log.host_append(Event::UserMessage {
+        author: Some(dex_loop::TurnAuthor::person()),
         interaction_mode: dex_loop::InteractionMode::Unspecified,
         turn: TurnId::new("bob-1"),
         message_id: None,
@@ -178,6 +179,7 @@ async fn scratch_state_is_partitioned_by_the_accepted_principal() {
         authorized_tools: vec![],
         model_binding: None,
         context_window_tokens: None,
+        max_cost_micros: None,
         voice: None,
         approval_mode: dex_loop::ApprovalMode::Interactive,
         page: None,

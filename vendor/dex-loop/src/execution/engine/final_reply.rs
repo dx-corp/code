@@ -7,6 +7,7 @@ use crate::content_policy::{AuthoredContent, ContentPolicyScope, evaluate_conten
 use crate::context::Context;
 use crate::event::{ErrorCode, Event, Usage};
 use crate::ports::{Effects, Fenced, Log, Model, Tools};
+use crate::review_spend::ReviewSpend;
 use crate::sanitize::Sanitizer;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -214,6 +215,8 @@ pub struct Reflection {
     /// A substantive disagreement can use the remaining repair allowance
     /// if the check cannot keep any of the reply.
     pub retry_if_unsalvageable: bool,
+    /// A closing line for the published reply: the check could not be paid for.
+    pub unchecked: Option<&'static str>,
 }
 
 impl Reflection {
@@ -345,7 +348,9 @@ where
             message: ANSWER_UNSUPPORTED_LINE.to_owned(),
         };
         // A last answer-only call may still be checked, but there must be
-        // time, tokens and cost left for the review itself.
+        // time, tokens and cost left for the review itself. A capped turn asks
+        // anyway: the gateway sends no check that does not fit, the answer
+        // goes out, and it says that it was not checked.
         if self.budget.exhausted(0, usage, started.elapsed()).is_some() {
             return Ok(deferred.then(unsupported));
         }
@@ -359,10 +364,17 @@ where
             self.emit(ctx, vec![note]).await?;
         }
         let remaining_wall = self.budget.wall.saturating_sub(started.elapsed());
+        let reviews = ReviewSpend::new(
+            ctx.max_cost_micros()
+                .map(|cap| cap.saturating_sub(usage.budgeted_cost_micros())),
+        );
         let result = tokio::select! {
             biased;
             () = cancel.cancelled() => Ok(Reflection::default()),
-            result = tokio::time::timeout(remaining_wall, self.reflection(ctx, reply.as_str())) => result,
+            result = tokio::time::timeout(
+                remaining_wall,
+                reviews.scope(self.reflection(ctx, reply.as_str())),
+            ) => result,
         };
         // The review's own model spend joins the step's usage, so the turn's
         // budget counts it whatever happens next.
@@ -386,7 +398,15 @@ where
                 }));
             }
         };
+        let unchecked = |reply: &mut String| {
+            if let Some(line) = reflection.unchecked {
+                reply.truncate(reply.trim_end().len());
+                reply.push_str("\n\n");
+                reply.push_str(line);
+            }
+        };
         let Some(feedback) = reflection.facts.clone() else {
+            unchecked(reply);
             return Ok(None);
         };
         if ctx.has_queued_steers() {
@@ -394,7 +414,7 @@ where
         }
         let can_repair = ctx.content_policy_repairs() < MAX_CONTENT_POLICY_REPAIRS
             && self
-                .budget
+                .turn_budget(ctx)
                 .exhausted(step, usage, started.elapsed())
                 .is_none();
         if !try_salvage && can_repair {
@@ -446,6 +466,7 @@ where
         Ok(match salvaged {
             Some(salvaged) => {
                 *reply = salvaged;
+                unchecked(reply);
                 None
             }
             None if can_repair && reflection.retry_if_unsalvageable => {

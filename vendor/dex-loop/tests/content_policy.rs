@@ -24,6 +24,7 @@ fn budget() -> Budget {
 
 fn start(log: &FakeLog, policy: TurnContentPolicy) -> Context {
     log.host_append(Event::UserMessage {
+        author: Some(dex_loop::TurnAuthor::person()),
         interaction_mode: dex_loop::InteractionMode::Unspecified,
         turn: TurnId::new("policy-turn"),
         message_id: None,
@@ -34,6 +35,7 @@ fn start(log: &FakeLog, policy: TurnContentPolicy) -> Context {
         authorized_tools: Vec::new(),
         model_binding: None,
         context_window_tokens: None,
+        max_cost_micros: None,
         voice: Some(Box::new(TurnVoice {
             policy: Some(policy),
             tone: Vec::new(),

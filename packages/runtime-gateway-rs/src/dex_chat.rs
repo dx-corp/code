@@ -36,7 +36,7 @@ use maestro_dex_host::{
 use maestro_local_host::agent::dex_loop_execution_host;
 use maestro_local_host::agent::{NativeAgentConfig, dex_loop_execution_host_for_turn};
 use maestro_local_host::ai::ManagedGatewayReceipt;
-use maestro_runtime::agent::native_host::{ApprovalMode, NativeExecutionHostHandle};
+use maestro_runtime::agent::native_host::{ApprovalMode, NativeExecutionHostHandle, Permissions};
 use maestro_runtime::agent::{CredentialVault, ToolResponseConsumption};
 
 /// The principal a local gateway turn acts under. The gateway's own
@@ -88,6 +88,11 @@ fn request_model_name(model: &str) -> String {
 /// the native actor did for the same request.
 pub(crate) async fn compose(request: KernelRequest) -> Result<Kernel, String> {
     compose_for_mode(request, crate::chat::InteractionMode::Implement, None).await
+}
+
+/// A kernel whose turn runs none of the person's or the project's hooks.
+pub(crate) async fn compose_without_hooks(request: KernelRequest) -> Result<Kernel, String> {
+    compose_for_mode(request, crate::chat::InteractionMode::Discuss, None).await
 }
 
 async fn compose_for_mode(
@@ -275,6 +280,8 @@ pub(crate) struct Transcript {
     pub thinking_started: bool,
     pub assistant_text: String,
     pub thinking_text: String,
+    /// Where each text began its latest response, to keep responses apart.
+    response_from: (usize, usize),
     pub tools: Vec<Value>,
     pub usage: Option<TokenUsage>,
     pub error: Option<String>,
@@ -282,6 +289,15 @@ pub(crate) struct Transcript {
     project_desktop_charts: bool,
     started: HashMap<String, String>,
     calls: HashMap<String, (String, Value)>,
+}
+
+/// Adds to what a turn said. A response that follows another starts a new
+/// paragraph, as its words were written apart.
+fn push_response(all: &mut String, response_from: usize, text: &str) {
+    if all.len() == response_from && !all.is_empty() && !text.is_empty() {
+        all.push_str("\n\n");
+    }
+    all.push_str(text);
 }
 
 impl Transcript {
@@ -292,6 +308,7 @@ impl Transcript {
     fn start_response(&mut self, frames: &mut Vec<Value>) {
         if !self.response_started {
             self.response_started = true;
+            self.response_from = (self.assistant_text.len(), self.thinking_text.len());
             frames.push(serde_json::json!({ "type": "message_start", "message": self.message() }));
         }
     }
@@ -310,7 +327,7 @@ impl Transcript {
         let event = match observed {
             Observed::Text(text) => {
                 self.start_response(&mut frames);
-                self.assistant_text.push_str(&text);
+                push_response(&mut self.assistant_text, self.response_from.0, &text);
                 frames.push(serde_json::json!({
                     "type": "message_update",
                     "message": self.message(),
@@ -332,7 +349,7 @@ impl Transcript {
                         "assistantMessageEvent": { "type": "thinking_start", "contentIndex": 0, "partial": message }
                     }));
                 }
-                self.thinking_text.push_str(&text);
+                push_response(&mut self.thinking_text, self.response_from.1, &text);
                 frames.push(serde_json::json!({
                     "type": "message_update",
                     "message": self.message(),
@@ -482,6 +499,9 @@ pub(crate) struct DexChatTurn<'a> {
     pub prompt: String,
     pub client_tools: Vec<ToolDefinition>,
     pub interaction_mode: crate::chat::InteractionMode,
+    /// The person's permission choice; only a desktop turn they are watching
+    /// uses it.
+    pub permissions: Permissions,
     /// Prepared attachment files; images reach the model as image blocks.
     pub attachments: Vec<String>,
     pub thinking_enabled: bool,
@@ -557,6 +577,15 @@ fn interactive_desktop_turn(
             Some((session_id, turn_id))
         }
         _ => None,
+    }
+}
+
+/// A turn from anywhere else, or with nobody there, keeps asking.
+fn desktop_permissions(choice: Permissions, watched_desktop_turn: bool) -> Permissions {
+    if watched_desktop_turn {
+        choice
+    } else {
+        Permissions::Supervised
     }
 }
 
@@ -784,6 +813,7 @@ async fn drive<W: ChatEventWriter>(
             || turn.auth.source != crate::auth::AuthSource::StaticGatewayKey,
         turn.unattended || session_mode == "auto",
     );
+    let permissions = desktop_permissions(turn.permissions, desktop_turn.is_some());
     let kernel = compose_for_mode(
         KernelRequest {
             model: turn.model.clone(),
@@ -844,7 +874,9 @@ async fn drive<W: ChatEventWriter>(
             native_owner.is_some() && !state.config.native_code_hosted,
         )
         .await
+        .with_permissions(permissions)
     };
+    let failed_tool_servers = kernel.host.failed_tool_servers();
     let request = host_turn(
         turn.session_id.as_deref().unwrap_or("chat"),
         dir,
@@ -871,6 +903,14 @@ async fn drive<W: ChatEventWriter>(
     sink.send(serde_json::json!({ "type": "agent_start" }))
         .await;
     sink.send(serde_json::json!({ "type": "turn_start" })).await;
+    if !failed_tool_servers.is_empty() {
+        let servers: Vec<_> = failed_tool_servers
+            .iter()
+            .map(|(name, reason)| serde_json::json!({ "name": name, "reason": reason }))
+            .collect();
+        sink.send(serde_json::json!({ "type": "tool_servers_failed", "servers": servers }))
+            .await;
+    }
 
     let mut transcript = Transcript {
         project_desktop_charts: native_owner.is_some(),
@@ -1329,6 +1369,34 @@ mod tests {
     }
 
     #[test]
+    fn responses_in_one_turn_are_saved_as_separate_paragraphs() {
+        use maestro_dex_host::dex_loop::Cursor;
+        let mut transcript = Transcript::default();
+        let thinking = |text: &str| {
+            Observed::Event(
+                Cursor(1),
+                Box::new(Event::ThinkingDelta { text: text.into() }),
+            )
+        };
+        transcript.apply(thinking("Look "));
+        transcript.apply(thinking("first."));
+        transcript.apply(Observed::Text("I'll read ".into()));
+        transcript.apply(Observed::Text("the file.".into()));
+        // What a completed model step does before its tools run.
+        transcript.response_started = false;
+        transcript.apply(thinking("Now answer."));
+        transcript.apply(Observed::Text("I already ".into()));
+        let frames = transcript.apply(Observed::Text("have it.".into()));
+        assert_eq!(
+            transcript.assistant_text,
+            "I'll read the file.\n\nI already have it."
+        );
+        assert_eq!(transcript.thinking_text, "Look first.\n\nNow answer.");
+        // The piece itself is what the model wrote.
+        assert_eq!(frames[0]["assistantMessageEvent"]["delta"], "have it.");
+    }
+
+    #[test]
     fn denials_never_reach_the_transcript() {
         let mut transcript = Transcript::default();
         let call = maestro_dex_host::dex_loop::CallId::new("c1");
@@ -1436,6 +1504,9 @@ mod tests {
         assert!(interactive_desktop_turn(owner(), Discuss, false, false).is_none());
         assert!(interactive_desktop_turn(owner(), Implement, true, false).is_none());
         assert!(interactive_desktop_turn(owner(), Implement, false, true).is_none());
+        let full = Permissions::from_choice(Some("full-access"));
+        assert_eq!(desktop_permissions(full, true), Permissions::Full);
+        assert_eq!(desktop_permissions(full, false), Permissions::Supervised);
     }
 
     #[tokio::test]

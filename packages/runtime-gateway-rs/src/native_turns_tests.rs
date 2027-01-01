@@ -292,6 +292,77 @@ fn bounded_replay_requires_snapshot_and_preserves_approval_projection() {
 }
 
 #[test]
+fn a_long_answer_can_still_be_read_piece_by_piece() {
+    let runtime = NativeTurnRuntime::default();
+    let turn = accept(&runtime, "turn-1", "one").turn;
+    let mut whole = "x".repeat(25 * 1024);
+    for index in 0..100 {
+        let added = format!(" word-{index}");
+        whole.push_str(&added);
+        turn.publish(serde_json::json!({
+            "type": "message_update",
+            "message": {"role": "assistant", "content": whole},
+            "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": added}
+        }));
+    }
+    let snapshot = turn.snapshot(&runtime.epoch, 0, vec![]);
+    assert_eq!(snapshot["resetRequired"], false);
+    let events = snapshot["events"].as_array().unwrap();
+    assert_eq!(events.len(), 100);
+    for (index, item) in events.iter().enumerate() {
+        let event = &item["event"];
+        assert_eq!(
+            event["assistantMessageEvent"]["delta"],
+            format!(" word-{index}")
+        );
+        assert!(event.get("message").is_none());
+    }
+    // A reader that joins late still gets the whole message, once.
+    assert_eq!(snapshot["message"]["content"], whole);
+    let latest = snapshot["projectionEvents"].as_array().unwrap();
+    assert_eq!(latest.len(), 1);
+    assert_eq!(latest[0]["message"]["content"], whole);
+}
+
+#[test]
+fn a_reader_that_pauses_during_a_long_answer_can_catch_up() {
+    let runtime = NativeTurnRuntime::default();
+    let turn = accept(&runtime, "turn-1", "one").turn;
+    let added = "a line of the answer that is about this long\n";
+    let mut whole = String::new();
+    for _ in 0..4000 {
+        whole.push_str(added);
+        turn.publish(serde_json::json!({
+            "type": "message_update",
+            "message": {"role": "assistant", "content": "the answer so far"},
+            "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": added}
+        }));
+    }
+    // The events that close a turn each repeat the whole answer.
+    let message = serde_json::json!({"role": "assistant", "content": whole});
+    turn.publish(serde_json::json!({"type": "message_end", "message": message}));
+    turn.publish(serde_json::json!({"type": "turn_end", "message": message}));
+    turn.publish(serde_json::json!({"type": "agent_end", "messages": [message]}));
+    let snapshot = turn.snapshot(&runtime.epoch, 0, vec![]);
+    assert_eq!(snapshot["resetRequired"], false);
+    let events = snapshot["events"].as_array().unwrap();
+    assert_eq!(events.len(), 4003);
+    let read: String = events
+        .iter()
+        .filter_map(|item| item["event"]["assistantMessageEvent"]["delta"].as_str())
+        .collect();
+    assert_eq!(read, whole);
+
+    // Once finished for a while, it gives most of that memory back.
+    turn.publish(serde_json::json!({"type": "done"}));
+    turn.data.lock().unwrap().finished_at = Some(Instant::now().checked_sub(CATCH_UP * 2).unwrap());
+    accept(&runtime, "turn-2", "two");
+    let data = turn.data.lock().unwrap();
+    assert!(data.replay.len() <= FINISHED_REPLAY_EVENTS);
+    assert!(data.replay_bytes <= FINISHED_REPLAY_BYTES);
+}
+
+#[test]
 fn restarted_owner_does_not_recover_or_resubmit_an_old_turn() {
     let first = NativeTurnRuntime::default();
     accept(&first, "turn-1", "one");
@@ -656,8 +727,7 @@ fn projection_replacement_and_eviction_use_exact_encoded_bytes() {
     assert_eq!(full["projectionTruncated"], false);
     assert_eq!(full["projectionEvents"], json!([tool, status]));
     assert_eq!(full["events"], json!([{"sequence":3,"event":status}]));
-    // The oversized tool cleared replay. Only the immediately preceding cursor is valid.
-    for cursor in [1, 4, u64::MAX] {
+    for cursor in [4, u64::MAX] {
         let snapshot = turn.snapshot(&runtime.epoch, cursor, vec![]);
         assert_eq!(snapshot["resetRequired"], true);
         assert_eq!(snapshot["events"], json!([]));
@@ -668,6 +738,14 @@ fn projection_replacement_and_eviction_use_exact_encoded_bytes() {
     assert_eq!(evicted["projectionTruncated"], true);
     assert_eq!(evicted["projectionEvents"], json!([larger]));
     assert_eq!(evicted["events"], json!([]));
+    // Large events use up the replay's bytes long before its count of events.
+    for _ in 0..=MAX_REPLAY_BYTES / MAX_PROJECTION_BYTES {
+        turn.publish(tool.clone());
+    }
+    let rolled = turn.snapshot(&runtime.epoch, 4, vec![]);
+    assert_eq!(rolled["resetRequired"], true);
+    assert_eq!(rolled["events"], json!([]));
+    assert!(turn.data.lock().unwrap().replay_bytes <= MAX_REPLAY_BYTES);
 }
 
 #[test]
@@ -681,14 +759,22 @@ fn approval_budget_and_resolution_are_independent_of_replay() {
     let second = json!({"type":"action_approval_required","request":{"id":"b"}});
     turn.publish(first.clone());
     turn.publish(second.clone());
+    // Roll the replay past both requests.
+    for _ in 0..MAX_REPLAY_EVENTS {
+        turn.publish(json!({"type":"tick"}));
+    }
+    let end = 2 + MAX_REPLAY_EVENTS as u64;
     let full = turn.snapshot(&runtime.epoch, 0, vec![]);
     assert_eq!(full["resetRequired"], true);
     assert_eq!(full["pendingApprovals"], json!([first]));
     assert_eq!(full["projectionTruncated"], true);
     turn.publish(json!({"type":"action_approval_resolved","requestId":"a"}));
     turn.publish(second.clone());
-    let resolved = turn.snapshot(&runtime.epoch, 2, vec![]);
+    let resolved = turn.snapshot(&runtime.epoch, end, vec![]);
     assert_eq!(resolved["pendingApprovals"], json!([second]));
     assert_eq!(resolved["projectionEvents"], json!([second]));
-    assert_eq!(resolved["events"][1], json!({"sequence":4,"event":second}));
+    assert_eq!(
+        resolved["events"][1],
+        json!({"sequence":end + 2,"event":second})
+    );
 }

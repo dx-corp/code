@@ -46,6 +46,7 @@ fn now_ms() -> i64 {
 /// -- the log a warm engine would have written before parking it.
 fn log_up_to_model_step(log: &FakeLog, call: &ProposedCall) {
     log.host_append(Event::UserMessage {
+        author: Some(dex_loop::TurnAuthor::person()),
         interaction_mode: dex_loop::InteractionMode::Unspecified,
         turn: TurnId::new("t1"),
         message_id: None,
@@ -56,6 +57,7 @@ fn log_up_to_model_step(log: &FakeLog, call: &ProposedCall) {
         authorized_tools: Vec::new(),
         model_binding: None,
         context_window_tokens: None,
+        max_cost_micros: None,
         voice: None,
         approval_mode: dex_loop::ApprovalMode::Interactive,
         page: None,

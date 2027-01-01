@@ -2375,6 +2375,7 @@ async fn compaction_usage_is_durable_and_stops_an_exhausted_turn_before_dispatch
                     input_tokens: 100,
                     output_tokens: 0,
                     cost_micros: 1,
+                    assumed_cost_micros: 0,
                 },
             }
         }

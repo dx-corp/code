@@ -1,5 +1,37 @@
 use super::*;
 
+/// The app saves as it runs, so a test app pointed at the real folder leaves
+/// made-up conversations in the history of whoever runs the tests.
+#[tokio::test]
+async fn a_test_app_never_saves_to_the_real_history() {
+    let mut app = new_test_app();
+    let folder = app.session_manager.sessions_dir().to_path_buf();
+    let real = crate::session::sessions_dir(app.session_manager.cwd());
+    let history = real.parent().expect("history folder");
+    assert!(!folder.starts_with(history), "{}", folder.display());
+
+    app.handle_agent_message(FromAgent::SideQuestionEnd {
+        side_id: "side-1".to_string(),
+        question: "question".to_string(),
+        answer: "answer".to_string(),
+        standalone: true,
+        error: None,
+        provider_error_kind: None,
+        usage: None,
+    })
+    .await
+    .expect("side question");
+    let saved = std::fs::read_dir(&folder)
+        .expect("test folder")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|kind| kind == "jsonl"))
+        .count();
+    assert_eq!(
+        saved, 1,
+        "the conversation belongs in the test's own folder"
+    );
+}
+
 #[test]
 fn auto_chart_restores_successful_structured_and_legacy_tool_results() {
     let directory = tempfile::tempdir().unwrap();

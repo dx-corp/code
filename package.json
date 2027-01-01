@@ -37,7 +37,7 @@
     "check:localization": "python3 scripts/check-localization.py && python3 scripts/test_check_localization.py",
     "check:deixic-code-naming": "node scripts/check-deixic-code-naming.mjs && node --test scripts/check-deixic-code-naming.test.mjs",
     "check:workspace-contract": "node scripts/check-workspace-contract.mjs",
-    "check:rust-only-runtime": "node scripts/check-rust-only-runtime.mjs && node scripts/check-rust-only-docs.mjs",
+    "check:rust-only-runtime": "node scripts/check-rust-only-runtime.mjs && node --test scripts/check-rust-only-runtime.test.mjs && node scripts/check-rust-only-docs.mjs",
     "check:helm-probes": "node --test scripts/check-helm-probes.test.mjs",
     "verify:runtime-deps": "npm run check:rust-only-runtime",
     "check:doc-paths": "node scripts/check-doc-paths.mjs",

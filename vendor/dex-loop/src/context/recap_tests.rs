@@ -23,6 +23,7 @@ impl Log {
 
     fn user(&mut self, turn: &str, text: &str, attachments: Vec<ArtifactRef>) {
         self.push(Event::UserMessage {
+            author: Some(crate::TurnAuthor::person()),
             interaction_mode: crate::InteractionMode::Unspecified,
             turn: TurnId::new(turn),
             message_id: None,
@@ -33,6 +34,7 @@ impl Log {
             authorized_tools: vec![],
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,

@@ -15,6 +15,8 @@ mod authorized_tools;
 
 #[path = "budget_contract.rs"]
 mod budget_contract;
+#[path = "spend_cap.rs"]
+mod spend_cap;
 
 #[path = "client_tool_replay.rs"]
 mod client_tool_replay;

@@ -694,6 +694,7 @@ pub(super) async fn wake_native(
         thinking_level: None,
         session_id: Some(id.into()),
         tools: Vec::new(),
+        permission_mode: Value::Null,
         messages: vec![ChatMessage {
             role: "user".into(),
             content: Value::String(prompt),

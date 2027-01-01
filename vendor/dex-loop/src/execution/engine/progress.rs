@@ -5,13 +5,15 @@
 //! while an answer is held back, and the message a step leaves for what Dex
 //! wrote beside its tool calls.
 
+use std::time::Duration;
+
 use super::Engine;
-use crate::budget::BudgetAxis;
+use crate::budget::{Budget, BudgetAxis};
 use crate::chat_style;
 use crate::compaction::Compactor;
 use crate::context::Context;
-use crate::event::{Event, Outcome, Output, ProposedCall, ToolResult};
-use crate::ports::{Effects, Log, Model, Tools};
+use crate::event::{ErrorClass, Event, Outcome, Output, ProposedCall, ToolResult, Usage};
+use crate::ports::{Effects, Log, Model, ModelError, Tools};
 use crate::sanitize::Sanitizer;
 
 /// What a surface shows while an answer that is checked before it is shown is
@@ -78,12 +80,69 @@ pub(super) fn log_interim_rule_breaks(
     }
 }
 
+/// Why an answer-only call was: the turn's spend cap, or its steps.
+pub(super) fn answer_only_axis(ctx: &Context) -> BudgetAxis {
+    if ctx.spend_cap_reached() {
+        BudgetAxis::Cost
+    } else {
+        BudgetAxis::Steps
+    }
+}
+
 impl<L, M, T, E, S, C> Engine<L, M, T, E, S, C> {
+    /// The engine's budget with the running turn's own spend cap.
+    pub(super) fn turn_budget(&self, ctx: &Context) -> Budget {
+        self.budget.capped(ctx.max_cost_micros())
+    }
+
+    /// Counts a call of a capped turn that was sent and reported no usage: it may
+    /// have cost all it was allowed to. Nothing for a turn with no cap.
+    pub(super) fn count_lost_call(
+        ctx: &Context,
+        stopped: bool,
+        failure: Option<&ModelError>,
+        pending: &mut Vec<Event>,
+    ) {
+        let lost = stopped || failure.is_some_and(|e| e.class() == ErrorClass::DispatchUnknown);
+        let reported = pending.iter().any(|event| matches!(event, Event::Usage(_)));
+        if let Some(left) = ctx.spend_left_micros()
+            && lost
+            && !reported
+        {
+            pending.push(Event::Usage(Usage {
+                assumed_cost_micros: left,
+                ..Usage::default()
+            }));
+        }
+    }
+
+    /// Whether a failed model call is followed by another step. A lost request
+    /// changed nothing outside Dex; the step and wall budgets bound how many.
+    /// One a capped turn did not send is followed by its answer, with no tools.
+    pub(super) fn takes_fresh_step(
+        ctx: &Context,
+        error: &ModelError,
+        tools_withheld: bool,
+    ) -> bool {
+        error.class() == ErrorClass::DispatchUnknown
+            || (error.class() == ErrorClass::BudgetExhausted
+                && ctx.max_cost_micros().is_some()
+                && !tools_withheld)
+    }
+
+    pub(super) fn exhausted_budget(&self, ctx: &Context, elapsed: Duration) -> Option<BudgetAxis> {
+        if ctx.model_usage_unresolved() {
+            return Some(BudgetAxis::Cost);
+        }
+        self.turn_budget(ctx)
+            .exhausted(ctx.step(), ctx.usage(), elapsed)
+    }
+
     pub(super) fn budget_message(&self, ctx: &Context, axis: BudgetAxis) -> String {
         if ctx.model_usage_unresolved() && matches!(axis, BudgetAxis::Tokens | BudgetAxis::Cost) {
             return "model usage is unavailable after an admitted call; reconcile it before further inference or effects".into();
         }
-        let budget = &self.budget;
+        let budget = self.turn_budget(ctx);
         match axis {
             BudgetAxis::Steps => format!(
                 "step budget exhausted: {} steps and the answer-only step after them",
@@ -96,7 +155,7 @@ impl<L, M, T, E, S, C> Engine<L, M, T, E, S, C> {
             ),
             BudgetAxis::Cost => format!(
                 "cost budget exhausted: {} of {} micros",
-                ctx.usage().cost_micros,
+                ctx.usage().budgeted_cost_micros(),
                 budget.max_cost_micros
             ),
             BudgetAxis::Wall => format!("wall budget exhausted: {:?}", budget.wall),
@@ -166,7 +225,9 @@ where
     /// The step budget is spent, or the stall guard already refused the
     /// identical call: step `step` offers no tools and must answer.
     pub(super) fn tools_withheld(&self, ctx: &Context, step: u32) -> bool {
-        self.budget.answer_only(step.saturating_sub(1)) || ctx.stalled_call_refused()
+        self.budget.answer_only(step.saturating_sub(1))
+            || ctx.spend_cap_reached()
+            || ctx.stalled_call_refused()
     }
 
     /// `same_stored_result` for a call the model made itself. A script's

@@ -391,6 +391,10 @@ fi
 # (scripts/dev/sqlx/rustc.sh).
 rustc_wrapper="${SCCACHE_BIN}"
 sqlx_wrapper="${GITHUB_WORKSPACE%/}/scripts/dev/sqlx/rustc.sh"
+# A job may check this repository out below the workspace (dex-maestro-smoke.yml
+# uses platform/). Plain sccache there reuses a vendored protoc that names
+# another slot's Cargo home, which may be gone.
+[[ -x "${sqlx_wrapper}" ]] || sqlx_wrapper="${cache_source_root}/scripts/dev/sqlx/rustc.sh"
 if [[ -f "${sqlx_wrapper}" && -x "${sqlx_wrapper}" ]]; then
   rustc_wrapper="${sqlx_wrapper}"
   echo "MONO_SQLX_NEXT_RUSTC_WRAPPER=${SCCACHE_BIN}" >>"${GITHUB_ENV}"

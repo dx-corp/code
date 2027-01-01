@@ -891,7 +891,7 @@ impl ActionFirewall {
     }
 
     /// Check if a file is considered sensitive
-    fn is_sensitive_file(&self, path: &Path) -> bool {
+    pub(super) fn is_sensitive_file(&self, path: &Path) -> bool {
         let path_str = path.to_string_lossy().to_lowercase();
         let file_name = path
             .file_name()

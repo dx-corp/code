@@ -786,13 +786,13 @@ where
             return Some(format!("not executed: {}", self.budget_message(ctx, axis)));
         }
         if self.tools.codemode_model_operation(&call.tool).is_some() {
-            if self.budget.max_cost_micros != u64::MAX
+            if self.turn_budget(ctx).max_cost_micros != u64::MAX
                 && self.tools.model_cost_bound_for(call).is_none_or(|bound| {
                     bound
                         > self
-                            .budget
+                            .turn_budget(ctx)
                             .max_cost_micros
-                            .saturating_sub(ctx.usage().cost_micros)
+                            .saturating_sub(ctx.usage().budgeted_cost_micros())
                             .saturating_sub(reserved.0)
                 })
             {

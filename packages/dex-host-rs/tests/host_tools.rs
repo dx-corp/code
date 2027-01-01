@@ -19,7 +19,7 @@ use futures_util::{Stream, stream};
 use maestro_dex_host::{HEADLESS_GATED, HostTools, LocalEffects, LocalLog};
 use maestro_local_host::agent::{NativeAgentConfig, dex_loop_execution_host};
 use maestro_runtime::agent::CredentialVault;
-use maestro_runtime::agent::native_host::ApprovalMode;
+use maestro_runtime::agent::native_host::{ApprovalMode, Permissions};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -118,11 +118,13 @@ impl Turn {
             .await
             .expect("acquire log");
         log.append(&[Event::UserMessage {
+            author: None,
             interaction_mode: dex_loop::InteractionMode::Unspecified,
             turn: TurnId::new("t1"),
             message_id: None,
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             page: None,
             specialist_profile: None,
@@ -557,6 +559,74 @@ async fn policy_matches_the_native_actor() {
             .await,
         Verdict::Allow
     );
+}
+
+#[tokio::test]
+async fn each_permission_setting_stops_asking_only_for_what_it_covers() {
+    use Permissions::{Edits, Full, Routine, Supervised};
+    let workspace = TempDir::new().expect("workspace");
+    let outside = TempDir::new().expect("outside");
+    let elsewhere = outside.path().join("notes.txt").display().to_string();
+    let interactive = dex_loop::rehydrate(thread(), &[]);
+    let write = |path: &str| ("write", json!({"file_path": path, "content": "hello"}));
+    let bash = |command: &str| ("bash", json!({"command": command}));
+    for ((tool, args), unasked) in [
+        (write("notes.txt"), vec![Edits, Routine, Full]),
+        (write(".env"), vec![Full]),
+        (write(&elsewhere), vec![Full]),
+        (bash("mkdir docs"), vec![Routine, Full]),
+        (bash("mkdir docs && touch docs/a"), vec![Full]),
+        (bash(&format!("touch {elsewhere}")), vec![Full]),
+        (bash("make build"), vec![Full]),
+    ] {
+        let step = ProposedCall::new(CallId::new("c1"), ToolName::new(tool), args, alice());
+        for permissions in [Supervised, Edits, Routine, Full] {
+            let verdict = host_tools(workspace.path(), ApprovalMode::Selective)
+                .with_permissions(permissions)
+                .policy(&interactive, &step)
+                .await;
+            match verdict {
+                Verdict::Allow => {
+                    assert!(unasked.contains(&permissions), "{permissions:?} {step:?}")
+                }
+                Verdict::AskOnCall { .. } => {
+                    assert!(!unasked.contains(&permissions), "{permissions:?} {step:?}");
+                }
+                other => panic!("{permissions:?} {step:?}: {other:?}"),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_outright_refusal_stays_under_every_permission_setting() {
+    let workspace = TempDir::new().expect("workspace");
+    let interactive = dex_loop::rehydrate(thread(), &[]);
+    for (tool, args) in [
+        ("bash", json!({"command": "rm -rf /"})),
+        ("bash", json!({"command": "rm notes.txt"})),
+        (
+            "write",
+            json!({"file_path": "../notes.txt", "content": "hello"}),
+        ),
+    ] {
+        let step = ProposedCall::new(CallId::new("c1"), ToolName::new(tool), args, alice());
+        for permissions in [
+            Permissions::Supervised,
+            Permissions::Edits,
+            Permissions::Routine,
+            Permissions::Full,
+        ] {
+            let verdict = host_tools(workspace.path(), ApprovalMode::Selective)
+                .with_permissions(permissions)
+                .policy(&interactive, &step)
+                .await;
+            assert!(
+                matches!(verdict, Verdict::Deny(_)),
+                "{permissions:?} {step:?}: {verdict:?}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

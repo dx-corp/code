@@ -25,6 +25,7 @@ fn watch_owner_future_sizes_stay_bounded() {
                 thinking_level: None,
                 session_id: Some("s".into()),
                 tools: Vec::new(),
+                permission_mode: Value::Null,
                 messages: Vec::new(),
             },
             AuthContext::default(),
@@ -88,6 +89,7 @@ fn client_cannot_shadow_gateway_watch_tools() {
     for name in [START, STOP, LIST] {
         let chat = ChatRequest {
             interaction_mode: crate::chat::InteractionMode::Implement,
+            permission_mode: Value::Null,
             model: None,
             thinking_level: None,
             session_id: Some("s".into()),

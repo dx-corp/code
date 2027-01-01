@@ -83,11 +83,13 @@ async fn read_then_write_then_done_with_no_approval() {
         .await
         .expect("acquire log");
     log.append(&[Event::UserMessage {
+        author: None,
         interaction_mode: dex_loop::InteractionMode::Unspecified,
         turn: TurnId::new("t1"),
         message_id: None,
         model_binding: None,
         context_window_tokens: None,
+        max_cost_micros: None,
         voice: None,
         page: None,
         specialist_profile: None,

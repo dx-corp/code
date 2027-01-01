@@ -431,6 +431,7 @@ mod tests {
     }
     fn user(turn: &str, text: &str) -> Event {
         Event::UserMessage {
+            author: Some(crate::TurnAuthor::person()),
             interaction_mode: crate::InteractionMode::Unspecified,
             turn: TurnId::new(turn),
             message_id: None,
@@ -441,6 +442,7 @@ mod tests {
             authorized_tools: vec![],
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,
@@ -784,6 +786,7 @@ mod tests {
                         input_tokens: 4,
                         output_tokens: 2,
                         cost_micros: 3,
+                        assumed_cost_micros: 0,
                     },
                 }
             }
@@ -811,6 +814,7 @@ mod tests {
                 input_tokens: 4,
                 output_tokens: 2,
                 cost_micros: 3,
+                assumed_cost_micros: 0,
             }),
         );
         append(
@@ -889,6 +893,7 @@ mod tests {
                     input_tokens: 11,
                     output_tokens: 3,
                     cost_micros: 7,
+                    assumed_cost_micros: 0,
                 },
             }
         }
@@ -994,6 +999,7 @@ mod cut_tests {
 
     fn user(turn: &str) -> Event {
         Event::UserMessage {
+            author: Some(crate::TurnAuthor::person()),
             interaction_mode: crate::InteractionMode::Unspecified,
             turn: TurnId::new(turn),
             message_id: None,
@@ -1004,6 +1010,7 @@ mod cut_tests {
             authorized_tools: Vec::new(),
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,

@@ -9,11 +9,12 @@ use std::time::Duration;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use super::Engine;
+use super::{Engine, Exit, Prefetch};
 use crate::compaction::Compactor;
 use crate::context::Context;
-use crate::event::ProposedCall;
-use crate::ports::{Effects, Log, Model, Tools, Verdict};
+use crate::event::{Event, ProposedCall, Usage};
+use crate::ports::{Effects, Fenced, Log, Model, Tools, Verdict};
+use crate::review_spend::ReviewSpend;
 use crate::sanitize::Sanitizer;
 
 /// The wait before the one retry of an unavailable policy check: long enough
@@ -29,6 +30,27 @@ where
     S: Sanitizer,
     C: Compactor,
 {
+    /// Dispatches the open step's calls and adds what their safety reviews
+    /// spent to the turn. A capped turn's reviews cannot spend what its answer
+    /// needs; a change whose review does not fit is denied, never unreviewed.
+    pub(super) async fn run_calls<'e>(
+        &'e self,
+        ctx: &mut Context,
+        cancel: &'e CancellationToken,
+        run_started: Instant,
+        prefetch: &mut Prefetch<'e>,
+    ) -> Result<Option<Exit>, Fenced> {
+        let reviews = ReviewSpend::new(ctx.spend_left_before_answer_micros());
+        let exit = reviews
+            .scope(self.dispatch(ctx, cancel, run_started, prefetch))
+            .await?;
+        let spent = reviews.spent();
+        if spent != Usage::default() && ctx.turn_running() {
+            self.emit(ctx, vec![Event::Usage(spent)]).await?;
+        }
+        Ok(exit)
+    }
+
     /// Asks policy again for `call` after `POLICY_RETRY_AFTER`. `None` when
     /// the turn was interrupted or its wall budget ran out while waiting:
     /// nothing ran, and the dispatch loop stops at this effect boundary.

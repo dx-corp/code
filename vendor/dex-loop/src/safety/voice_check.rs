@@ -1728,6 +1728,7 @@ mod completion_claim_tests {
             (
                 Cursor(1),
                 Event::UserMessage {
+                    author: Some(crate::TurnAuthor::person()),
                     interaction_mode: crate::InteractionMode::Unspecified,
                     turn: TurnId::new("turn-1"),
                     message_id: None,
@@ -1738,6 +1739,7 @@ mod completion_claim_tests {
                     authorized_tools: vec![],
                     model_binding: None,
                     context_window_tokens: None,
+                    max_cost_micros: None,
                     voice: None,
                     approval_mode: ApprovalMode::Interactive,
                     page: None,

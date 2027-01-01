@@ -39,6 +39,8 @@ mod a2a;
 mod a2a_platform_registration;
 mod a2a_skill_catalog;
 mod auth;
+mod automation_answers;
+mod automation_work;
 mod automations;
 mod background;
 mod chat;
@@ -55,6 +57,7 @@ mod hosted_threads;
 mod http;
 mod lifecycle;
 mod local;
+mod project_reader;
 pub use lifecycle::drain;
 mod markitdown;
 mod migrations;
@@ -134,7 +137,9 @@ use http::{
 };
 use local::*;
 use markitdown::{extract_with_markitdown, should_prefer_markitdown, should_try_markitdown};
-pub(crate) use model_catalog::{ModelInfo, available_models, default_model, resolve_model};
+pub(crate) use model_catalog::{
+    ModelInfo, available_models, default_model, listed_models, models_reply, resolve_model,
+};
 #[cfg(test)]
 use model_catalog::{
     ModelRegistry, builtin_models, default_model_from_registry, emergency_default_model,
@@ -1312,10 +1317,9 @@ async fn handle_local_endpoint(
             if let Err(response) = authorize(&head, &state.config) {
                 return response;
             }
-            json_response(
-                200,
-                &serde_json::json!({ "models": available_models(&state.config).await.models, "nativeTurnCapabilities": {"maxRequestBytes": native_turns::MAX_REQUEST_BYTES, "attachments": true} }),
-            )
+            let models = listed_models(available_models(&state.config).await.models).await;
+            let default = state.selected_model.lock().await.clone();
+            json_response(200, &models_reply(&models, &default))
         }
         ("GET", "/api/model") => {
             if let Err(response) = authorize(&head, &state.config) {

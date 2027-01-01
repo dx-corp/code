@@ -97,11 +97,13 @@ pub use maestro_tui_kit::onboarding_checks;
 /// Session persistence (save/load conversations).
 /// JSONL-based session storage for resuming previous conversations.
 pub mod session {
+    pub(crate) use crate::session_folder::{app_session_index, app_sessions};
     pub use maestro_local_host::session::*;
     pub(crate) use maestro_session::{
         fork_session_prefix, model_history, rewind_boundary_with_turn_count,
     };
 }
+mod session_folder;
 pub mod session_transfer;
 pub mod setup_cli;
 pub use maestro_local_host::skill_cli;

@@ -1804,7 +1804,7 @@ impl App {
             usage_report_tx,
             usage_report_rx,
             usage_report_in_flight: false,
-            session_manager: SessionManager::new(&cwd),
+            session_manager: crate::session::app_sessions(&cwd),
             clipboard: ClipboardManager::new(),
             model_selector: ModelSelector::new(),
             theme_selector: ThemeSelector::new(),
