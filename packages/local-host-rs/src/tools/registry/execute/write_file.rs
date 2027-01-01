@@ -3,6 +3,8 @@
 use super::*;
 use crate::sandbox::FileVersion;
 
+mod file_backups;
+
 impl ToolExecutor {
     /// Writes `content` to one file, over the version found when this starts.
     /// `approved_file` is the version the person was shown, when they were asked.
@@ -60,29 +62,15 @@ impl ToolExecutor {
             return cancelled_tool_result("write cancelled");
         }
 
-        // Backup and directory creation must not use path-based
-        // `create_dir_all` / `rename` / `write` before the pinned
-        // `commit_native_write`: a background process can swap an
-        // ancestor for a symlink after the preflight and those side
-        // effects would mutate outside the writable roots even if
-        // the later commit rejects the final write (review finding
-        // on #3144). Route the backup through the same atomic
-        // check-and-write API; parent creation is handled inside it.
+        // Nothing is made in the project before the write itself: the folder
+        // could be swapped for a link in between.
         let mut backup_path: Option<String> = None;
-        if file_existed && backup {
-            if let Some(prev) = &previous_content {
-                let backup_target = format!("{path}.bak");
-                match crate::sandbox::commit_native_write(
-                    self.sandbox_policy.as_ref(),
-                    std::path::Path::new(&self.cwd),
-                    std::path::Path::new(&backup_target),
-                    prev.as_bytes(),
-                ) {
-                    Ok(()) => backup_path = Some(backup_target),
-                    Err(error) => report_diagnostic_nonblocking(format!(
-                        "[write] failed to write backup {backup_target}: {error}"
-                    )),
-                }
+        if let Some(previous) = previous_content.as_ref().filter(|_| backup) {
+            match file_backups::keep(target, previous.as_bytes()) {
+                Ok(copy) => backup_path = Some(copy.to_string_lossy().into_owned()),
+                Err(error) => report_diagnostic_nonblocking(format!(
+                    "[write] no backup of {path} was kept: {error}"
+                )),
             }
         }
 

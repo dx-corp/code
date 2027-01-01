@@ -184,7 +184,7 @@ impl ToolRegistry {
                         },
                         "backup": {
                             "type": "boolean",
-                            "description": "Write a .bak copy before overwriting (default: true)"
+                            "description": "Keep a copy of the replaced file in the app's private folder (default: true)"
                         }
                     },
                     "required": ["path"]

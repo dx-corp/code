@@ -1719,3 +1719,22 @@ fn an_edit_in_the_last_instant_is_put_back() {
     assert_eq!(written, Some(false));
     assert_eq!(std::fs::read_to_string(&old).unwrap(), "mine");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_replaced_file_keeps_who_may_read_and_run_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempfile::tempdir().unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    for kept in [0o755, 0o600, 0o644] {
+        let file = root.path().join(format!("{kept:o}"));
+        std::fs::write(&file, "old").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(kept)).unwrap();
+        commit_native_write(None, root.path(), &file, b"one").unwrap();
+        assert_eq!(mode(&file), kept);
+        let found = FileVersion::of(&file);
+        commit_native_write_over(None, root.path(), &file, b"two", &found).unwrap();
+        assert_eq!(mode(&file), kept);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "two");
+    }
+}
