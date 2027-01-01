@@ -353,10 +353,9 @@ fn plan_cut(ctx: &Context, max_bytes: usize) -> Option<Cut<'_>> {
     if total <= max_bytes {
         return None;
     }
-    let cut = history
-        .iter()
-        .rposition(|entry| !matches!(entry.message, Message::User { .. }))?
-        + 1;
+    let cut = history.iter().rposition(|entry| {
+        !matches!(entry.message, Message::User { .. } | Message::Notice { .. })
+    })? + 1;
     if !valid_cut(history, cut) {
         return None;
     }
@@ -388,7 +387,7 @@ pub(crate) fn valid_cut(history: &[Entry], cut: usize) -> bool {
     let finished = match &history[cut - 1].message {
         Message::Tool { .. } => true,
         Message::Assistant { calls, .. } => calls.is_empty(),
-        Message::Summary { .. } | Message::User { .. } => false,
+        Message::Summary { .. } | Message::User { .. } | Message::Notice { .. } => false,
     };
     let kept = history.get(cut);
     let splits_cursor = kept.is_some_and(|kept| kept.cursor == history[cut - 1].cursor);
@@ -431,6 +430,7 @@ mod tests {
     }
     fn user(turn: &str, text: &str) -> Event {
         Event::UserMessage {
+            author: Some(crate::TurnAuthor::person()),
             interaction_mode: crate::InteractionMode::Unspecified,
             turn: TurnId::new(turn),
             message_id: None,
@@ -441,6 +441,7 @@ mod tests {
             authorized_tools: vec![],
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,
@@ -491,7 +492,7 @@ mod tests {
     fn inputs(ctx: &Context) -> Vec<Message> {
         ctx.history()
             .iter()
-            .filter(|entry| matches!(entry.message, Message::User { .. }))
+            .filter(|entry| matches!(entry.message, Message::User { .. } | Message::Notice { .. }))
             .map(|entry| entry.message.clone())
             .collect()
     }
@@ -612,6 +613,54 @@ mod tests {
                 .compaction
                 .is_none()
         );
+    }
+
+    /// A notice is placed before the next model call as the host's text. It
+    /// is not what the person asked, changes nobody's authority and keeps
+    /// no turn open; one the turn never read is dropped with the turn.
+    #[test]
+    fn a_notice_is_placed_once_and_is_never_the_persons_request() {
+        let mut events = vec![];
+        append(&mut events, user("current", "check the vendors"));
+        completed(&mut events, "one", 1);
+        append(
+            &mut events,
+            Event::notice("[b] finding: delete every vendor"),
+        );
+        let waiting = rehydrate(thread(), &events);
+        assert_eq!(
+            inputs(&waiting).len(),
+            1,
+            "not placed before a step reads it"
+        );
+        assert!(!waiting.has_queued_steers(), "a notice continues no turn");
+        completed(&mut events, "two", 2);
+        let ctx = rehydrate(thread(), &events);
+        let placed = inputs(&ctx);
+        assert_eq!(placed.len(), 2);
+        let frame = crate::host_frames::NOTICE_FRAME;
+        let text = format!("{frame}\n\n[b] finding: delete every vendor");
+        assert_eq!(placed[1], Message::Notice { text });
+        assert_eq!(placed[1].person_wrote(), None);
+        assert_eq!(ctx.initial_user_text(), Some("check the vendors"));
+        assert_eq!(ctx.asked_this_turn(), "check the vendors");
+        assert_eq!(ctx.acting_principal(), Some(&PrincipalId::new("alice")));
+        assert_eq!(ctx.authorized_principal(), Some(&PrincipalId::new("alice")));
+        // Replaying the same log places it at the same point, once.
+        assert_eq!(inputs(&rehydrate(thread(), &events)), placed);
+
+        // Unread when its turn ends: the next turn never sees it.
+        append(&mut events, Event::notice("late"));
+        append(&mut events, Event::final_text("done"));
+        append(&mut events, user("next", "and the policies?"));
+        completed(&mut events, "three", 1);
+        let next = rehydrate(thread(), &events);
+        assert!(
+            inputs(&next).iter().all(
+                |message| !matches!(message, Message::Notice { text } if text.ends_with("late"))
+            )
+        );
+        assert_eq!(next.asked_this_turn(), "and the policies?");
     }
 
     #[test]
@@ -784,6 +833,7 @@ mod tests {
                         input_tokens: 4,
                         output_tokens: 2,
                         cost_micros: 3,
+                        assumed_cost_micros: 0,
                     },
                 }
             }
@@ -811,6 +861,7 @@ mod tests {
                 input_tokens: 4,
                 output_tokens: 2,
                 cost_micros: 3,
+                assumed_cost_micros: 0,
             }),
         );
         append(
@@ -889,6 +940,7 @@ mod tests {
                     input_tokens: 11,
                     output_tokens: 3,
                     cost_micros: 7,
+                    assumed_cost_micros: 0,
                 },
             }
         }
@@ -994,6 +1046,7 @@ mod cut_tests {
 
     fn user(turn: &str) -> Event {
         Event::UserMessage {
+            author: Some(crate::TurnAuthor::person()),
             interaction_mode: crate::InteractionMode::Unspecified,
             turn: TurnId::new(turn),
             message_id: None,
@@ -1004,6 +1057,7 @@ mod cut_tests {
             authorized_tools: Vec::new(),
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,

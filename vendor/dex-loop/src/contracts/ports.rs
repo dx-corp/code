@@ -141,6 +141,18 @@ impl RequestSize {
     }
 }
 
+/// The code of a model call a capped turn did not send, because its worst case
+/// does not fit what the turn has left ([`crate::Context::spend_left_micros`]).
+pub const TURN_SPEND_CAP: &str = "turn_spend_cap";
+
+/// How much of what a turn read the check of its answer is sent.
+pub const FINAL_CHECK_EVIDENCE_BYTES: usize = 192_000;
+/// The output limit of that check, its thinking included.
+pub const FINAL_CHECK_OUTPUT_TOKENS: u32 = 8_192;
+/// Room for that check's instructions, the request, the draft and the calls
+/// that failed.
+pub(crate) const FINAL_CHECK_INSTRUCTION_BYTES: u64 = 64 * 1024;
+
 /// The model, streaming.
 pub trait Model: Send + Sync {
     /// Streams one response to `ctx.history()` with `tools` offered. The

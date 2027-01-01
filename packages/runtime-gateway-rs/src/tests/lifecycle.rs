@@ -102,6 +102,7 @@ async fn drain_allows_an_admitted_http_mutation_to_finish() {
     let server = tokio::spawn(crate::lifecycle::serve_connections(
         listener,
         state.clone(),
+        Duration::from_secs(10),
         async {
             stopped.await.unwrap();
             "test-owner-ended".to_string()
@@ -261,6 +262,7 @@ async fn signal_shutdown_closes_late_cancellation_admission_before_mutation() {
     let server = tokio::spawn(crate::lifecycle::serve_connections(
         listener,
         state.clone(),
+        Duration::from_secs(10),
         async {
             stopped.await.unwrap();
             "test-owner-ended".to_string()
@@ -318,6 +320,7 @@ async fn native_drain_uses_the_configured_loopback_bind() {
     let server = tokio::spawn(crate::lifecycle::serve_connections(
         listener,
         state,
+        Duration::from_secs(10),
         async {
             stopped.await.unwrap();
             "test-owner-ended".into()
@@ -404,4 +407,33 @@ fn drain_destination_keeps_the_process_key_on_loopback() {
         );
         assert_eq!(destination.to_string(), expected);
     }
+}
+
+/// A turn waiting for an answer never ends by itself, so waiting for it only
+/// keeps the app from quitting.
+#[tokio::test]
+async fn an_engine_the_app_started_stops_open_turns_at_once() {
+    use crate::{OwnershipWatch, lifecycle::finish_time};
+    let app = Some(OwnershipWatch::ParentPid(1));
+    for (watch, hosted) in [
+        (app, true),
+        (Some(OwnershipWatch::LivenessFd(3)), false),
+        (None, false),
+    ] {
+        assert_eq!(finish_time(watch, hosted), Duration::from_secs(10));
+    }
+
+    let state = test_app_state_with_sessions(HashMap::new());
+    let admission = state.lifecycle().admit().unwrap();
+    let cancel = state.lifecycle().cancel.clone();
+    let turn = crate::lifecycle::spawn(admission, async move { cancel.cancelled().await });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let started = Instant::now();
+    crate::lifecycle::serve_connections(listener, state, finish_time(app, false), async {
+        "test-app-quit".to_string()
+    })
+    .await
+    .unwrap();
+    turn.await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
 }

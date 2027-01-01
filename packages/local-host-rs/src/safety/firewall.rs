@@ -851,14 +851,24 @@ impl ActionFirewall {
                             let path = folder.join(value);
                             !value.starts_with('~')
                                 && self.check_file_read(&path.to_string_lossy()).is_allowed()
-                                && matches!(
-                                    is_path_contained(&path, &self.config.workspace, &[]),
-                                    PathContainment::Contained { zone } if zone == "workspace"
-                                )
+                                && self.is_in_workspace(&path)
                         }
                     })
             })
         })
+    }
+
+    fn is_in_workspace(&self, path: &Path) -> bool {
+        match is_path_contained(path, &self.config.workspace, &[]) {
+            PathContainment::Contained { zone } if zone == "workspace" => true,
+            // A project kept in the temporary folder is reported as "temp".
+            PathContainment::Contained { zone } if zone == "temp" => {
+                dunce::canonicalize(&self.config.workspace)
+                    .and_then(|workspace| Ok(dunce::canonicalize(path)?.starts_with(workspace)))
+                    .unwrap_or(false)
+            }
+            _ => false,
+        }
     }
 
     /// Check if a command is pre-approved
@@ -881,7 +891,7 @@ impl ActionFirewall {
     }
 
     /// Check if a file is considered sensitive
-    fn is_sensitive_file(&self, path: &Path) -> bool {
+    pub(super) fn is_sensitive_file(&self, path: &Path) -> bool {
         let path_str = path.to_string_lossy().to_lowercase();
         let file_name = path
             .file_name()
@@ -1673,6 +1683,28 @@ mod tests {
             ]}),
         );
         assert!(verdict.requires_approval());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_project_in_the_temporary_folder_ends_at_its_own_edge() {
+        let parent = tempfile::tempdir().unwrap();
+        let project = parent.path().join("project");
+        std::fs::create_dir(&project).unwrap();
+        std::fs::write(project.join("mine.txt"), "").unwrap();
+        std::fs::write(parent.path().join("theirs.txt"), "").unwrap();
+        std::os::unix::fs::symlink(parent.path(), project.join("away")).unwrap();
+        let reads = |path: &str| {
+            ActionFirewall::new(&project)
+                .check_tool(
+                    "explore",
+                    &json!({"operations": [{"tool": "read", "args": {"path": path}}]}),
+                )
+                .is_allowed()
+        };
+        assert!(reads("mine.txt"));
+        assert!(!reads("away/theirs.txt"));
+        assert!(!reads(parent.path().join("theirs.txt").to_str().unwrap()));
     }
 
     #[test]

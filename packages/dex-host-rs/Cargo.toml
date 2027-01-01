@@ -36,6 +36,6 @@ tokio-stream.workspace = true
 
 [dev-dependencies]
 dex-loop = { path = "../../vendor/dex-loop", features = ["testing"] }
-maestro-local-host.workspace = true
+maestro-local-host = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "test-util"] }

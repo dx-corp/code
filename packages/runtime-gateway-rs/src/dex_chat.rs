@@ -36,7 +36,8 @@ use maestro_dex_host::{
 use maestro_local_host::agent::dex_loop_execution_host;
 use maestro_local_host::agent::{NativeAgentConfig, dex_loop_execution_host_for_turn};
 use maestro_local_host::ai::ManagedGatewayReceipt;
-use maestro_runtime::agent::native_host::{ApprovalMode, NativeExecutionHostHandle};
+use maestro_local_host::tools::{current_file, file_version};
+use maestro_runtime::agent::native_host::{ApprovalMode, NativeExecutionHostHandle, Permissions};
 use maestro_runtime::agent::{CredentialVault, ToolResponseConsumption};
 
 /// The principal a local gateway turn acts under. The gateway's own
@@ -88,6 +89,11 @@ fn request_model_name(model: &str) -> String {
 /// the native actor did for the same request.
 pub(crate) async fn compose(request: KernelRequest) -> Result<Kernel, String> {
     compose_for_mode(request, crate::chat::InteractionMode::Implement, None).await
+}
+
+/// A kernel whose turn runs none of the person's or the project's hooks.
+pub(crate) async fn compose_without_hooks(request: KernelRequest) -> Result<Kernel, String> {
+    compose_for_mode(request, crate::chat::InteractionMode::Discuss, None).await
 }
 
 async fn compose_for_mode(
@@ -242,6 +248,40 @@ async fn tools_for_mode(
     }
 }
 
+/// The id of the `asked`th card about one question. The first keeps the
+/// question's own id.
+fn approval_request_id(question: &str, asked: u32) -> String {
+    match asked {
+        0 => question.to_owned(),
+        again => format!("{question}-again-{again}"),
+    }
+}
+
+/// The approval card's event. `current_file` is for the person only: what a
+/// `write` would replace.
+fn approval_event(
+    id: &str,
+    tool: &str,
+    args: &Value,
+    reason: &str,
+    current_file: Option<Value>,
+) -> Value {
+    let mut event = serde_json::json!({
+        "type": "action_approval_required",
+        "request": {"id": id, "toolName": tool, "args": args, "reason": reason}
+    });
+    if let Some(current_file) = current_file {
+        event["request"]["currentFile"] = current_file;
+        // A card too large to keep is lost when the app reconnects.
+        if event.to_string().len() > crate::native_turns::MAX_APPROVAL_PROJECTION_BYTES / 2 {
+            if let Some(file) = event["request"]["currentFile"].as_object_mut() {
+                file.remove("text");
+            }
+        }
+    }
+    event
+}
+
 /// What a turn said and did, in the shape sessions and A2A persist, plus the
 /// chat frames each write projects to.
 #[derive(Default)]
@@ -250,6 +290,8 @@ pub(crate) struct Transcript {
     pub thinking_started: bool,
     pub assistant_text: String,
     pub thinking_text: String,
+    /// Where each text began its latest response, to keep responses apart.
+    response_from: (usize, usize),
     pub tools: Vec<Value>,
     pub usage: Option<TokenUsage>,
     pub error: Option<String>,
@@ -257,6 +299,15 @@ pub(crate) struct Transcript {
     project_desktop_charts: bool,
     started: HashMap<String, String>,
     calls: HashMap<String, (String, Value)>,
+}
+
+/// Adds to what a turn said. A response that follows another starts a new
+/// paragraph, as its words were written apart.
+fn push_response(all: &mut String, response_from: usize, text: &str) {
+    if all.len() == response_from && !all.is_empty() && !text.is_empty() {
+        all.push_str("\n\n");
+    }
+    all.push_str(text);
 }
 
 impl Transcript {
@@ -267,6 +318,7 @@ impl Transcript {
     fn start_response(&mut self, frames: &mut Vec<Value>) {
         if !self.response_started {
             self.response_started = true;
+            self.response_from = (self.assistant_text.len(), self.thinking_text.len());
             frames.push(serde_json::json!({ "type": "message_start", "message": self.message() }));
         }
     }
@@ -285,7 +337,7 @@ impl Transcript {
         let event = match observed {
             Observed::Text(text) => {
                 self.start_response(&mut frames);
-                self.assistant_text.push_str(&text);
+                push_response(&mut self.assistant_text, self.response_from.0, &text);
                 frames.push(serde_json::json!({
                     "type": "message_update",
                     "message": self.message(),
@@ -307,7 +359,7 @@ impl Transcript {
                         "assistantMessageEvent": { "type": "thinking_start", "contentIndex": 0, "partial": message }
                     }));
                 }
-                self.thinking_text.push_str(&text);
+                push_response(&mut self.thinking_text, self.response_from.1, &text);
                 frames.push(serde_json::json!({
                     "type": "message_update",
                     "message": self.message(),
@@ -427,6 +479,29 @@ impl Transcript {
     pub fn client_result(&mut self, call: &str, success: bool) {
         finish_tool_metadata(&mut self.tools, call, success);
     }
+
+    /// What a stopped turn had written and done by then, to keep in the
+    /// conversation.
+    fn cut_off(&mut self) -> Option<Value> {
+        if self.assistant_text.is_empty() && self.tools.is_empty() {
+            return None;
+        }
+        let unfinished: Vec<String> = self
+            .tools
+            .iter()
+            .filter(|tool| tool["result"].is_null())
+            .filter_map(|tool| tool["id"].as_str().map(str::to_owned))
+            .collect();
+        for call in unfinished {
+            finish_tool_metadata(&mut self.tools, &call, false);
+        }
+        Some(composer_assistant_message_with_tools(
+            &self.assistant_text,
+            &self.thinking_text,
+            self.usage.clone(),
+            &self.tools,
+        ))
+    }
 }
 
 /// Which chat transport a turn writes to.
@@ -457,6 +532,9 @@ pub(crate) struct DexChatTurn<'a> {
     pub prompt: String,
     pub client_tools: Vec<ToolDefinition>,
     pub interaction_mode: crate::chat::InteractionMode,
+    /// The person's permission choice; only a desktop turn they are watching
+    /// uses it.
+    pub permissions: Permissions,
     /// Prepared attachment files; images reach the model as image blocks.
     pub attachments: Vec<String>,
     pub thinking_enabled: bool,
@@ -532,6 +610,15 @@ fn interactive_desktop_turn(
             Some((session_id, turn_id))
         }
         _ => None,
+    }
+}
+
+/// A turn from anywhere else, or with nobody there, keeps asking.
+fn desktop_permissions(choice: Permissions, watched_desktop_turn: bool) -> Permissions {
+    if watched_desktop_turn {
+        choice
+    } else {
+        Permissions::Supervised
     }
 }
 
@@ -759,6 +846,7 @@ async fn drive<W: ChatEventWriter>(
             || turn.auth.source != crate::auth::AuthSource::StaticGatewayKey,
         turn.unattended || session_mode == "auto",
     );
+    let permissions = desktop_permissions(turn.permissions, desktop_turn.is_some());
     let kernel = compose_for_mode(
         KernelRequest {
             model: turn.model.clone(),
@@ -819,7 +907,9 @@ async fn drive<W: ChatEventWriter>(
             native_owner.is_some() && !state.config.native_code_hosted,
         )
         .await
+        .with_permissions(permissions)
     };
+    let failed_tool_servers = kernel.host.failed_tool_servers();
     let request = host_turn(
         turn.session_id.as_deref().unwrap_or("chat"),
         dir,
@@ -846,6 +936,14 @@ async fn drive<W: ChatEventWriter>(
     sink.send(serde_json::json!({ "type": "agent_start" }))
         .await;
     sink.send(serde_json::json!({ "type": "turn_start" })).await;
+    if !failed_tool_servers.is_empty() {
+        let servers: Vec<_> = failed_tool_servers
+            .iter()
+            .map(|(name, reason)| serde_json::json!({ "name": name, "reason": reason }))
+            .collect();
+        sink.send(serde_json::json!({ "type": "tool_servers_failed", "servers": servers }))
+            .await;
+    }
 
     let mut transcript = Transcript {
         project_desktop_charts: native_owner.is_some(),
@@ -898,6 +996,16 @@ async fn drive<W: ChatEventWriter>(
         };
         match step {
             Step::Observed(observed) => {
+                if let Observed::Event(_, event) = &observed {
+                    if let Event::ToolStarted { call, tool, .. } = event.as_ref() {
+                        // Show what runs, which a hook may have rewritten.
+                        if let Some(args) = run.step_args(call) {
+                            transcript
+                                .calls
+                                .insert(call.as_str().to_owned(), (tool.as_str().to_owned(), args));
+                        }
+                    }
+                }
                 if let (Some(generation), Observed::Event(_, event)) =
                     (turn.context_generation.as_deref(), &observed)
                 {
@@ -936,31 +1044,68 @@ async fn drive<W: ChatEventWriter>(
                         false
                     }
                     _ => {
-                        sink.send(serde_json::json!({
-                            "type": "action_approval_required",
-                            "request": {
-                                "id": question.as_str(),
-                                "toolName": binding.tool.as_str(),
-                                "args": args,
-                                "reason": reason
+                        let cwd = state.config.cwd.to_string_lossy();
+                        let writes = binding.tool.as_str() == "write";
+                        let mut asked = 0;
+                        let answer = loop {
+                            // Read before the text: a change between the two asks again.
+                            let (shown, mut current_file) = if writes {
+                                (
+                                    file_version(&cwd, &args).await,
+                                    current_file(&cwd, &args).await,
+                                )
+                            } else {
+                                (None, None)
+                            };
+                            if asked > 0 {
+                                current_file
+                                    .get_or_insert_with(|| serde_json::json!({"exists": true}))["changedSinceAsked"] =
+                                    true.into();
                             }
-                        }))
-                        .await;
-                        // Parked, nothing in flight: a gone client ends here.
-                        if sink.detached {
-                            break Exit::Interrupted;
-                        }
-                        match await_pending(
-                            state,
-                            turn.auth,
-                            turn.session_id.as_deref(),
-                            question.as_str(),
-                            native_owner.as_ref(),
-                            true,
-                        )
-                        .await
-                        {
-                            Some((approved, _)) => approved,
+                            // One id stands for one version of the file, so an
+                            // answer to an earlier card never reaches this one.
+                            let id = approval_request_id(question.as_str(), asked);
+                            sink.send(approval_event(
+                                &id,
+                                binding.tool.as_str(),
+                                &args,
+                                &reason,
+                                current_file,
+                            ))
+                            .await;
+                            // Parked, nothing in flight: a gone client ends here.
+                            if sink.detached {
+                                break None;
+                            }
+                            let Some((approved, _)) = await_pending(
+                                state,
+                                turn.auth,
+                                turn.session_id.as_deref(),
+                                &id,
+                                native_owner.as_ref(),
+                                true,
+                            )
+                            .await
+                            else {
+                                break None;
+                            };
+                            if !approved || !writes || file_version(&cwd, &args).await == shown {
+                                // The write checks again as it happens.
+                                if let Some(shown) = shown {
+                                    run.hold_to(&binding, shown);
+                                }
+                                break Some(approved);
+                            }
+                            sink.send(serde_json::json!({
+                                "type": "action_approval_resolved",
+                                "requestId": id,
+                                "reason": "file_changed"
+                            }))
+                            .await;
+                            asked += 1;
+                        };
+                        match answer {
+                            Some(approved) => approved,
                             None => break Exit::Interrupted,
                         }
                     }
@@ -1176,6 +1321,9 @@ async fn drive<W: ChatEventWriter>(
             Ok(true)
         }
         Exit::Interrupted => {
+            if let Some(message) = transcript.cut_off() {
+                record_chat_assistant_message(state, turn.session_id.as_deref(), message).await;
+            }
             sink.send(serde_json::json!({ "type": "error", "message": "Turn interrupted" }))
                 .await;
             sink.send(serde_json::json!({ "type": "done" })).await;
@@ -1265,6 +1413,56 @@ mod tests {
             request_model_name("anthropic/claude-sonnet-4-5"),
             maestro_local_host::ai::provider_model_name("anthropic/claude-sonnet-4-5")
         );
+    }
+
+    #[test]
+    fn an_approval_drops_the_file_text_before_it_grows_too_large_to_keep() {
+        let file = serde_json::json!({"exists": true, "text": "old"});
+        let event = |args: &Value, file| approval_event("c1", "write", args, "Allow Write?", file);
+        let small = serde_json::json!({"path": "a", "content": "new"});
+        let shown = event(&small, Some(file.clone()));
+        assert_eq!(shown["request"]["currentFile"], file);
+        assert_eq!(shown["request"]["args"], small);
+        assert!(event(&small, None)["request"].get("currentFile").is_none());
+
+        let large = serde_json::json!({"path": "a", "content": "x".repeat(200 * 1024)});
+        let shown = event(&large, Some(file));
+        assert_eq!(
+            shown["request"]["currentFile"],
+            serde_json::json!({"exists": true})
+        );
+        assert_eq!(
+            shown["request"]["args"], large,
+            "the step is never shortened"
+        );
+    }
+
+    #[test]
+    fn responses_in_one_turn_are_saved_as_separate_paragraphs() {
+        use maestro_dex_host::dex_loop::Cursor;
+        let mut transcript = Transcript::default();
+        let thinking = |text: &str| {
+            Observed::Event(
+                Cursor(1),
+                Box::new(Event::ThinkingDelta { text: text.into() }),
+            )
+        };
+        transcript.apply(thinking("Look "));
+        transcript.apply(thinking("first."));
+        transcript.apply(Observed::Text("I'll read ".into()));
+        transcript.apply(Observed::Text("the file.".into()));
+        // What a completed model step does before its tools run.
+        transcript.response_started = false;
+        transcript.apply(thinking("Now answer."));
+        transcript.apply(Observed::Text("I already ".into()));
+        let frames = transcript.apply(Observed::Text("have it.".into()));
+        assert_eq!(
+            transcript.assistant_text,
+            "I'll read the file.\n\nI already have it."
+        );
+        assert_eq!(transcript.thinking_text, "Look first.\n\nNow answer.");
+        // The piece itself is what the model wrote.
+        assert_eq!(frames[0]["assistantMessageEvent"]["delta"], "have it.");
     }
 
     #[test]
@@ -1375,6 +1573,9 @@ mod tests {
         assert!(interactive_desktop_turn(owner(), Discuss, false, false).is_none());
         assert!(interactive_desktop_turn(owner(), Implement, true, false).is_none());
         assert!(interactive_desktop_turn(owner(), Implement, false, true).is_none());
+        let full = Permissions::from_choice(Some("full-access"));
+        assert_eq!(desktop_permissions(full, true), Permissions::Full);
+        assert_eq!(desktop_permissions(full, false), Permissions::Supervised);
     }
 
     #[tokio::test]

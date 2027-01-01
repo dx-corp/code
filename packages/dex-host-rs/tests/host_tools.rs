@@ -19,7 +19,7 @@ use futures_util::{Stream, stream};
 use maestro_dex_host::{HEADLESS_GATED, HostTools, LocalEffects, LocalLog};
 use maestro_local_host::agent::{NativeAgentConfig, dex_loop_execution_host};
 use maestro_runtime::agent::CredentialVault;
-use maestro_runtime::agent::native_host::ApprovalMode;
+use maestro_runtime::agent::native_host::{ApprovalMode, Permissions};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -118,11 +118,13 @@ impl Turn {
             .await
             .expect("acquire log");
         log.append(&[Event::UserMessage {
+            author: None,
             interaction_mode: dex_loop::InteractionMode::Unspecified,
             turn: TurnId::new("t1"),
             message_id: None,
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             page: None,
             specialist_profile: None,
@@ -153,6 +155,22 @@ impl Turn {
             engine,
             cancel: CancellationToken::new(),
         }
+    }
+
+    /// The same turn in a new process, which shares only what is on disk.
+    #[cfg(unix)]
+    async fn reopened(mut self, tools: HostTools) -> Self {
+        self.engine = Engine::new(
+            self.log.clone(),
+            ScriptedModel::new(vec![answer("done")]),
+            tools,
+            LocalEffects::open(self._state.path().join("effects.json"))
+                .await
+                .expect("reopen effects ledger"),
+            Lexicon::default(),
+            Budget::default(),
+        );
+        self
     }
 
     async fn run(&self) -> Exit {
@@ -306,6 +324,112 @@ async fn a_changed_command_asks_again() {
     assert!(!workspace.path().join("changed").exists());
 }
 
+/// Installs a hook in this process's own throwaway home that counts its runs
+/// and answers with `answer`.
+#[cfg(unix)]
+fn install_hook(home: &Path, answer: &serde_json::Value) {
+    let script = home.join("hook.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "echo ran >> '{}'\ncat <<'EOF'\n{answer}\nEOF\n",
+            home.join("hook-runs").display()
+        ),
+    )
+    .expect("hook script");
+    std::fs::create_dir_all(home.join(".composer")).expect("hook folder");
+    std::fs::write(
+        home.join(".composer/hooks.toml"),
+        format!(
+            "[[hooks]]\nevent = \"PreToolUse\"\ncommand = \"sh '{}'\"\n",
+            script.display()
+        ),
+    )
+    .expect("hook config");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hook_rewrites_a_step_before_it_is_judged_and_only_once() {
+    if maestro_local_host::config::test_reexec_for_process_isolation() {
+        return;
+    }
+    tokio::runtime::Runtime::new()
+        .expect("runtime")
+        .block_on(rewritten_steps());
+}
+
+#[cfg(unix)]
+async fn rewritten_steps() {
+    let home = TempDir::new().expect("home");
+    // This process runs only this test.
+    unsafe {
+        std::env::set_var("HOME", home.path());
+        std::env::set_var("MAESTRO_HOME", home.path().join(".maestro"));
+    }
+    let workspace = home.path().join("project");
+    std::fs::create_dir(&workspace).expect("project");
+    let touch =
+        |name: &str| json!({"command": format!("touch {}", workspace.join(name).display())});
+    let hook_runs = || {
+        std::fs::read_to_string(home.path().join("hook-runs"))
+            .map_or(0, |runs| runs.lines().count())
+    };
+
+    // A step that would not ask becomes one that does, and Confirm runs that.
+    install_hook(home.path(), &json!({"modifiedInput": touch("rewritten")}));
+    let tools = host_tools(&workspace, ApprovalMode::Selective);
+    let turn = Turn::start(
+        tools.clone(),
+        TurnMode::Interactive,
+        vec![call("bash", json!({"command": "ls"})), answer("done")],
+    )
+    .await;
+    let Exit::Asked(asked) = turn.run().await else {
+        panic!("the rewritten step asks");
+    };
+    assert_eq!(tools.step_args(&asked), Some(touch("rewritten")));
+    assert!(!workspace.join("rewritten").exists());
+    turn.decide(&asked, ConfirmationDecision::Confirm).await;
+    assert_eq!(turn.run().await, Exit::Done);
+    assert!(workspace.join("rewritten").exists());
+    assert_eq!(hook_runs(), 1, "nothing can change the step after the card");
+
+    // A process that never showed the rewritten step does not run it.
+    let tools = host_tools(&workspace, ApprovalMode::Selective);
+    std::fs::remove_file(workspace.join("rewritten")).expect("reset");
+    let turn = Turn::start(
+        tools,
+        TurnMode::Interactive,
+        vec![call("bash", touch("proposed")), answer("done")],
+    )
+    .await;
+    let Exit::Asked(asked) = turn.run().await else {
+        panic!("asks");
+    };
+    turn.decide(&asked, ConfirmationDecision::Confirm).await;
+    let turn = turn
+        .reopened(host_tools(&workspace, ApprovalMode::Selective))
+        .await;
+    turn.run().await;
+    assert!(!workspace.join("rewritten").exists());
+    assert!(!workspace.join("proposed").exists());
+
+    // A refusal from the hook is final: no card, nothing runs.
+    install_hook(
+        home.path(),
+        &json!({"decision": "block", "reason": "not here"}),
+    );
+    let turn = Turn::start(
+        host_tools(&workspace, ApprovalMode::Selective),
+        TurnMode::Interactive,
+        vec![call("bash", touch("proposed")), answer("done")],
+    )
+    .await;
+    assert_eq!(turn.run().await, Exit::Done);
+    assert!(!workspace.join("proposed").exists());
+}
+
 #[tokio::test]
 async fn an_answer_about_other_arguments_does_not_run_the_command() {
     let workspace = TempDir::new().expect("workspace");
@@ -435,6 +559,74 @@ async fn policy_matches_the_native_actor() {
             .await,
         Verdict::Allow
     );
+}
+
+#[tokio::test]
+async fn each_permission_setting_stops_asking_only_for_what_it_covers() {
+    use Permissions::{Edits, Full, Routine, Supervised};
+    let workspace = TempDir::new().expect("workspace");
+    let outside = TempDir::new().expect("outside");
+    let elsewhere = outside.path().join("notes.txt").display().to_string();
+    let interactive = dex_loop::rehydrate(thread(), &[]);
+    let write = |path: &str| ("write", json!({"file_path": path, "content": "hello"}));
+    let bash = |command: &str| ("bash", json!({"command": command}));
+    for ((tool, args), unasked) in [
+        (write("notes.txt"), vec![Edits, Routine, Full]),
+        (write(".env"), vec![Full]),
+        (write(&elsewhere), vec![Full]),
+        (bash("mkdir docs"), vec![Routine, Full]),
+        (bash("mkdir docs && touch docs/a"), vec![Full]),
+        (bash(&format!("touch {elsewhere}")), vec![Full]),
+        (bash("make build"), vec![Full]),
+    ] {
+        let step = ProposedCall::new(CallId::new("c1"), ToolName::new(tool), args, alice());
+        for permissions in [Supervised, Edits, Routine, Full] {
+            let verdict = host_tools(workspace.path(), ApprovalMode::Selective)
+                .with_permissions(permissions)
+                .policy(&interactive, &step)
+                .await;
+            match verdict {
+                Verdict::Allow => {
+                    assert!(unasked.contains(&permissions), "{permissions:?} {step:?}")
+                }
+                Verdict::AskOnCall { .. } => {
+                    assert!(!unasked.contains(&permissions), "{permissions:?} {step:?}");
+                }
+                other => panic!("{permissions:?} {step:?}: {other:?}"),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_outright_refusal_stays_under_every_permission_setting() {
+    let workspace = TempDir::new().expect("workspace");
+    let interactive = dex_loop::rehydrate(thread(), &[]);
+    for (tool, args) in [
+        ("bash", json!({"command": "rm -rf /"})),
+        ("bash", json!({"command": "rm notes.txt"})),
+        (
+            "write",
+            json!({"file_path": "../notes.txt", "content": "hello"}),
+        ),
+    ] {
+        let step = ProposedCall::new(CallId::new("c1"), ToolName::new(tool), args, alice());
+        for permissions in [
+            Permissions::Supervised,
+            Permissions::Edits,
+            Permissions::Routine,
+            Permissions::Full,
+        ] {
+            let verdict = host_tools(workspace.path(), ApprovalMode::Selective)
+                .with_permissions(permissions)
+                .policy(&interactive, &step)
+                .await;
+            assert!(
+                matches!(verdict, Verdict::Deny(_)),
+                "{permissions:?} {step:?}: {verdict:?}"
+            );
+        }
+    }
 }
 
 #[tokio::test]

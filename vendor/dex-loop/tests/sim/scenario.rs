@@ -350,6 +350,7 @@ pub async fn run_actions(seed: u64, actions: &[Action]) -> Vec<Violation> {
                 };
                 if used_turns.insert(turn.clone()) {
                     log.host_append(Event::UserMessage {
+                        author: Some(dex_loop::TurnAuthor::person()),
                         interaction_mode: dex_loop::InteractionMode::Unspecified,
                         turn: TurnId::new(turn),
                         message_id: None,
@@ -360,6 +361,7 @@ pub async fn run_actions(seed: u64, actions: &[Action]) -> Vec<Violation> {
                         authorized_tools: Vec::new(),
                         model_binding: None,
                         context_window_tokens: None,
+                        max_cost_micros: None,
                         voice: None,
                         approval_mode: dex_loop::ApprovalMode::Interactive,
                         page: None,

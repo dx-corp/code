@@ -33,11 +33,13 @@ fn context(output: Output) -> Context {
             (
                 Cursor(1),
                 Event::UserMessage {
+                    author: None,
                     interaction_mode: dex_loop::InteractionMode::Unspecified,
                     turn: TurnId::new("turn"),
                     message_id: None,
                     model_binding: None,
                     context_window_tokens: None,
+                    max_cost_micros: None,
                     voice: None,
                     page: None,
                     specialist_profile: None,

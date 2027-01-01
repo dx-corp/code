@@ -154,6 +154,9 @@ pub enum ThreadContextProfile {
     HandshakeCoordinator,
     HandshakeConsultation,
     Specialist,
+    /// Makes the change an incident offered. What the incident holds can quote
+    /// an attacker, so nothing but the code and the host's words reaches it.
+    IncidentFix,
 }
 
 /// An exact, reviewed specialist version resolved by the authenticated host.
@@ -234,6 +237,7 @@ impl ThreadId {
     pub const HANDSHAKE_PRIVATE_NAMESPACE: &str = "thread:handshake-private:";
     pub const HANDSHAKE_COORDINATOR_PRINCIPAL: &str = "dex:handshake-coordinator";
     pub const SPECIALIST_NAMESPACE: &str = "thread:specialist:";
+    pub const INCIDENT_FIX_NAMESPACE: &str = "thread:dex_incident_fix_";
 
     /// The exact registry version encoded in the immutable thread coordinate.
     /// Split from the right because registry agent IDs can contain colons.
@@ -273,6 +277,8 @@ impl ThreadId {
             ThreadContextProfile::SharedWorkspace
         } else if self.thread.starts_with(Self::SPECIALIST_NAMESPACE) {
             ThreadContextProfile::Specialist
+        } else if self.thread.starts_with(Self::INCIDENT_FIX_NAMESPACE) {
+            ThreadContextProfile::IncidentFix
         } else {
             ThreadContextProfile::Workspace
         }
@@ -408,13 +414,43 @@ pub struct Usage {
         skip_serializing_if = "is_zero"
     )]
     pub cache_creation_input_tokens: u64,
+    /// What a spend cap counts for the part of this response that came with no
+    /// price ([`Usage::assume_unpriced`]). Never a recorded cost.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub assumed_cost_micros: u64,
 }
 
 fn is_zero(value: &u64) -> bool {
     *value == 0
 }
 
+/// Dollars per million tokens assumed for a response with no price: the dearest
+/// rate a turn can be billed, a long prompt on the fast tier of the dearest
+/// model. Input is the cache-write rate. A cap then stops early, never late.
+const UNPRICED_INPUT_USD_PER_MILLION: u64 = 50;
+const UNPRICED_OUTPUT_USD_PER_MILLION: u64 = 150;
+
 impl Usage {
+    /// Counts an unpriced or partly priced response at the assumed price, less
+    /// the part whose cost is known.
+    #[must_use]
+    pub fn assume_unpriced(mut self) -> Self {
+        self.assumed_cost_micros = self
+            .input_tokens
+            .saturating_mul(UNPRICED_INPUT_USD_PER_MILLION)
+            .saturating_add(
+                self.output_tokens
+                    .saturating_mul(UNPRICED_OUTPUT_USD_PER_MILLION),
+            )
+            .saturating_sub(self.cost_micros);
+        self
+    }
+
+    /// What a budget counts: the recorded cost and what is assumed for the rest.
+    pub fn budgeted_cost_micros(&self) -> u64 {
+        self.cost_micros.saturating_add(self.assumed_cost_micros)
+    }
+
     pub fn tokens(&self) -> u64 {
         self.input_tokens.saturating_add(self.output_tokens)
     }
@@ -425,6 +461,9 @@ impl AddAssign for Usage {
         self.input_tokens = self.input_tokens.saturating_add(other.input_tokens);
         self.output_tokens = self.output_tokens.saturating_add(other.output_tokens);
         self.cost_micros = self.cost_micros.saturating_add(other.cost_micros);
+        self.assumed_cost_micros = self
+            .assumed_cost_micros
+            .saturating_add(other.assumed_cost_micros);
         self.cache_read_input_tokens = self
             .cache_read_input_tokens
             .saturating_add(other.cache_read_input_tokens);
@@ -868,6 +907,7 @@ impl ErrorClass {
             "context_length_exceeded" | "context_capacity" | "governance_input_too_large" => {
                 Self::ContextCapacity
             }
+            crate::TURN_SPEND_CAP => Self::BudgetExhausted,
             "rate_limit_error"
             | "rate_limit_exceeded"
             | "resource_exhausted"
@@ -1080,7 +1120,7 @@ impl QuestionPurpose {
 }
 
 /// One row in a thread's log. Hosts append the ingress events (`UserMessage`,
-/// `Steer`, `Interrupt`, `ApprovalDecided`, `Answer`, and optionally
+/// `Steer`, [`Event::notice`], `Interrupt`, `ApprovalDecided`, `Answer`, and optionally
 /// `ToolProgress`); the engine appends everything else.
 ///
 /// Surfaces render `TextDelta`, labels, summaries and questions. Tool names in
@@ -1091,6 +1131,11 @@ impl QuestionPurpose {
 pub enum Event {
     /// Starts a turn under `principal`.
     UserMessage {
+        /// Who wrote `text`, stated by the code that started the turn. Rows
+        /// written before this field carry none, and none of their text is
+        /// taken as a person's own words.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        author: Option<crate::TurnAuthor>,
         #[serde(default, skip_serializing_if = "InteractionMode::is_unspecified")]
         interaction_mode: InteractionMode,
         turn: TurnId,
@@ -1124,6 +1169,10 @@ pub enum Event {
         /// Host catalog capacity. Absent or zero means unknown.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         context_window_tokens: Option<u64>,
+        /// The most this turn may spend, in millionths of a US dollar, set by the
+        /// authenticated host. Absent means no cap of its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_cost_micros: Option<u64>,
         /// The workspace writing policy and the sender's voice choice,
         /// resolved by the authenticated host. Prompt data only; grants no
         /// authority. Older turns carry none and render no voice.
@@ -1315,8 +1364,16 @@ pub enum Event {
     /// the newest in its one status line, in place of the line before it.
     /// Never part of the answer or of model history, and never a finding: it
     /// is unverified.
+    ///
+    /// With `notice`, it is instead a control event ([`Event::notice`]) and
+    /// `text` is empty.
     WorkUpdate {
         text: String,
+        /// Carried here, not as a kind of its own, because a build from before
+        /// the field must still read the log: it sees an empty work update,
+        /// shows nothing and tells the model nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notice: Option<String>,
     },
     /// What Dex wrote beside a step's tool calls: a message of its own in the
     /// thread, in the order written, that stays after the answer. The engine
@@ -1453,6 +1510,10 @@ impl Event {
         matches!(
             self,
             Event::Steer { .. }
+                | Event::WorkUpdate {
+                    notice: Some(_),
+                    ..
+                }
                 | Event::Interrupt { .. }
                 | Event::ApprovalDecided { .. }
                 | Event::Answer { .. }
@@ -1466,6 +1527,18 @@ impl Event {
     /// cannot represent NUL codepoints directly, but it can store escaped
     /// JSON text inside a string. This key is outside the event vocabulary.
     pub const STORED_JSON_V1_KEY: &'static str = "_dex_event_json_v1";
+
+    /// Information the host places before the running turn's next model call,
+    /// such as what another Dex working on the same request reported. It is
+    /// data to check, never anyone's request: it has no principal, starts and
+    /// continues no turn, and changes neither who the turn acts for nor what
+    /// the person asked. The host bounds `text`.
+    pub fn notice(text: impl Into<String>) -> Self {
+        Self::WorkUpdate {
+            text: String::new(),
+            notice: Some(text.into()),
+        }
+    }
 
     /// A `Final` with no claims: a reply no final check has verified. Tests
     /// build a `Final` with this, so a field added to the variant is set here
@@ -1730,6 +1803,26 @@ mod tests {
         );
     }
 
+    /// Every build since work updates reads this row: it ignores the field it
+    /// does not know and is left with an empty work update.
+    #[test]
+    fn a_notice_is_stored_as_an_empty_work_update() {
+        let event = Event::notice("North: MFA is off.");
+        let stored = serde_json::to_value(&event).expect("serialize");
+        assert_eq!(
+            stored,
+            serde_json::json!({"type": "work_update", "text": "", "notice": "North: MFA is off."})
+        );
+        assert_eq!(
+            Event::from_stored_json(&stored, Some("work_update")).expect("decode"),
+            event
+        );
+        assert!(event.is_control());
+        let update = serde_json::json!({"type": "work_update", "text": "Reading."});
+        let update = Event::from_stored_json(&update, Some("work_update")).expect("decode");
+        assert!(!update.is_control());
+    }
+
     #[test]
     fn model_attempt_failed_round_trips_as_snake_case_json() {
         let event = Event::ModelAttemptFailed {
@@ -1761,6 +1854,7 @@ mod tests {
     fn events_round_trip_through_json() {
         let events = vec![
             Event::UserMessage {
+                author: Some(crate::TurnAuthor::person()),
                 interaction_mode: crate::InteractionMode::Unspecified,
                 turn: TurnId::new("t1"),
                 message_id: Some(MessageId::new("m1")),
@@ -1770,6 +1864,7 @@ mod tests {
                 authorized_tools: Vec::new(),
                 model_binding: None,
                 context_window_tokens: None,
+                max_cost_micros: None,
                 voice: None,
                 approval_mode: ApprovalMode::Interactive,
                 client_tools: vec![ClientToolSpec {
@@ -1886,6 +1981,7 @@ mod tests {
     #[test]
     fn user_message_without_message_id_round_trips_to_none() {
         let event = Event::UserMessage {
+            author: Some(crate::TurnAuthor::person()),
             interaction_mode: crate::InteractionMode::Unspecified,
             turn: TurnId::new("t1"),
             message_id: None,
@@ -1896,6 +1992,7 @@ mod tests {
             authorized_tools: Vec::new(),
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,
@@ -1921,6 +2018,7 @@ mod tests {
         assert_eq!(
             back,
             Event::UserMessage {
+                author: None,
                 interaction_mode: crate::InteractionMode::Unspecified,
                 turn: TurnId::new("t1"),
                 message_id: None,
@@ -1931,6 +2029,7 @@ mod tests {
                 authorized_tools: Vec::new(),
                 model_binding: None,
                 context_window_tokens: None,
+                max_cost_micros: None,
                 voice: None,
                 approval_mode: ApprovalMode::Interactive,
                 page: None,
@@ -2143,6 +2242,7 @@ mod tests {
             cost_micros: 1,
             cache_read_input_tokens: 7,
             cache_creation_input_tokens: 1,
+            assumed_cost_micros: 0,
         });
         let value = serde_json::to_value(&usage).expect("encode");
         assert_eq!(

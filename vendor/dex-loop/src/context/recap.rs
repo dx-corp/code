@@ -289,6 +289,8 @@ fn render(entries: &[Entry], carry: Carry, current_from: Option<usize>) -> Optio
                     carried = Some(one_block(&foreign));
                 }
             }
+            // Nobody asked or answered it, and its board can be read again.
+            Message::Notice { .. } => {}
             Message::User { text, .. } => {
                 if let Some(done) = turn.take() {
                     blocks.push(Block::Turn(done.render()));

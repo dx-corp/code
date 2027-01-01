@@ -1614,3 +1614,108 @@ fn macos_metadata_alias_query_failure_does_not_grant_access() {
     };
     assert!(!policy.allows_write_to(workspace, &workspace.join(".GIT/config")));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_write_over_an_expected_version_leaves_anything_else_alone() {
+    use std::os::unix::fs::symlink;
+    type Change = fn(&Path, &Path);
+    let changes: [(&str, bool, Change); 7] = [
+        ("edited", true, |_, file| {
+            std::fs::write(file, "mine").unwrap();
+        }),
+        ("deleted", true, |_, file| {
+            std::fs::remove_file(file).unwrap();
+        }),
+        ("created", false, |_, file| {
+            std::fs::write(file, "mine").unwrap();
+        }),
+        ("replaced by a link", true, |root, file| {
+            std::fs::rename(file, root.join("same")).unwrap();
+            symlink(root.join("same"), file).unwrap();
+        }),
+        ("replaced by a folder", true, |_, file| {
+            std::fs::remove_file(file).unwrap();
+            std::fs::create_dir(file).unwrap();
+        }),
+        ("folder replaced by a link", true, |root, file| {
+            let folder = file.parent().unwrap();
+            std::fs::rename(folder, root.join("moved")).unwrap();
+            symlink(root.join("moved"), folder).unwrap();
+        }),
+        ("folder created as a link", false, |root, file| {
+            let folder = file.parent().unwrap();
+            std::fs::remove_dir(folder).unwrap();
+            std::fs::create_dir(root.join("moved")).unwrap();
+            symlink(root.join("moved"), folder).unwrap();
+        }),
+    ];
+    for (name, exists, change) in changes {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("project").join("file.txt");
+        std::fs::create_dir(file.parent().unwrap()).unwrap();
+        if exists {
+            std::fs::write(&file, "old").unwrap();
+        }
+        let shown = FileVersion::of(&file);
+        change(root.path(), &file);
+        let (found, text) = (FileVersion::of(&file), std::fs::read(&file).ok());
+        let write =
+            |over: &FileVersion| commit_native_write_over(None, root.path(), &file, b"new", over);
+        assert!(
+            matches!(write(&shown), Err(NativeWriteError::Changed)),
+            "{name}"
+        );
+        assert_eq!(FileVersion::of(&file), found, "{name}");
+        assert_eq!(std::fs::read(&file).ok(), text, "{name}");
+        let folder = std::fs::read_dir(file.parent().unwrap()).unwrap();
+        assert!(
+            folder
+                .flatten()
+                .all(|entry| entry.file_name() == "file.txt"),
+            "{name}"
+        );
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    for file in ["new/deep/file.txt", "new/deep/file.txt"] {
+        let file = root.path().join(file);
+        let shown = FileVersion::of(&file);
+        commit_native_write_over(None, root.path(), &file, b"new", &shown).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        assert_eq!(
+            std::fs::read_dir(file.parent().unwrap()).unwrap().count(),
+            1
+        );
+        std::fs::write(&file, "old").unwrap();
+    }
+    // Nothing to compare with is never a match, even with itself.
+    let pipe = FileVersion::of(root.path());
+    assert!(!pipe.is_known());
+    assert!(commit_native_write_over(None, root.path(), root.path(), b"new", &pipe).is_err());
+    assert_eq!(
+        format!(
+            "{shown:?}",
+            shown = FileVersion::of(&root.path().join("none"))
+        ),
+        "FileVersion(missing)"
+    );
+}
+
+/// The step that cannot be seen from outside: the edit lands after the last
+/// look and before the new file takes its place.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn an_edit_in_the_last_instant_is_put_back() {
+    use std::os::fd::AsRawFd as _;
+    let root = tempfile::tempdir().unwrap();
+    let (new, old) = (root.path().join("new"), root.path().join("old"));
+    std::fs::write(&old, "shown").unwrap();
+    let shown = Entry::at(&old);
+    std::fs::write(&new, "agent").unwrap();
+    std::fs::write(&old, "mine").unwrap();
+    let dir = std::fs::File::open(root.path()).unwrap();
+    let written = publish_over(dir.as_raw_fd(), (c"new", &new), (c"old", &old), &shown).unwrap();
+    assert_eq!(written, Some(false));
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), "mine");
+}

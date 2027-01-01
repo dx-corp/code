@@ -107,12 +107,14 @@ fn scoped_history(history: &[Entry], current: &PrincipalId) -> Vec<Entry> {
         }
         let message = match &entry.message {
             Message::User {
+                author,
                 turn,
                 message_id,
                 principal,
                 text,
                 ..
             } => Message::User {
+                author: author.clone(),
                 turn: turn.clone(),
                 message_id: message_id.clone(),
                 principal: principal.clone(),
@@ -129,7 +131,7 @@ fn scoped_history(history: &[Entry], current: &PrincipalId) -> Vec<Entry> {
             }
             // Tool calls, tool outputs and (until compaction is scoped) summaries.
             Message::Summary { .. } => entry.message.clone(),
-            Message::Assistant { .. } | Message::Tool { .. } => continue,
+            Message::Assistant { .. } | Message::Tool { .. } | Message::Notice { .. } => continue,
         };
         scoped.push(Entry {
             cursor: entry.cursor,

@@ -19,8 +19,8 @@ use maestro_runtime::agent::{
     NativeCodingCompletion, NativeContextEffect, NativeExecutionHost, NativeExecutionHostHandle,
     NativeFirewallVerdict, NativeHookEvent, NativeHookResult, NativeHostFuture,
     NativeModelCapabilities, NativeModelRoute, NativeReadOnlyToolCall, NativeResolvedClient,
-    NativeToolAnnotations, NativeToolExecutionOptions, NativeToolOperationAdmission, SteerSignal,
-    ToolDefinition, ToolExecution, WorkflowStateSnapshot,
+    NativeToolAnnotations, NativeToolExecutionOptions, NativeToolOperationAdmission, Permissions,
+    SteerSignal, ToolDefinition, ToolExecution, WorkflowStateSnapshot,
 };
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -312,6 +312,10 @@ impl NativeExecutionHost for LocalNativeExecutionHost {
         Box::pin(self.executor.mcp_tool_definitions())
     }
 
+    fn failed_tool_servers(&self) -> Vec<(String, maestro_runtime::agent::ToolServerFailure)> {
+        self.executor.failed_tool_servers()
+    }
+
     fn tool_context_effect(&self, name: &str, args: &Value) -> Option<NativeContextEffect> {
         local_file_context_effect(Path::new(self.executor.cwd()), name, args)
     }
@@ -353,6 +357,26 @@ impl NativeExecutionHost for LocalNativeExecutionHost {
 
     fn mcp_permission_allows(&self, name: &str) -> bool {
         self.executor.mcp_permission_allows(name)
+    }
+
+    fn runs_unasked<'a>(
+        &'a self,
+        permissions: Permissions,
+        name: &'a str,
+        args: &'a Value,
+    ) -> NativeHostFuture<'a, bool> {
+        Box::pin(async move {
+            // Connected tools, a person's own tools and leaving the sandbox
+            // ask under every setting.
+            if self.is_mcp_tool(name)
+                || self.executor.get_inline_tool(name).is_some()
+                || self.requires_sandbox_bypass_approval(name, args)
+            {
+                return false;
+            }
+            crate::safety::runs_unasked(Path::new(self.executor.cwd()), permissions, name, args)
+                .await
+        })
     }
 
     fn requires_approval(&self, name: &str, args: &Value) -> bool {
@@ -489,6 +513,7 @@ impl NativeExecutionHost for LocalNativeExecutionHost {
                         crate::tools::ToolExecutionOptions {
                             cancel,
                             approved_inline_env: approved_inline_env.as_ref(),
+                            approved_file: options.approved_file,
                             hooks: Some(&mut *hook_guard),
                             emit_terminal_event: false,
                         },

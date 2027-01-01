@@ -61,7 +61,7 @@ fn mechanical_entries(text: &str) -> Option<Vec<Value>> {
             return None;
         }
         match entry.message.get("role").and_then(Value::as_str) {
-            Some("user" | "assistant" | "tool" | "untrusted_previous_summary") => {}
+            Some("user" | "assistant" | "tool" | "notice" | "untrusted_previous_summary") => {}
             _ => return None,
         }
         previous = entry.cursor;
@@ -343,6 +343,7 @@ impl<M: Model> ModelSummarizer<M> {
         input.observe(
             Cursor(1),
             &Event::UserMessage {
+                author: Some(crate::TurnAuthor::person()),
                 interaction_mode: crate::InteractionMode::Unspecified,
                 turn: turn.clone(),
                 message_id: None,
@@ -353,6 +354,9 @@ impl<M: Model> ModelSummarizer<M> {
                 authorized_tools: vec![],
                 model_binding: None,
                 context_window_tokens: None,
+                max_cost_micros: ctx
+                    .spend_left_micros()
+                    .map(|left| left.saturating_sub(usage.budgeted_cost_micros())),
                 voice: None,
                 approval_mode: ApprovalMode::Interactive,
                 page: None,
@@ -373,16 +377,20 @@ impl<M: Model> ModelSummarizer<M> {
             summary.clear();
             failure = None;
             let mut retry = false;
+            let (mut reported_usage, mut lost) = (false, false);
             let stream = self.model.stream(&input, &[]);
             futures_util::pin_mut!(stream);
             loop {
                 let chunk = tokio::select! {
                     biased;
-                    () = &mut deadline => { retry = false; failure = Some("timeout"); break; },
+                    () = &mut deadline => { retry = false; lost = true; failure = Some("timeout"); break; },
                     chunk = stream.next() => match chunk { Some(chunk) => chunk, None => break },
                 };
                 match chunk {
-                    Ok(ModelChunk::Usage(reported)) => *usage += reported,
+                    Ok(ModelChunk::Usage(reported)) => {
+                        reported_usage = true;
+                        *usage += reported;
+                    }
                     // An over-long draft is kept up to a bound so it can be
                     // shortened; past that bound it is not worth condensing.
                     Ok(ModelChunk::Text(delta))
@@ -400,7 +408,9 @@ impl<M: Model> ModelSummarizer<M> {
                         // Only classes whose transport contract is always
                         // retryable. Provider rejections carry retry advice
                         // below this port; do not override it from prose/class.
+                        lost |= error.class() == crate::ErrorClass::DispatchUnknown;
                         retry = failure.is_none()
+                            && input.max_cost_micros().is_none()
                             && matches!(
                                 error.class(),
                                 crate::ErrorClass::Transport | crate::ErrorClass::Truncated
@@ -417,6 +427,13 @@ impl<M: Model> ModelSummarizer<M> {
                         | ModelChunk::AttemptFailed { .. },
                     ) => {}
                 }
+            }
+            if let Some(left) = input.spend_left_micros()
+                && lost
+                && !reported_usage
+            {
+                // A capped turn counts a call it cannot price as all it was allowed.
+                usage.assumed_cost_micros = usage.assumed_cost_micros.saturating_add(left);
             }
             if !retry || attempt == 1 {
                 break;
@@ -488,7 +505,10 @@ fn mechanical_digest_with_outputs(
             continue;
         }
         let message = match &entry.message {
-            Message::User { .. } | Message::Assistant { .. } | Message::Summary { .. } => {
+            Message::User { .. }
+            | Message::Assistant { .. }
+            | Message::Summary { .. }
+            | Message::Notice { .. } => {
                 // material already excludes opaque provider reasoning; avoid
                 // serializing the internal Message with its continuation state.
                 let (text, _, _, _) = material(std::slice::from_ref(entry))?;
@@ -602,6 +622,7 @@ fn material_with_outputs(
                 references.extend(attachments.iter().map(ToString::to_string));
                 json!({"role": "user", "principal": principal, "message_id": message_id, "text": text, "attachments": attachments})
             }
+            Message::Notice { text } => json!({"role": "notice", "text": text}),
             Message::Assistant { text, calls, .. } => {
                 // Opaque provider state is needed only for verbatim retained
                 // call/result pairs; it is not interpreted by the summarizer.
@@ -727,6 +748,9 @@ mod tests {
         }
     }
     fn context() -> Context {
+        capped_context(None)
+    }
+    fn capped_context(max_cost_micros: Option<u64>) -> Context {
         let mut ctx = Context::new(ThreadId {
             org: "org".into(),
             workspace: "ws".into(),
@@ -735,6 +759,7 @@ mod tests {
         ctx.observe(
             Cursor(100),
             &Event::UserMessage {
+                author: Some(crate::TurnAuthor::person()),
                 interaction_mode: crate::InteractionMode::Unspecified,
                 turn: TurnId::new("current"),
                 message_id: None,
@@ -745,6 +770,7 @@ mod tests {
                 authorized_tools: vec![],
                 model_binding: None,
                 context_window_tokens: None,
+                max_cost_micros,
                 voice: None,
                 approval_mode: ApprovalMode::Interactive,
                 page: None,
@@ -759,6 +785,7 @@ mod tests {
             Entry {
                 cursor: Cursor(1),
                 message: Message::User {
+                    author: Some(crate::TurnAuthor::person()),
                     turn: TurnId::new("old"),
                     message_id: None,
                     principal: PrincipalId::new("alice"),
@@ -802,6 +829,7 @@ mod tests {
         let mut events = vec![(
             Cursor(1),
             Event::UserMessage {
+                author: Some(crate::TurnAuthor::person()),
                 interaction_mode: crate::InteractionMode::Unspecified,
                 turn: TurnId::new("old"),
                 message_id: None,
@@ -812,6 +840,7 @@ mod tests {
                 authorized_tools: vec![],
                 model_binding: None,
                 context_window_tokens: None,
+                max_cost_micros: None,
                 voice: None,
                 approval_mode: ApprovalMode::Interactive,
                 page: None,
@@ -851,6 +880,7 @@ mod tests {
         }
         events.push((Cursor(10), Event::final_text("Read results recorded.")));
         let current_event = Event::UserMessage {
+            author: Some(crate::TurnAuthor::person()),
             interaction_mode: crate::InteractionMode::Unspecified,
             turn: TurnId::new("current"),
             message_id: None,
@@ -861,6 +891,7 @@ mod tests {
             authorized_tools: vec![],
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,
@@ -940,6 +971,31 @@ mod tests {
         );
     }
     #[tokio::test]
+    async fn a_capped_turns_summary_may_cost_only_what_is_left_and_a_lost_one_costs_it_all() {
+        let seen = Arc::new(Mutex::new(vec![]));
+        let summarizer = ModelSummarizer::new(FakeModel {
+            seen: seen.clone(),
+            chunks: vec![Err(ModelError {
+                class: crate::ErrorClass::DispatchUnknown,
+                message: "lost".into(),
+            })],
+        });
+        let mut ctx = capped_context(Some(1_000));
+        ctx.observe(
+            Cursor(101),
+            &Event::Usage(Usage {
+                cost_micros: 400,
+                ..Usage::default()
+            }),
+        );
+        assert_eq!(ctx.spend_left_micros(), Some(600));
+        let result = summarizer.summarize(&ctx, &inference_history()).await;
+        assert_eq!(result.usage.budgeted_cost_micros(), 600);
+        let inputs = seen.lock().expect("seen");
+        assert_eq!(inputs.len(), 1, "a lost call is not repeated");
+        assert_eq!(inputs[0].spend_left_micros(), Some(600));
+    }
+    #[tokio::test]
     async fn summary_uses_tenant_model_preserves_evidence_and_reported_usage() {
         let seen = Arc::new(Mutex::new(vec![]));
         let usage = Usage {
@@ -948,6 +1004,7 @@ mod tests {
             input_tokens: 100,
             output_tokens: 20,
             cost_micros: 3,
+            assumed_cost_micros: 0,
         };
         let summarizer = ModelSummarizer::new(FakeModel {
             seen: seen.clone(),
@@ -1011,6 +1068,7 @@ mod tests {
             input_tokens: 100,
             output_tokens: 5,
             cost_micros: 1,
+            assumed_cost_micros: 0,
         };
         for bad in [
             Ok(ModelChunk::Text("x".repeat(DRAFT_BYTES + 1))),
@@ -1053,6 +1111,7 @@ mod tests {
             .map(|index| Entry {
                 cursor: Cursor(index + 1),
                 message: Message::User {
+                    author: Some(crate::TurnAuthor::person()),
                     turn: TurnId::new(format!("old-{index}")),
                     message_id: None,
                     principal: PrincipalId::new("alice"),
@@ -1209,6 +1268,23 @@ mod tests {
         }
     }
 
+    /// A notice keeps its own role through repeated digests: never a user's.
+    #[test]
+    fn a_notice_is_digested_as_a_notice() {
+        let entries = [Entry {
+            cursor: Cursor(3),
+            message: Message::Notice {
+                text: "North: MFA is off.".into(),
+            },
+        }];
+        let digest = mechanical_digest(&entries, &[], 3, 3).unwrap();
+        let kept = mechanical_entries(&digest).expect("still a digest this build reads");
+        assert_eq!(
+            kept,
+            [json!({"cursor": 3, "message": {"role": "notice", "text": "North: MFA is off."}})]
+        );
+    }
+
     #[test]
     fn narrative_and_unrecognized_digests_stay_verbatim() {
         let entries = history();
@@ -1281,6 +1357,7 @@ mod tests {
                 input_tokens: 10,
                 output_tokens: 1,
                 cost_micros: 5,
+                assumed_cost_micros: 0,
             }))])
             .chain(stream::pending())
         }
@@ -1471,6 +1548,7 @@ mod tests {
             input_tokens: 19,
             output_tokens: 2,
             cost_micros: 4,
+            assumed_cost_micros: 0,
         };
         let seen = Arc::new(Mutex::new(vec![]));
         let summarizer = ModelSummarizer::new(FakeModel {
@@ -1497,6 +1575,7 @@ mod tests {
             .map(|batch| Entry {
                 cursor: Cursor(batch as i64 + 1),
                 message: Message::User {
+                    author: Some(crate::TurnAuthor::person()),
                     turn: TurnId::new(format!("old-{batch}")),
                     message_id: None,
                     principal: PrincipalId::new("alice"),
@@ -1543,6 +1622,7 @@ mod tests {
             input_tokens: 23,
             output_tokens: 1,
             cost_micros: 9,
+            assumed_cost_micros: 0,
         };
         let seen = Arc::new(Mutex::new(vec![]));
         let summarizer = ModelSummarizer::new(FakeModel {
@@ -1607,6 +1687,7 @@ mod tests {
             input_tokens: 30_000,
             output_tokens: 2_300,
             cost_micros: 100,
+            assumed_cost_micros: 0,
         };
         let short = Usage {
             input_tokens: 2_000,
@@ -1696,6 +1777,7 @@ mod tests {
             input_tokens: 23,
             output_tokens: 1,
             cost_micros: 9,
+            assumed_cost_micros: 0,
         };
         let seen = Arc::new(Mutex::new(vec![]));
         let summarizer = ModelSummarizer::new(FakeModel {
@@ -1732,6 +1814,7 @@ mod tests {
             input_tokens: 13,
             output_tokens: 0,
             cost_micros: 6,
+            assumed_cost_micros: 0,
         };
         let summarizer = ModelSummarizer::new(FakeModel {
             seen: Arc::new(Mutex::new(vec![])),
@@ -1758,6 +1841,7 @@ mod tests {
         let read = CallId::new("stored-result");
         let principal = PrincipalId::new("alice");
         let user = |turn: &str, text: String, attachments| Event::UserMessage {
+            author: Some(crate::TurnAuthor::person()),
             interaction_mode: crate::InteractionMode::Unspecified,
             turn: TurnId::new(turn),
             message_id: None,
@@ -1768,6 +1852,7 @@ mod tests {
             authorized_tools: vec![],
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode: ApprovalMode::Interactive,
             page: None,

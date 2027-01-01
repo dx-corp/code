@@ -39,3 +39,29 @@ fn each_axis_is_reported() {
         Some(BudgetAxis::Wall)
     );
 }
+
+/// A response with no price is never free, and its known part is not counted twice.
+#[test]
+fn an_unpriced_response_is_counted_at_an_assumed_price() {
+    let reported = Usage {
+        input_tokens: 100_000,
+        output_tokens: 1_000,
+        cost_micros: 75_000,
+        ..Usage::default()
+    }
+    .assume_unpriced();
+    assert_eq!(reported.cost_micros, 75_000);
+    assert_eq!(reported.budgeted_cost_micros(), 5_150_000);
+    for price in managed_inference_contract::PREPAID_MODEL_PRICING {
+        assert!(
+            price.input_micros_per_million_tokens <= 50_000_000,
+            "{}",
+            price.model
+        );
+        assert!(
+            price.output_micros_per_million_tokens <= 150_000_000,
+            "{}",
+            price.model
+        );
+    }
+}

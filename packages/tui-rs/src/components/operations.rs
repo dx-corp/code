@@ -502,7 +502,7 @@ fn retain_recent_rows(rows: &mut Vec<OperationRow>, projected: Vec<OperationRow>
 impl OperationsModal {
     #[must_use]
     pub fn new(cwd: impl Into<String>) -> Self {
-        Self::with_manager(SessionManager::new(cwd))
+        Self::with_manager(crate::session::app_sessions(cwd))
     }
 
     fn with_manager(manager: SessionManager) -> Self {

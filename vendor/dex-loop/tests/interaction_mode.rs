@@ -146,6 +146,40 @@ async fn plan_reads_but_does_not_dispatch_effects_even_through_call_and_run() {
     assert_eq!(log.rehydrate(), ctx);
 }
 
+/// A swarm's task runs in Plan, its parent does not: the same change is refused
+/// in plain words to the first and made by the second.
+#[tokio::test]
+async fn a_look_up_turn_is_refused_the_change_its_parent_can_make() {
+    for (mode, made) in [
+        (InteractionMode::Plan, false),
+        (InteractionMode::Implement, true),
+        (InteractionMode::Unspecified, true),
+    ] {
+        let log = FakeLog::default();
+        let model = FakeModel::new(vec![vec![call("write", json!({}))], vec![text("done")]]);
+        let tools = FakeTools::new(vec![write_tool("write")]);
+        let effects = FakeEffects::default();
+        let engine = engine_with(&log, &model, &tools, &effects, budget());
+        let mut ctx = start(&log, mode);
+        assert_eq!(
+            engine.run(&mut ctx, &CancellationToken::new()).await,
+            Ok(Exit::Done)
+        );
+        assert_eq!(tools.run_ids().len(), usize::from(made), "{mode:?}");
+        assert_eq!(
+            effects.recorded(&call_id("t1", 1, 0)).is_some(),
+            made,
+            "{mode:?}"
+        );
+        let told = view(&model.seen()[1]).join("\n");
+        assert_eq!(
+            told.contains("this turn can only look things up, so this changed nothing"),
+            !made,
+            "{told}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn plan_filters_search_and_checks_wrapped_reads_against_policy() {
     let log = FakeLog::default();

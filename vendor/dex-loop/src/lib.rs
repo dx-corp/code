@@ -70,10 +70,14 @@ mod ports;
 mod recap;
 #[path = "context/rehydrate.rs"]
 mod rehydrate;
+#[path = "execution/review_spend.rs"]
+mod review_spend;
 #[path = "safety/sanitize.rs"]
 mod sanitize;
 #[path = "context/summary.rs"]
 mod summary;
+#[path = "context/turn_author.rs"]
+mod turn_author;
 #[path = "contracts/voice.rs"]
 mod voice;
 // Dex's voice standard as mechanical checks: what every surface holds a
@@ -127,15 +131,19 @@ pub use page::{
     PageAdmission, PageCollection, PageContext, PageFilter, PageRead, PageRecord, is_record_id,
 };
 pub use ports::{
-    ActOperation, Claim, Effects, ExecutorKind, Fenced, GovernanceClass, Log, Model, ModelChunk,
-    ModelError, RequestSize, ToolSpec, ToolWrapper, Tools, Verdict, WrapperRoute, model_tool_name,
+    ActOperation, Claim, Effects, ExecutorKind, FINAL_CHECK_EVIDENCE_BYTES,
+    FINAL_CHECK_OUTPUT_TOKENS, Fenced, GovernanceClass, Log, Model, ModelChunk, ModelError,
+    RequestSize, TURN_SPEND_CAP, ToolSpec, ToolWrapper, Tools, Verdict, WrapperRoute,
+    model_tool_name,
 };
 pub use posthog_read_contract::ReadFailure as PosthogReadFailure;
 pub use recap::{RECAP_HISTORY_BYTES, RECAP_REPLY_BYTES, recap_after_turn};
 pub use rehydrate::rehydrate;
+pub use review_spend::{ReviewHold, ReviewSpend};
 pub use sanitize::{DeltaFilter, Lexicon, LexiconFilter, Sanitizer};
 pub use summary::ModelSummarizer;
 pub use tokio_util::sync::CancellationToken;
+pub use turn_author::{AskedIn, TurnAuthor};
 pub use voice::{
     HeadingCase, ToneAdjustment, TurnBrandVoice, TurnContentPolicy, TurnVoice, TurnVoiceChoice,
     WritingRules,

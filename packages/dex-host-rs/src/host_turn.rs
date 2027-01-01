@@ -18,6 +18,7 @@ use dex_loop::{
     ClientToolSpec, ConfirmationDecision, Cursor, Engine, Event, Exit, Lexicon, Log as _, Model,
     ModelSummarizer, Outcome, PrincipalId, ThreadId, Threshold, ToolName, TurnId, rehydrate,
 };
+use maestro_runtime::agent::native_host::FileVersion;
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -148,6 +149,7 @@ pub struct HostTurnRun<M: Model + 'static> {
     finished: Option<Finished>,
     exited: Option<Exit>,
     questions: Vec<(CallId, String, ActionConfirmation)>,
+    tools: HostTools,
     client_calls: Vec<(CallId, ToolName, Value)>,
 }
 
@@ -174,11 +176,15 @@ impl<M: Model + 'static> HostTurnRun<M> {
             .collect();
         local
             .append(&[Event::UserMessage {
+                // Chats, schedules and other agents all start turns here, and the
+                // caller does not say which words a person typed.
+                author: None,
                 interaction_mode: dex_loop::InteractionMode::Unspecified,
                 turn: turn.turn,
                 message_id: None,
                 model_binding: None,
                 context_window_tokens: None,
+                max_cost_micros: None,
                 voice: None,
                 page: None,
                 specialist_profile: None,
@@ -209,7 +215,7 @@ impl<M: Model + 'static> HostTurnRun<M> {
         let engine = Engine::new(
             log,
             model,
-            tools,
+            tools.clone(),
             effects,
             Lexicon::default(),
             Budget::default(),
@@ -230,8 +236,14 @@ impl<M: Model + 'static> HostTurnRun<M> {
             finished: None,
             exited: None,
             questions: Vec::new(),
+            tools,
             client_calls: Vec::new(),
         })
+    }
+
+    /// The arguments a call runs with, after the person's own hook.
+    pub fn step_args(&self, call: &CallId) -> Option<Value> {
+        self.tools.step_args(call)
     }
 
     /// The directory holding this turn's log and ledger.
@@ -354,7 +366,9 @@ impl<M: Model + 'static> HostTurnRun<M> {
                     question: call,
                     binding: Box::new(binding.clone()),
                     reason: reason.clone(),
-                    args: proposal.args.clone(),
+                    args: self
+                        .step_args(&proposal.id)
+                        .unwrap_or_else(|| proposal.args.clone()),
                 }))
             }
             Exit::AwaitingClientTool(call) => {
@@ -376,6 +390,12 @@ impl<M: Model + 'static> HostTurnRun<M> {
     fn exit(&mut self, exit: Exit) -> Result<Step, String> {
         self.exited = Some(exit.clone());
         Ok(Step::Exit(exit))
+    }
+
+    /// Lets a parked write run only over the version of the file the person was
+    /// shown. Call before `confirm`.
+    pub fn hold_to(&self, binding: &ActionConfirmation, shown: FileVersion) {
+        self.tools.hold_to(&binding.proposal_call_id, shown);
     }
 
     /// Answers a `Park::Confirm`; the next pull resumes the turn.

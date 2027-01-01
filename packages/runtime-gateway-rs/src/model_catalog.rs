@@ -1,10 +1,11 @@
 use crate::{Config, MAX_JSON_BODY_BYTES, model_config_path, read_json_value};
 use maestro_local_host::ai::ProviderRegistry;
+use maestro_local_host::credential_mode;
 use maestro_local_host::model_catalog as shared_catalog;
 use maestro_local_host::model_catalog::ModelProtocol;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::time::Duration;
 
@@ -48,11 +49,78 @@ pub(crate) struct ModelRegistry {
     pub(crate) aliases: HashMap<String, String>,
 }
 
+/// A model as the list shows it. `available` is left out when nothing here can
+/// tell whether a turn on it would start.
+#[derive(Debug, Serialize)]
+pub(crate) struct ListedModel {
+    #[serde(flatten)]
+    model: ModelInfo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    available: Option<bool>,
+}
+
+/// Reads saved sign-ins, so it runs off the async threads.
+pub(crate) async fn listed_models(models: Vec<ModelInfo>) -> Vec<ListedModel> {
+    let providers: HashSet<String> = models.iter().map(|model| model.provider.clone()).collect();
+    let available = tokio::task::spawn_blocking(move || {
+        let snapshot = maestro_local_host::init_cli::load_evalops_snapshot().ok()?;
+        let env = env::vars().collect();
+        Some(
+            providers
+                .into_iter()
+                .filter_map(|provider| {
+                    let available =
+                        credential_mode::provider_available(snapshot.as_ref(), &env, &provider)?;
+                    Some((provider, available))
+                })
+                .collect::<HashMap<_, _>>(),
+        )
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_default();
+    list_models(models, &available)
+}
+
+/// `default` is the model a turn that names none runs, for as long as this
+/// process lives or until `/api/model` changes it.
+pub(crate) fn models_reply(models: &[ListedModel], default: &ModelInfo) -> Value {
+    serde_json::json!({
+        "models": models,
+        "default": {"provider": default.provider, "id": default.id},
+        "nativeTurnCapabilities": {
+            "maxRequestBytes": crate::native_turns::MAX_REQUEST_BYTES,
+            "attachments": true,
+        },
+    })
+}
+
+fn list_models(models: Vec<ModelInfo>, available: &HashMap<String, bool>) -> Vec<ListedModel> {
+    models
+        .into_iter()
+        .map(|model| ListedModel {
+            available: available.get(&model.provider).copied(),
+            model,
+        })
+        .collect()
+}
+
+/// Deixic's own models, which no public list carries.
+fn managed_models() -> impl Iterator<Item = ModelInfo> {
+    shared_catalog::MANAGED_MODELS
+        .iter()
+        .map(|entry| managed_model("evalops", entry.id))
+}
+
 pub(crate) async fn available_models(config: &Config) -> ModelRegistry {
     let mut registry = ModelRegistry {
         models: builtin_models(),
         aliases: HashMap::new(),
     };
+    for model in managed_models() {
+        upsert_model(&mut registry.models, model);
+    }
 
     if let Some(catalog) = fetch_llm_gateway_model_catalog(config).await {
         merge_llm_gateway_model_catalog(&mut registry, &catalog);
@@ -514,10 +582,14 @@ fn resolve_hosted_model(input: &str, registry: &ModelRegistry) -> Option<ModelIn
     {
         return None;
     }
+    Some(managed_model(provider, id))
+}
+
+fn managed_model(provider: &str, id: &str) -> ModelInfo {
     let shipped = shared_catalog::MANAGED_MODELS
         .iter()
         .find(|entry| entry.id == id);
-    Some(ModelInfo {
+    ModelInfo {
         id: id.into(),
         provider: provider.into(),
         name: shipped.map(|entry| entry.name).unwrap_or(id).into(),
@@ -533,7 +605,7 @@ fn resolve_hosted_model(input: &str, registry: &ModelRegistry) -> Option<ModelIn
             reasoning: false,
             attachments: true,
         },
-    })
+    }
 }
 
 /// The model for a request that names none: `MAESTRO_DEFAULT_MODEL`, then the
@@ -979,4 +1051,31 @@ fn hosted_managed_model_preserves_canonical_route_without_vendor_catalog() {
     assert!(!model.capabilities.tools);
     assert!(resolve_hosted_model("unknown/anything", &registry).is_none());
     assert!(resolve_hosted_model("evalops/with spaces", &registry).is_none());
+}
+
+#[test]
+fn the_list_carries_deixics_own_models_and_says_which_can_start() {
+    let models: Vec<ModelInfo> = managed_models().chain(builtin_models()).collect();
+    let available = HashMap::from([
+        ("evalops".to_owned(), true),
+        ("anthropic".to_owned(), false),
+    ]);
+    let default = managed_models().next().expect("managed model");
+    let reply = models_reply(&list_models(models, &available), &default);
+    assert_eq!(
+        reply["default"],
+        serde_json::json!({"provider": "evalops", "id": default.id})
+    );
+    let listed = &reply["models"];
+    let first = |provider: &str| {
+        listed
+            .as_array()
+            .and_then(|models| models.iter().find(|model| model["provider"] == provider))
+            .expect("listed provider")
+    };
+    assert_eq!(first("evalops")["id"], "accounts/fireworks/models/glm-5p3");
+    assert_eq!(first("evalops")["name"], "GLM-5.3");
+    assert_eq!(first("evalops")["available"], true);
+    assert_eq!(first("anthropic")["available"], false);
+    assert!(first("openai").get("available").is_none());
 }

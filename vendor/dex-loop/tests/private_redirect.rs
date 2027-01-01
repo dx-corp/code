@@ -121,3 +121,54 @@ async fn an_answer_checked_before_a_new_message_is_not_published_on_a_private_th
     );
     assert_eq!(log.rehydrate(), ctx);
 }
+
+/// A whole answer, and one the provider cut off: the message commits after
+/// the engine last looked for one, so only the log can tell the answer is
+/// stale. The thread is picked up again and the message is answered.
+#[tokio::test]
+async fn a_message_that_lands_as_the_answer_is_published_is_read_and_answered() {
+    let cut = Err(dex_loop::ModelError {
+        class: dex_loop::ErrorClass::Unknown,
+        message: "stream failed".into(),
+    });
+    for first in [
+        vec![text("Prod is current.")],
+        vec![text("Prod is"), cut.clone()],
+    ] {
+        let log = FakeLog::default();
+        let model = FakeModel::new(vec![first, vec![text("Both are current.")]]);
+        let tools = FakeTools::new(vec![]);
+        let engine = support::engine(&log, &model, &tools, budget());
+        let mut ctx = log.start_turn("t1", "is prod current?");
+        log.lands_before_reply(Event::Steer {
+            principal: alice(),
+            text: "and is staging behind?".into(),
+            page: None,
+        });
+
+        let fenced = engine
+            .run(&mut ctx, &CancellationToken::new())
+            .await
+            .expect_err("the answer was written before the message");
+        assert!(
+            fenced
+                .reason
+                .contains("guidance arrived before publication"),
+            "{}",
+            fenced.reason
+        );
+        assert_eq!(finals(&log), Vec::<String>::new(), "nothing stale is shown");
+
+        let mut ctx = log.rehydrate();
+        assert_eq!(
+            engine.run(&mut ctx, &CancellationToken::new()).await,
+            Ok(Exit::Done)
+        );
+        assert_eq!(
+            view(&model.seen()[1]).last().map(String::as_str),
+            Some("user:and is staging behind?")
+        );
+        assert_eq!(finals(&log), strings(&["Both are current."]));
+        assert_eq!(log.rehydrate(), ctx);
+    }
+}

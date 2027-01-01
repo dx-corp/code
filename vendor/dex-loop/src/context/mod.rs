@@ -13,6 +13,7 @@ use crate::event::{
     PrincipalId, ProposedCall, ProviderReasoning, ReceiptId, ServedBy, ThreadId, ToolName,
     ToolResult, TurnId, Usage,
 };
+use crate::ports::{FINAL_CHECK_EVIDENCE_BYTES, FINAL_CHECK_INSTRUCTION_BYTES};
 
 const NOT_RUN_NEW_TURN: &str = "not run: a new turn started first";
 const UNKNOWN_NEW_TURN: &str = "outcome unknown: a new turn started before the result was recorded";
@@ -59,6 +60,9 @@ const MAX_ACTION_QUESTION_CHARS: usize = 600;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Message {
     User {
+        /// Who wrote `text`. `None` for a turn whose sender did not say; none
+        /// of its text is taken as a person's own words.
+        author: Option<crate::TurnAuthor>,
         turn: TurnId,
         message_id: Option<MessageId>,
         principal: PrincipalId,
@@ -82,13 +86,39 @@ pub enum Message {
     },
     /// A compaction summary of everything before it.
     Summary { text: String },
+    /// An [`Event::notice`], opened by
+    /// [`crate::host_frames::NOTICE_FRAME`]. It is not a user
+    /// message, so nothing that reads what a person wrote, asked or answered
+    /// can take it for one.
+    Notice { text: String },
+}
+
+impl Message {
+    /// The person who wrote this message, and their own words in it. `None`
+    /// for everything a person did not write: a turn the product started and
+    /// a turn whose sender did not say who wrote it. Text the product put
+    /// around the person's words is left out. Code that needs what a person
+    /// said reads it here, never from `text`.
+    pub fn person_wrote(&self) -> Option<(&PrincipalId, &str)> {
+        match self {
+            Self::User {
+                author: Some(author),
+                principal,
+                text,
+                ..
+            } => author.words(text).map(|words| (principal, words)),
+            _ => None,
+        }
+    }
 }
 
 impl Message {
     /// A rough size in bytes, for compaction thresholds.
     pub(crate) fn size(&self) -> usize {
         match self {
-            Message::User { text, .. } | Message::Summary { text } => text.len(),
+            Message::User { text, .. } | Message::Summary { text } | Message::Notice { text } => {
+                text.len()
+            }
             Message::Assistant {
                 text,
                 calls,
@@ -281,6 +311,8 @@ pub struct AttachmentInput {
 struct QueuedSteer {
     at: Cursor,
     principal: PrincipalId,
+    /// The person's words in `text`, which may name the page they are on.
+    author: crate::TurnAuthor,
     text: String,
 }
 
@@ -330,6 +362,8 @@ pub struct Context {
     steers: Vec<QueuedSteer>,
     /// The page of the newest message of this turn, as told to the model.
     message_page: Option<crate::PageContext>,
+    /// `Event::notice` rows of the running turn the engine has not placed.
+    notices: Vec<(Cursor, String)>,
     interrupt_requested: bool,
     /// Queued turns a stop named before they started: each ends as soon as
     /// it begins. Only a stop naming a turn other than the running one lands
@@ -346,6 +380,7 @@ pub struct Context {
     approval_mode: ApprovalMode,
     model_binding: Option<crate::ManagedInferenceProviderBinding>,
     context_window_tokens: Option<u64>,
+    max_cost_micros: Option<u64>,
     voice: Option<crate::TurnVoice>,
     page: Option<crate::PageContext>,
     asker: Option<crate::TurnAsker>,
@@ -404,8 +439,18 @@ pub struct Context {
     progress: progress::Progress,
     /// Set only on the model-attempt copy, never on durable thread context.
     remaining_budget: Option<crate::RemainingBudget>,
+    quiet_since: quiet::QuietSince,
     scratch: crate::codemode_state::Scratch,
     model_usage_unresolved: bool,
+    /// Spend when the open model step began, and the most one step has cost.
+    step_began: Usage,
+    costliest_step_micros: u64,
+    unmeasured_step: bool,
+    /// A call was not sent because its worst case did not fit the cap.
+    call_refused_by_cap: bool,
+    /// The last step started offered no tools because of the spend cap.
+    capped_step: bool,
+    ended_at_spend_cap: bool,
     specialist_usage_recorded: bool,
     // Turn-local safe feedback and cap survive history compaction/recovery.
     content_policy_repairs: u32,
@@ -422,6 +467,7 @@ pub struct Context {
 
 #[derive(Clone, Debug, PartialEq)]
 struct PendingTurn {
+    author: Option<crate::TurnAuthor>,
     turn: TurnId,
     message_id: Option<MessageId>,
     principal: PrincipalId,
@@ -435,6 +481,7 @@ struct PendingTurn {
     approval_mode: ApprovalMode,
     model_binding: Option<crate::ManagedInferenceProviderBinding>,
     context_window_tokens: Option<u64>,
+    max_cost_micros: Option<u64>,
     voice: Option<crate::TurnVoice>,
     page: Option<crate::PageContext>,
     asker: Option<crate::TurnAsker>,
@@ -464,6 +511,7 @@ impl Context {
             control: Cursor::START,
             steers: Vec::new(),
             message_page: None,
+            notices: Vec::new(),
             interrupt_requested: false,
             stopped_turns: Vec::new(),
             interrupted_turn: None,
@@ -476,6 +524,7 @@ impl Context {
             approval_mode: ApprovalMode::Interactive,
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             page: None,
             asker: None,
@@ -497,8 +546,15 @@ impl Context {
             idle_scripts: 0,
             progress: progress::Progress::default(),
             remaining_budget: None,
+            quiet_since: quiet::QuietSince::now(),
             scratch: Default::default(),
             model_usage_unresolved: false,
+            step_began: Usage::default(),
+            costliest_step_micros: 0,
+            unmeasured_step: false,
+            call_refused_by_cap: false,
+            capped_step: false,
+            ended_at_spend_cap: false,
             specialist_usage_recorded: false,
             content_policy_repairs: 0,
             content_policy_feedback: None,
@@ -620,6 +676,68 @@ impl Context {
         self.context_window_tokens.filter(|tokens| *tokens > 0)
     }
 
+    /// The most this turn may spend; `None` for a turn with no cap of its own.
+    pub fn max_cost_micros(&self) -> Option<u64> {
+        self.max_cost_micros
+    }
+
+    /// Whether a capped turn must answer now, with no more tools: what is left
+    /// is what its answer and the check of it may need. That is a fifth of the
+    /// cap, or twice the turn's costliest model step and a quarter more when that
+    /// is higher. A step that reported no usage cannot be counted, so it also ends
+    /// the work.
+    pub(crate) fn spend_cap_reached(&self) -> bool {
+        self.max_cost_micros.is_some()
+            && (self.unmeasured_step
+                || self.call_refused_by_cap
+                || self.spend_left_before_answer_micros() == Some(0))
+    }
+
+    /// The most the check of this turn's answer can be sent, in bytes: what the
+    /// turn read, up to the check's limit and with room for its encoding, and
+    /// the check's instructions. A stored output's size is not known here.
+    pub fn final_check_input_bytes(&self) -> u64 {
+        let read = self
+            .turn_outputs
+            .iter()
+            .map(|output| match &output.output {
+                Output::Text(text) => text.len(),
+                Output::Ref(_) | Output::Blocks(_) => FINAL_CHECK_EVIDENCE_BYTES,
+            })
+            .fold(0, usize::saturating_add)
+            .min(FINAL_CHECK_EVIDENCE_BYTES) as u64;
+        read + read / 4 + FINAL_CHECK_INSTRUCTION_BYTES
+    }
+
+    /// What a capped turn can still spend and keep enough for its answer.
+    pub(crate) fn spend_left_before_answer_micros(&self) -> Option<u64> {
+        let cap = self.max_cost_micros?;
+        let step = self.costliest_step_micros;
+        // The answer, and the check of it on the same model.
+        let held = (cap / 5).max(step.saturating_add(step / 4).saturating_mul(2));
+        self.spend_left_micros()
+            .map(|left| left.saturating_sub(held))
+    }
+
+    /// What a capped turn has left for its next model call. `None`: no cap.
+    pub fn spend_left_micros(&self) -> Option<u64> {
+        self.max_cost_micros
+            .map(|cap| cap.saturating_sub(self.usage.budgeted_cost_micros()))
+    }
+
+    fn measure_step(&mut self) {
+        let spent = self
+            .usage
+            .budgeted_cost_micros()
+            .saturating_sub(self.step_began.budgeted_cost_micros());
+        self.costliest_step_micros = self.costliest_step_micros.max(spent);
+    }
+
+    /// Whether the last turn that ended had been told to answer because of its cap.
+    pub fn ended_at_spend_cap(&self) -> bool {
+        self.ended_at_spend_cap
+    }
+
     /// Immutable host-admitted policy, outside compactable model history.
     pub fn interaction_mode(&self) -> crate::InteractionMode {
         self.interaction_mode
@@ -662,7 +780,10 @@ impl Context {
         // Scope history before any model adapter can prepare, size or enrich
         // the request. Keep the complete context for replay and tool checks.
         let mut ctx = self.principal_view().into_owned();
-        if self.answer_continuation_started || self.stalled_call_refused() {
+        if self.answer_continuation_started
+            || self.stalled_call_refused()
+            || self.spend_cap_reached()
+        {
             remaining.answer_only = true;
             remaining.tool_steps = 0;
         }
@@ -814,18 +935,15 @@ impl Context {
             .join("\n")
     }
 
-    /// What the acting person wrote in this thread, one message at a time.
-    /// Empty for a turn that acts for nobody.
+    /// What the acting person wrote in this thread, one message at a time, in
+    /// their own words ([`Message::person_wrote`]). Empty for a turn that acts
+    /// for nobody.
     pub fn acting_person_messages(&self) -> impl Iterator<Item = &str> {
         let person = self.acting_principal();
         self.history
             .iter()
-            .filter_map(move |entry| match &entry.message {
-                Message::User {
-                    principal, text, ..
-                } if person == Some(principal) => Some(text.as_str()),
-                _ => None,
-            })
+            .filter_map(|entry| entry.message.person_wrote())
+            .filter_map(move |(who, words)| (person == Some(who)).then_some(words))
     }
 
     /// Final replaces the visible answer on web and channel replay; a resumed
@@ -1207,6 +1325,7 @@ impl Context {
         }
         match event {
             Event::UserMessage {
+                author,
                 turn,
                 message_id,
                 principal,
@@ -1217,6 +1336,7 @@ impl Context {
                 approval_mode,
                 model_binding,
                 context_window_tokens,
+                max_cost_micros,
                 voice,
                 interaction_mode,
                 page,
@@ -1224,6 +1344,7 @@ impl Context {
                 specialist_profile,
             } => {
                 let next = PendingTurn {
+                    author: author.clone(),
                     turn: turn.clone(),
                     message_id: message_id.clone(),
                     principal: principal.clone(),
@@ -1235,6 +1356,7 @@ impl Context {
                     approval_mode: *approval_mode,
                     model_binding: model_binding.clone(),
                     context_window_tokens: *context_window_tokens,
+                    max_cost_micros: *max_cost_micros,
                     voice: voice.as_deref().cloned(),
                     page: page.as_deref().cloned(),
                     asker: asker.as_deref().cloned(),
@@ -1275,12 +1397,23 @@ impl Context {
                 // that sets it, and a steer legitimately queued mid-turn
                 // always arrives after its own turn's `UserMessage`.
                 if self.turn.is_some() {
-                    let text = self.steer_text(text, page.as_deref());
+                    let wrote = text;
+                    let text = self.steer_text(wrote, page.as_deref());
                     self.steers.push(QueuedSteer {
                         at: cursor,
                         principal: principal.clone(),
+                        author: crate::TurnAuthor::person_in(wrote, &text),
                         text,
                     });
+                }
+            }
+            Event::WorkUpdate {
+                notice: Some(text), ..
+            } => {
+                // Like a steer, a notice belongs to the turn this replay saw
+                // start. Unlike one it is never carried past that turn.
+                if self.turn.is_some() {
+                    self.notices.push((cursor, text.clone()));
                 }
             }
             // formal: begin dex_stop_names_turn/StopNamesTurn.Honor
@@ -1410,7 +1543,10 @@ impl Context {
             } => {
                 self.step = *step;
                 self.attempt = Some(*step);
+                self.capped_step = self.spend_cap_reached();
+                self.step_began = self.usage;
                 self.flush_steers(cursor, *control_through);
+                self.flush_notices(cursor, *control_through);
                 if self.interrupted_answer.is_some() && !self.answer_continuation_used {
                     self.answer_continuation_started = true;
                     self.answer_continuation_used = true;
@@ -1422,9 +1558,12 @@ impl Context {
             | Event::CompactionAttempted
             | Event::CompactionEvidenceComplete { .. }
             | Event::ToolProgress { .. }
-            | Event::WorkUpdate { .. }
-            | Event::Interim { .. } => {}
-            Event::ModelAttemptFailed { .. } => {}
+            | Event::WorkUpdate { .. } => {}
+            Event::Interim { .. } => self.quiet_since = quiet::QuietSince::now(),
+            Event::ModelAttemptFailed { code, .. } => {
+                self.call_refused_by_cap |=
+                    self.max_cost_micros.is_some() && code == crate::TURN_SPEND_CAP;
+            }
             Event::Usage(usage) => self.usage += *usage,
             Event::ModelStepCompleted {
                 text,
@@ -1435,6 +1574,8 @@ impl Context {
                 ..
             } => {
                 self.attempt = None;
+                self.measure_step();
+                self.unmeasured_step |= self.usage.tokens() == self.step_began.tokens();
                 self.last_served = served.clone();
                 if interruption.is_some() && calls.is_empty() && !text.is_empty() {
                     if self.answer_continuation_started {
@@ -1489,6 +1630,7 @@ impl Context {
             }
             Event::ModelAttemptAbandoned { .. } => {
                 self.attempt = None;
+                self.measure_step();
                 self.pre_started.clear();
             }
             Event::CodeModeStorePrepared {
@@ -1986,6 +2128,7 @@ impl Context {
                 );
             }
             Event::Final { .. } => {
+                self.ended_at_spend_cap = self.capped_step;
                 self.previous_turn_unanswered = false;
                 self.interrupted_answer = None;
                 self.answer_continuation_started = false;
@@ -1993,6 +2136,9 @@ impl Context {
                 self.begin_next_pending_turn(cursor);
             }
             Event::Error { code, .. } => {
+                self.ended_at_spend_cap = self.capped_step
+                    || (*code == crate::event::ErrorCode::BudgetExhausted
+                        && self.spend_cap_reached());
                 self.budget_exhausted = *code == crate::event::ErrorCode::BudgetExhausted;
                 self.interrupted_answer = None;
                 self.answer_continuation_started = false;
@@ -2002,6 +2148,7 @@ impl Context {
                 self.begin_next_pending_turn(cursor);
             }
             Event::Interrupted => {
+                self.ended_at_spend_cap = false;
                 self.interrupted_turn = self.turn.clone();
                 self.interrupted_answer = None;
                 self.answer_continuation_started = false;
@@ -2025,7 +2172,10 @@ impl Context {
         // that turn's own `StepStarted` flush before it ended), so it is
         // attributed to that turn, not the one about to start.
         self.flush_steers(cursor, Cursor(i64::MAX));
+        // A notice the ended turn never read is not the next turn's.
+        self.notices.clear();
         let PendingTurn {
+            author,
             turn,
             message_id,
             principal,
@@ -2036,6 +2186,7 @@ impl Context {
             approval_mode,
             model_binding,
             context_window_tokens,
+            max_cost_micros,
             voice,
             interaction_mode,
             page,
@@ -2052,8 +2203,14 @@ impl Context {
         self.acting = Some(principal.clone());
         self.status = Status::Running;
         self.step = 0;
+        self.quiet_since = quiet::QuietSince::now();
         self.usage = Usage::default();
         self.model_usage_unresolved = false;
+        self.step_began = Usage::default();
+        self.costliest_step_micros = 0;
+        self.unmeasured_step = false;
+        self.call_refused_by_cap = false;
+        self.capped_step = false;
         self.specialist_usage_recorded = false;
         self.content_policy_repairs = 0;
         self.content_policy_feedback = None;
@@ -2084,6 +2241,7 @@ impl Context {
         self.approval_mode = approval_mode;
         self.model_binding = model_binding;
         self.context_window_tokens = context_window_tokens;
+        self.max_cost_micros = max_cost_micros;
         self.voice = voice;
         self.message_page.clone_from(&page);
         self.page = page;
@@ -2095,6 +2253,7 @@ impl Context {
         self.push(
             cursor,
             Message::User {
+                author,
                 turn,
                 message_id,
                 principal,
@@ -2187,6 +2346,7 @@ impl Context {
         if ready.is_empty() {
             return;
         }
+        self.quiet_since = quiet::QuietSince::now();
         self.interrupted_answer = None;
         self.answer_continuation_started = false;
         // A `Steer` is only ever queued into `self.steers` while a turn is
@@ -2202,13 +2362,17 @@ impl Context {
         self.idle_scripts = 0;
         self.progress.new_input();
         for QueuedSteer {
-            principal, text, ..
+            principal,
+            author,
+            text,
+            ..
         } in ready
         {
             self.acting = Some(principal.clone());
             self.push(
                 cursor,
                 Message::User {
+                    author: Some(author),
                     turn: turn.clone(),
                     message_id: None,
                     principal,
@@ -2216,6 +2380,25 @@ impl Context {
                     attachments: Vec::new(),
                 },
             );
+        }
+    }
+
+    /// Notices the engine had read by `through` enter history at `cursor`,
+    /// after any steer. Each is a user-role message under the turn's own
+    /// admitted principal, opened by `NOTICE_FRAME`. It changes nothing a
+    /// steer changes: not who acts, not the turn's progress or stall counts,
+    /// and not whether the turn continues.
+    fn flush_notices(&mut self, cursor: Cursor, through: Cursor) {
+        let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.notices)
+            .into_iter()
+            .partition(|(at, _)| *at <= through);
+        self.notices = waiting;
+        for (_, text) in ready {
+            let text = format!("{}\n\n{text}", crate::host_frames::NOTICE_FRAME);
+            Arc::make_mut(&mut self.history).push(Entry {
+                cursor,
+                message: Message::Notice { text },
+            });
         }
     }
 
@@ -2267,6 +2450,7 @@ impl Context {
 
 mod output_refs;
 mod principal_view;
+mod quiet;
 
 #[cfg(test)]
 mod evidence_contract;

@@ -55,8 +55,8 @@ impl SessionSwitcher {
     /// Create a new session switcher
     pub fn new(cwd: impl Into<String>) -> Self {
         Self {
-            manager: SessionManager::new(cwd),
-            index_path: crate::session::default_index_path(),
+            manager: crate::session::app_sessions(cwd),
+            index_path: crate::session::app_session_index(),
             sessions: Vec::new(),
             selected: 0,
             visible: false,

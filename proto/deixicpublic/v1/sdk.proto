@@ -73,6 +73,12 @@ service DeixicPublicService {
   rpc GetAudit(GetAuditRequest) returns (GetAuditResponse);
   rpc ListAuditRequests(ListAuditRequestsRequest) returns (ListAuditRequestsResponse);
   rpc GetAuditRequestItem(GetAuditRequestItemRequest) returns (GetAuditRequestItemResponse);
+
+  // Security signals the customer's own app saw. Takes only a key bound to one
+  // workspace and one app, which names both; the request names neither.
+  // Available from the first SDK release that includes it. Until then the call
+  // may be refused.
+  rpc RecordSignals(RecordSignalsRequest) returns (RecordSignalsResponse);
 }
 
 message Scope {
@@ -1452,4 +1458,42 @@ message AuditRequestEvidenceReview {
   string reviewed_at = 6;
   bool current = 7;
   bool sealed_evidence = 8;
+}
+
+// Addresses and account ids are kept for up to 48 hours. If they become part of
+// an incident, they are kept until someone closes it; the account ids are then
+// removed, and the full address is removed 30 days later.
+message RecordSignalsRequest {
+  // Repeated by a retry, so a batch is counted once.
+  string batch_id = 1;
+  // At most 200; the rest are refused.
+  repeated AppSignal signals = 2;
+  // Signals this process dropped since its last accepted batch.
+  uint64 dropped = 3;
+}
+
+message AppSignal {
+  // sign_up, sign_in_failed, privileged_refused, key_created or decoy_touched.
+  string type = 1;
+  // At most an hour ago.
+  google.protobuf.Timestamp occurred_at = 2;
+  // Events this signal stands for, at most 100,000; 0 means 1.
+  uint32 count = 3;
+  // The visitor's address as the app's framework resolved it.
+  string address = 4;
+  // The app's own opaque id for the account. Never an email address.
+  string account_id = 5;
+  // The route's template, never the path as requested.
+  string route = 6;
+}
+
+message RecordSignalsResponse {
+  uint32 accepted = 1;
+  repeated RefusedSignals refused = 2;
+}
+
+message RefusedSignals {
+  // unknown_type, outside_time_window, no_source or over_batch_limit.
+  string reason = 1;
+  uint32 count = 2;
 }

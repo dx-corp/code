@@ -55,8 +55,13 @@ impl RemainingBudget {
     /// attempt does; it is never conversation, so the text itself says so
     /// (dx-corp/mono#20342: a reply to "What?" narrated these limits).
     pub fn guidance(&self) -> String {
+        let unfinished = if self.answer_only && self.cost_micros.is_some() {
+            " In this answer, say plainly what part of the request you did not get to."
+        } else {
+            ""
+        };
         format!(
-            "Turn capacity for this attempt: tool steps remaining (including this attempt)={}, tokens remaining={:?}, cost micros remaining={:?}, time remaining={} ms, answer_only={}. None means no policy cap. Reserve capacity for a truthful final answer. Prioritize the user's remaining work; distinguish verified completion, partial progress, and blockers. When answer_only=true, use no tools and report only established results. Apply this silently: never mention these limits, remaining steps, tokens, cost or time to the user, and never acknowledge receiving them.",
+            "Turn capacity for this attempt: tool steps remaining (including this attempt)={}, tokens remaining={:?}, cost micros remaining={:?}, time remaining={} ms, answer_only={}. None means no policy cap. Reserve capacity for a truthful final answer. Prioritize the user's remaining work; distinguish verified completion, partial progress, and blockers. When answer_only=true, use no tools and report only established results. Apply this silently: never mention these limits, remaining steps, tokens, cost or time to the user, and never acknowledge receiving them.{unfinished}",
             self.tool_steps, self.tokens, self.cost_micros, self.wall_ms, self.answer_only,
         )
     }
@@ -83,6 +88,14 @@ impl fmt::Display for BudgetAxis {
 }
 
 impl Budget {
+    /// This budget with the turn's own spend cap, when that is lower.
+    pub(crate) fn capped(mut self, max_cost_micros: Option<u64>) -> Self {
+        if let Some(cap) = max_cost_micros {
+            self.max_cost_micros = self.max_cost_micros.min(cap);
+        }
+        self
+    }
+
     pub(crate) fn remaining(
         &self,
         completed_steps: u32,
@@ -93,8 +106,10 @@ impl Budget {
             tool_steps: self.max_steps.saturating_sub(completed_steps),
             tokens: (self.max_tokens != u64::MAX)
                 .then(|| self.max_tokens.saturating_sub(usage.tokens())),
-            cost_micros: (self.max_cost_micros != u64::MAX)
-                .then(|| self.max_cost_micros.saturating_sub(usage.cost_micros)),
+            cost_micros: (self.max_cost_micros != u64::MAX).then(|| {
+                self.max_cost_micros
+                    .saturating_sub(usage.budgeted_cost_micros())
+            }),
             wall_ms: u64::try_from(self.wall.saturating_sub(elapsed).as_millis())
                 .unwrap_or(u64::MAX),
             answer_only: self.answer_only(completed_steps),
@@ -116,7 +131,7 @@ impl Budget {
             Some(BudgetAxis::Steps)
         } else if usage.tokens() >= self.max_tokens {
             Some(BudgetAxis::Tokens)
-        } else if usage.cost_micros >= self.max_cost_micros {
+        } else if usage.budgeted_cost_micros() >= self.max_cost_micros {
             Some(BudgetAxis::Cost)
         } else if elapsed >= self.wall {
             Some(BudgetAxis::Wall)

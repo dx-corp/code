@@ -29,6 +29,7 @@ use super::steer_signal::SteerSignal;
 use maestro_ai::Tool;
 use maestro_ai::UnifiedClient;
 use maestro_runtime_contracts::{ToolOperationRecord, ToolReplayPolicy};
+pub use maestro_sandbox::FileVersion;
 
 /// Approval policy consumed by the native loop.  The composing TUI maps its
 /// existing state selector to this runtime value at construction time.
@@ -38,6 +39,46 @@ pub enum ApprovalMode {
     #[default]
     Selective,
     Safe,
+}
+
+/// Why a person's tool server is not available, in terms safe to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolServerFailure {
+    SignIn,
+    NotAllowed,
+    NotTrusted,
+    NotSetUp,
+    DidNotStart,
+    TimedOut,
+    NoConnection,
+}
+
+/// What the person chose in the app's permission menu for one turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Permissions {
+    /// Ask before file changes and commands that can change something.
+    #[default]
+    Supervised,
+    /// Ordinary file changes inside the project run without asking.
+    Edits,
+    /// `Edits`, plus a few plain file commands inside the project.
+    Routine,
+    /// File changes and commands run without asking.
+    Full,
+}
+
+impl Permissions {
+    /// Reads the app's name for a choice. Anything missing or unknown asks.
+    #[must_use]
+    pub fn from_choice(choice: Option<&str>) -> Self {
+        match choice {
+            Some("auto-accept-edits") => Self::Edits,
+            Some("auto") => Self::Routine,
+            Some("full-access") => Self::Full,
+            _ => Self::Supervised,
+        }
+    }
 }
 
 /// Queue drain policy for prompts received while a turn is active.
@@ -237,9 +278,12 @@ pub struct NativeReadOnlyToolCall {
 }
 
 /// Options for the existing cancellable serial executor path.
+#[derive(Default)]
 pub struct NativeToolExecutionOptions<'a> {
     pub cancel: CancellationToken,
     pub approved_inline_env: Option<&'a HashMap<String, String>>,
+    /// What the person was shown this call would replace. It runs over nothing else.
+    pub approved_file: Option<FileVersion>,
 }
 
 /// Host-owned replay admission for one already policy-admitted operation.
@@ -278,6 +322,10 @@ pub trait NativeExecutionHost: Send + Sync {
     fn mcp_tool_definitions(&self) -> NativeHostFuture<'_, Result<Vec<ToolDefinition>, String>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+    /// Tool servers whose last connection attempt failed.
+    fn failed_tool_servers(&self) -> Vec<(String, ToolServerFailure)> {
+        Vec::new()
+    }
     /// Return an optional stable resource effect for provider-context
     /// projection. Hosts remain opaque by default.
     fn tool_context_effect(&self, _name: &str, _args: &Value) -> Option<NativeContextEffect> {
@@ -291,6 +339,16 @@ pub trait NativeExecutionHost: Send + Sync {
     fn has_code_authority(&self) -> bool;
     fn requires_sandbox_bypass_approval(&self, name: &str, args: &Value) -> bool;
     fn mcp_permission_allows(&self, name: &str) -> bool;
+    /// Whether the person's permission choice lets this step run without a
+    /// card. A host that does not answer keeps asking.
+    fn runs_unasked<'a>(
+        &'a self,
+        _permissions: Permissions,
+        _name: &'a str,
+        _args: &'a Value,
+    ) -> NativeHostFuture<'a, bool> {
+        Box::pin(async { false })
+    }
     fn requires_approval(&self, name: &str, args: &Value) -> bool;
     fn is_mcp_tool(&self, name: &str) -> bool;
     fn tool_annotations(&self, name: &str) -> Option<NativeToolAnnotations>;
@@ -590,6 +648,11 @@ impl NativeExecutionHostHandle {
     }
 
     #[must_use]
+    pub fn failed_tool_servers(&self) -> Vec<(String, ToolServerFailure)> {
+        self.0.failed_tool_servers()
+    }
+
+    #[must_use]
     pub fn tool_context_effect(&self, name: &str, args: &Value) -> Option<NativeContextEffect> {
         self.0.tool_context_effect(name, args)
     }
@@ -627,6 +690,10 @@ impl NativeExecutionHostHandle {
     #[must_use]
     pub fn requires_sandbox_bypass_approval(&self, name: &str, args: &Value) -> bool {
         self.0.requires_sandbox_bypass_approval(name, args)
+    }
+
+    pub async fn runs_unasked(&self, permissions: Permissions, name: &str, args: &Value) -> bool {
+        self.0.runs_unasked(permissions, name, args).await
     }
 
     #[must_use]

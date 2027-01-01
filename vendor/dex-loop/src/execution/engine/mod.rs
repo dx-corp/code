@@ -515,7 +515,7 @@ where
                 return self.interrupt(ctx, &prefetch).await;
             }
             if ctx.open_step().is_some() {
-                if let Some(exit) = self.dispatch(ctx, cancel, started, &mut prefetch).await? {
+                if let Some(exit) = self.run_calls(ctx, cancel, started, &mut prefetch).await? {
                     return Ok(exit);
                 }
                 continue;
@@ -594,14 +594,16 @@ where
                         control_through: ctx.control_cursor(),
                     },
                 );
-                let owned =
-                    if self.budget.answer_only(ctx.step()) || projected.stalled_call_refused() {
-                        Vec::new()
-                    } else {
-                        self.offered(&projected)
-                    };
+                let owned = if self.budget.answer_only(ctx.step())
+                    || ctx.spend_cap_reached()
+                    || projected.stalled_call_refused()
+                {
+                    Vec::new()
+                } else {
+                    self.offered(&projected)
+                };
                 let tools: Vec<&ToolSpec> = owned.iter().collect();
-                let model_ctx = projected.for_model(self.budget.remaining(
+                let model_ctx = projected.for_model(self.turn_budget(ctx).remaining(
                     ctx.step(),
                     ctx.usage(),
                     started.elapsed(),
@@ -624,7 +626,7 @@ where
             // avoids keeping history shared across the next append.
             let comparison_control = ctx.control_cursor();
             let comparison_budget =
-                self.budget
+                self.turn_budget(ctx)
                     .remaining(ctx.step(), ctx.usage(), started.elapsed());
             // An explicit history threshold owns proactive policy. Hard
             // capacity errors still recover under every enabled policy.
@@ -802,11 +804,13 @@ where
                 control_through: ctx.control_cursor(),
             },
         );
-        let owned = if remaining.answer_only || projected.stalled_call_refused() {
-            Vec::new()
-        } else {
-            self.offered(&projected)
-        };
+        let owned =
+            if remaining.answer_only || ctx.spend_cap_reached() || projected.stalled_call_refused()
+            {
+                Vec::new()
+            } else {
+                self.offered(&projected)
+            };
         let tools: Vec<&ToolSpec> = owned.iter().collect();
         self.model
             .request_size(&projected.for_model(remaining), &tools)
@@ -1073,7 +1077,8 @@ where
                             then,
                             gateway,
                         }];
-                        prefetch.reads.drive(self.log.append(&event)).await?;
+                        let cursors = prefetch.reads.drive(self.log.append(&event)).await?;
+                        prefetch.unobserved.extend(cursors.into_iter().zip(event));
                     }
                     StreamStep::Chunk(Err(error)) => {
                         failure = Some(error);
@@ -1203,7 +1208,9 @@ where
         }
         // Every path below that does not commit `calls` first closes the
         // reads that already started, so no `ToolStarted` dangles.
-        let committing = failure.is_none() && !wall_exceeded && !cancel.is_cancelled();
+        let stopped = wall_exceeded || cancel.is_cancelled();
+        let committing = failure.is_none() && !stopped;
+        Self::count_lost_call(ctx, stopped, failure.as_ref(), &mut pending_usage);
         if !committing {
             pending_usage.splice(0..0, Self::abandon_prefetch(&calls, prefetch));
         }
@@ -1310,11 +1317,9 @@ where
                 *capacity_recovery = CapacityRecovery::Pending(error);
                 return Ok(None);
             }
-            if error.class() == crate::ErrorClass::DispatchUnknown && !cancel.is_cancelled() {
-                // The request may have run, but none of its output was
-                // committed or shown (a shown prefix was kept above), and a
-                // model request changes nothing outside Dex. Take a fresh
-                // step; the step and wall budgets bound how many.
+            if Self::takes_fresh_step(ctx, &error, tools_withheld) && !cancel.is_cancelled() {
+                // None of its output was committed or shown (a shown prefix
+                // was kept above).
                 self.emit(ctx, events).await?;
                 return Ok(None);
             }
@@ -1373,7 +1378,7 @@ where
             let message = if stalled && !self.budget.answer_only(step.saturating_sub(1)) {
                 progress::STALLED_ANSWER_ONLY.to_owned()
             } else {
-                self.budget_message(ctx, BudgetAxis::Steps)
+                self.budget_message(ctx, progress::answer_only_axis(ctx))
             };
             let mut events = pending_usage;
             events.push(Event::ModelAttemptAbandoned { step });
@@ -1643,7 +1648,9 @@ where
                 self.finish(
                     ctx,
                     call,
-                    ToolResult::error("not executed: Plan permits authorized reads only"),
+                    ToolResult::error(
+                        "not executed: this turn can only look things up, so this changed nothing",
+                    ),
                 )
                 .await?;
                 continue;
@@ -2510,7 +2517,7 @@ where
         } else {
             self.offered(ctx)
         };
-        let model_ctx = ctx.for_model(self.budget.remaining(
+        let model_ctx = ctx.for_model(self.turn_budget(ctx).remaining(
             step.saturating_sub(1),
             ctx.usage(),
             elapsed,
@@ -2707,13 +2714,6 @@ where
 
     fn replayable_read(&self, spec: &ToolSpec) -> bool {
         spec.read_only && self.tools.codemode_model_operation(&spec.name).is_none()
-    }
-
-    fn exhausted_budget(&self, ctx: &Context, elapsed: Duration) -> Option<BudgetAxis> {
-        if ctx.model_usage_unresolved() {
-            return Some(BudgetAxis::Cost);
-        }
-        self.budget.exhausted(ctx.step(), ctx.usage(), elapsed)
     }
 
     async fn finish(

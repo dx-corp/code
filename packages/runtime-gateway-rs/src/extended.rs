@@ -368,6 +368,22 @@ pub(crate) async fn handle_extended_endpoint(
                 }
             }
         }
+        ("GET", path) if automation_answer_path(path).is_some() => {
+            let (id, run_id) = automation_answer_path(path).expect("matched automation answer");
+            let Some(store) = api.automations.as_mut() else {
+                return json_response(
+                    503,
+                    &serde_json::json!({ "error": "automation store unavailable" }),
+                );
+            };
+            match store.answer(id, run_id) {
+                Ok(Some(answer)) => json_response(200, &answer),
+                Ok(None) => json_response(404, &serde_json::json!({ "error": "no saved answer" })),
+                Err(error) => {
+                    json_response(500, &serde_json::json!({ "error": error.to_string() }))
+                }
+            }
+        }
         ("GET", path) if automation_id_path(path).is_some() => {
             let id = automation_id_path(path).expect("matched automation path");
             let Some(store) = api.automations.as_mut() else {
@@ -1029,6 +1045,13 @@ fn automation_runs_path(path: &str) -> Option<&str> {
     (!id.is_empty() && !id.contains('/')).then_some(id)
 }
 
+fn automation_answer_path(path: &str) -> Option<(&str, &str)> {
+    let tail = path.strip_prefix("/api/automations/")?;
+    let (id, run_id) = tail.strip_suffix("/answer")?.split_once("/runs/")?;
+    (!id.is_empty() && !id.contains('/') && !run_id.is_empty() && !run_id.contains('/'))
+        .then_some((id, run_id))
+}
+
 fn automation_id_path(path: &str) -> Option<&str> {
     let tail = path.strip_prefix("/api/automations/")?;
     (!tail.is_empty() && !tail.contains('/')).then_some(tail)
@@ -1210,5 +1233,13 @@ mod mcp_mutation_tests {
         );
         assert_eq!(automation_path("/api/automations/nightly/runs"), None);
         assert_eq!(automation_path("/api/automations/a/b"), None);
+        assert_eq!(
+            automation_answer_path("/api/automations/nightly/runs/run-1/answer"),
+            Some(("nightly", "run-1"))
+        );
+        assert_eq!(
+            automation_answer_path("/api/automations/a/runs/b/c/answer"),
+            None
+        );
     }
 }

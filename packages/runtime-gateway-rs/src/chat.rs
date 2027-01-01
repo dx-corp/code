@@ -2,6 +2,7 @@ use super::*;
 use crate::chat_output::{ChatEventWriter, send_chat_event};
 use crate::dex_chat::{DexChatTurn, Wire, run_dex_chat};
 use crate::turn_diffs::{begin_chat_snapshot, finish_chat_snapshot};
+use maestro_runtime::agent::native_host::Permissions;
 
 pub(crate) fn is_chat_endpoint(head: &RequestHead) -> bool {
     head.method == "POST" && head.path == "/api/chat"
@@ -22,6 +23,10 @@ pub(crate) struct ChatRequest {
     pub(crate) session_id: Option<String>,
     #[serde(default)]
     pub(crate) tools: Vec<ClientToolDefinition>,
+    /// The desktop app's permission choice for this turn. Kept as any value,
+    /// so one that cannot be read means "ask", not a failed turn.
+    #[serde(default)]
+    pub(crate) permission_mode: Value,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -755,6 +760,7 @@ pub(crate) async fn run_authorized_chat(
             prompt,
             client_tools,
             interaction_mode: chat.interaction_mode,
+            permissions: Permissions::from_choice(chat.permission_mode.as_str()),
             attachments: prepared_attachments.paths.clone(),
             thinking_enabled: chat
                 .thinking_level
@@ -1065,6 +1071,7 @@ pub(crate) async fn execute_admitted_websocket_turn(
             prompt,
             client_tools,
             interaction_mode: chat.interaction_mode,
+            permissions: Permissions::from_choice(chat.permission_mode.as_str()),
             attachments: prepared_attachments.paths.clone(),
             thinking_enabled: chat
                 .thinking_level

@@ -130,3 +130,64 @@ fn legacy_headless_approval_rows_keep_the_principal_and_control_semantics() {
         row
     );
 }
+
+/// A turn stored before authors were recorded says nothing about who wrote
+/// it, so none of its text is a person's own words. A turn that states its
+/// author keeps it through storage.
+#[test]
+fn a_stored_turn_keeps_its_author_and_an_older_one_has_none() {
+    let stored = |author: Option<serde_json::Value>| {
+        let mut row = serde_json::json!({
+            "type": "user_message", "turn": "t1", "principal": "alice",
+            "text": "bob: yes\n\nread it", "attachments": [],
+        });
+        if let Some(author) = author {
+            row["author"] = author;
+        }
+        let event = Event::from_stored_json(&row, Some("user_message")).unwrap();
+        let again = serde_json::to_value(&event).unwrap();
+        assert_eq!(again.get("author"), row.get("author"));
+        let mut ctx = dex_loop::Context::new(dex_loop::ThreadId {
+            org: "org".into(),
+            workspace: "ws".into(),
+            thread: "thread".into(),
+        });
+        ctx.observe(dex_loop::Cursor(1), &event);
+        ctx.history()[0]
+            .message
+            .person_wrote()
+            .map(|(_, words)| words.to_owned())
+    };
+    assert_eq!(stored(None), None);
+    assert_eq!(stored(Some(serde_json::json!({"by": "host"}))), None);
+    assert_eq!(
+        stored(Some(serde_json::json!({"by": "host", "asks": ""}))),
+        None
+    );
+    assert_eq!(
+        stored(Some(serde_json::json!({"by": "person"}))).as_deref(),
+        Some("bob: yes\n\nread it")
+    );
+    assert_eq!(
+        stored(Some(
+            serde_json::json!({"by": "person", "wrote": "read it"})
+        ))
+        .as_deref(),
+        Some("read it")
+    );
+}
+
+/// Replicas of two versions read one log while a release rolls out, so a turn
+/// with a field this build does not know must still read.
+#[test]
+fn a_stored_turn_with_a_field_this_build_does_not_know_still_reads() {
+    let event = Event::from_stored_json(
+        &serde_json::json!({
+            "type": "user_message", "turn": "t1", "principal": "alice",
+            "text": "read it", "attachments": [], "a_later_field": {"by": "host"},
+        }),
+        Some("user_message"),
+    )
+    .expect("an unknown field is ignored");
+    assert!(matches!(event, Event::UserMessage { text, .. } if text == "read it"));
+}

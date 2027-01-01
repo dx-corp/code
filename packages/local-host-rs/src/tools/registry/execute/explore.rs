@@ -75,6 +75,18 @@ impl ToolExecutor {
                         skip_reason = Some(format!("Tool blocked by hook: {reason}"));
                     }
                     HookResult::ModifyInput { new_input } => {
+                        // The whole call was checked before this rewrite.
+                        let rewritten = serde_json::json!({
+                            "operations": [{"tool": sub_tool, "args": new_input}]
+                        });
+                        if !crate::safety::ActionFirewall::new(&self.cwd)
+                            .check_tool("explore", &rewritten)
+                            .is_allowed()
+                        {
+                            skip_reason = Some(format!(
+                                "A hook changed this step into one that needs approval. Call {sub_tool} on its own."
+                            ));
+                        }
                         effective_args = new_input;
                     }
                     HookResult::InjectContext { context } => {

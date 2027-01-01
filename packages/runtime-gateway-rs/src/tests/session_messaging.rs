@@ -1069,6 +1069,7 @@ pub(crate) async fn chat_user_message_rejects_unowned_existing_session() {
         thinking_level: None,
         session_id: Some("session-1".to_string()),
         tools: Vec::new(),
+        permission_mode: Value::Null,
         messages: vec![ChatMessage {
             role: "user".to_string(),
             content: Value::String("hello".to_string()),
@@ -1098,6 +1099,7 @@ pub(crate) async fn chat_user_message_preserves_requested_id_when_creating_sessi
         thinking_level: None,
         session_id: Some("requested-session".to_string()),
         tools: Vec::new(),
+        permission_mode: Value::Null,
         messages: vec![ChatMessage {
             role: "user".to_string(),
             content: Value::String("hello".to_string()),
@@ -1187,6 +1189,7 @@ pub(crate) fn chat_prompt_preserves_structured_history() {
         thinking_level: None,
         session_id: None,
         tools: Vec::new(),
+        permission_mode: Value::Null,
         messages: vec![
             ChatMessage {
                 role: "assistant".to_string(),
@@ -1254,6 +1257,7 @@ pub(crate) fn keeps_attachment_only_prompt_non_empty() {
         thinking_level: None,
         session_id: None,
         tools: Vec::new(),
+        permission_mode: Value::Null,
         messages: vec![ChatMessage {
             role: "user".to_string(),
             content: Value::String(String::new()),
@@ -1284,6 +1288,7 @@ pub(crate) fn separates_system_messages_from_user_prompt() {
         thinking_level: None,
         session_id: None,
         tools: Vec::new(),
+        permission_mode: Value::Null,
         messages: vec![
             ChatMessage {
                 role: "system".to_string(),
@@ -1319,6 +1324,7 @@ pub(crate) async fn prepared_attachments_drop_cleans_temp_dir() {
         thinking_level: None,
         session_id: None,
         tools: Vec::new(),
+        permission_mode: Value::Null,
         messages: vec![ChatMessage {
             role: "user".to_string(),
             content: Value::String("hello".to_string()),
@@ -1363,6 +1369,7 @@ pub(crate) async fn prepared_attachments_use_workspace_for_docker_sandbox() {
         thinking_level: None,
         session_id: None,
         tools: Vec::new(),
+        permission_mode: Value::Null,
         messages: vec![ChatMessage {
             role: "user".to_string(),
             content: Value::String("hello".to_string()),

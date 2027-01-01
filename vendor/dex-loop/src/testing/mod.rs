@@ -284,6 +284,7 @@ fn proposal() -> ProposedCall {
 fn pending_events(call: &ProposedCall) -> Vec<Event> {
     vec![
         Event::UserMessage {
+            author: Some(crate::TurnAuthor::person()),
             interaction_mode: InteractionMode::Unspecified,
             turn: TurnId::new("recovery-turn"),
             message_id: None,
@@ -295,6 +296,7 @@ fn pending_events(call: &ProposedCall) -> Vec<Event> {
             approval_mode: ApprovalMode::Interactive,
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             page: None,
             specialist_profile: None,

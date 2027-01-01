@@ -62,7 +62,9 @@ fn history_payload_bytes(history: &[Message]) -> usize {
     history
         .iter()
         .map(|message| match message {
-            Message::User { text, .. } | Message::Summary { text } => text.len(),
+            Message::User { text, .. } | Message::Summary { text } | Message::Notice { text } => {
+                text.len()
+            }
             Message::Assistant { text, calls, .. } => {
                 text.len()
                     + calls

@@ -4,6 +4,7 @@ use dex_loop::{Context, Cursor, Event, PrincipalId, ThreadId, ToolName, TurnId};
 
 fn message(turn: &str, principal: &str, tools: &[&str]) -> Event {
     Event::UserMessage {
+        author: Some(dex_loop::TurnAuthor::person()),
         interaction_mode: dex_loop::InteractionMode::Unspecified,
         turn: TurnId::new(turn),
         message_id: None,
@@ -14,6 +15,7 @@ fn message(turn: &str, principal: &str, tools: &[&str]) -> Event {
         authorized_tools: tools.iter().map(|name| ToolName::new(*name)).collect(),
         model_binding: None,
         context_window_tokens: None,
+        max_cost_micros: None,
         voice: None,
         approval_mode: dex_loop::ApprovalMode::Interactive,
         page: None,

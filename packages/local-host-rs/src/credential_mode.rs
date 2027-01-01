@@ -1025,6 +1025,35 @@ pub fn default_model_from(
         .unwrap_or_else(|| DEFAULT_MANAGED_MODEL.to_owned())
 }
 
+/// Whether a turn on this provider can start with what is set up here, or
+/// `None` when only the provider or the workspace can tell.
+#[must_use]
+pub fn provider_available(
+    snapshot: Option<&EvalOpsCredentialSnapshot>,
+    env: &HashMap<String, String>,
+    provider: &str,
+) -> Option<bool> {
+    let descriptor = ProviderRegistry::descriptor(provider)?;
+    let route = format!("{}/model", descriptor.id);
+    let own = byok_ready(&route, env);
+    if require_ready_from(snapshot, env, &route).is_err() {
+        return Some(false);
+    }
+    if is_delegated_byok_transport(&route) {
+        let someone_elses = matches!(descriptor.id, "openai-codex" | "codex")
+            && platform_session_from(snapshot, env).is_some_and(|session| {
+                crate::service_connections::codex_plan_is_someone_elses(&session, env)
+            });
+        return Some(own && !someone_elses);
+    }
+    if is_managed_route(&route) {
+        return Some(true);
+    }
+    // Without its own key the turn goes through the workspace, which may not
+    // offer this provider. One that needs no key may not be running.
+    (own && descriptor.requires_auth()).then_some(true)
+}
+
 fn prefers_local_byok(model: &str) -> bool {
     ProviderRegistry::resolve_descriptor(model)
         .is_ok_and(|descriptor| descriptor.id == "openrouter")
@@ -1967,6 +1996,44 @@ mod tests {
     }
 
     #[test]
+    fn a_provider_is_available_only_when_a_turn_could_start() {
+        if crate::config::test_reexec_for_process_isolation() {
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        unsafe {
+            std::env::set_var("HOME", home.path());
+            std::env::set_var("MAESTRO_HOME", home.path());
+            std::env::set_var("CODEX_HOME", home.path());
+        }
+        let signed_in = snapshot("org_1", "tok");
+        let none = HashMap::new();
+        let own_key = HashMap::from([("ANTHROPIC_API_KEY".to_owned(), "key".to_owned())]);
+        for (snapshot, env, provider, expected) in [
+            (None, &none, "evalops", Some(false)),
+            (None, &none, "anthropic", Some(false)),
+            (None, &none, "claude-code", Some(false)),
+            (None, &own_key, "anthropic", Some(true)),
+            (None, &own_key, "openai", Some(false)),
+            (Some(&signed_in), &none, "evalops", Some(true)),
+            (Some(&signed_in), &none, "claude-code", Some(true)),
+            (Some(&signed_in), &none, "github-copilot", Some(true)),
+            (Some(&signed_in), &none, "openai-codex", Some(false)),
+            (Some(&signed_in), &none, "openrouter", Some(false)),
+            (Some(&signed_in), &none, "anthropic", None),
+            (Some(&signed_in), &own_key, "anthropic", Some(true)),
+            (Some(&signed_in), &none, "someone-new", None),
+        ] {
+            assert_eq!(
+                provider_available(snapshot, env, provider),
+                expected,
+                "{provider}, signed in: {}",
+                snapshot.is_some()
+            );
+        }
+    }
+
+    #[test]
     fn default_model_uses_a_codex_login_only_where_a_turn_would_accept_it() {
         if crate::config::test_reexec_for_process_isolation() {
             return;
@@ -2022,6 +2089,10 @@ mod tests {
                 default_model_from(Some(&signed_in), &env).starts_with("openai-codex/"),
                 usable,
                 "{organization_id} {user_id}"
+            );
+            assert_eq!(
+                provider_available(Some(&signed_in), &env, "openai-codex"),
+                Some(usable)
             );
         }
         std::fs::remove_file(home.path().join("connections.json")).unwrap();

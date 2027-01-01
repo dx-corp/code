@@ -3,6 +3,7 @@ use crate::event::{ApprovalMode, Event, PrincipalId, ThreadId, TurnId};
 
 fn user(text: &str) -> Event {
     Event::UserMessage {
+        author: Some(crate::TurnAuthor::person()),
         interaction_mode: crate::InteractionMode::Unspecified,
         turn: TurnId::new("t1"),
         message_id: None,
@@ -13,6 +14,7 @@ fn user(text: &str) -> Event {
         authorized_tools: Vec::new(),
         model_binding: None,
         context_window_tokens: None,
+        max_cost_micros: None,
         voice: None,
         approval_mode: ApprovalMode::Interactive,
         page: None,
@@ -133,6 +135,19 @@ fn a_message_from_another_page_names_it() {
             "and this part".into(),
             "no page".into(),
             named("back to this", "a"),
+        ]
+    );
+    // The page is for the model. It is not something the person wrote.
+    let wrote: Vec<_> = ctx.acting_person_messages().collect();
+    assert_eq!(
+        wrote,
+        [
+            "What is failing?",
+            "same page",
+            "fix this",
+            "and this part",
+            "no page",
+            "back to this",
         ]
     );
 }

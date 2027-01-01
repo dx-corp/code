@@ -15,11 +15,18 @@ const MAX_QUEUED: usize = 32;
 pub(crate) const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
 const MAX_RETAINED_REQUEST_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ACCEPTED_IDENTITIES: usize = 4096;
-const MAX_REPLAY_EVENTS: usize = 256;
-const MAX_REPLAY_BYTES: usize = 256 * 1024;
+/// What a reader can fall behind by before its turn has to fail. At a few
+/// hundred pieces of text a second this covers a pause of over ten seconds, and
+/// the events that close a turn, which each carry the whole answer.
+const MAX_REPLAY_EVENTS: usize = 8192;
+const MAX_REPLAY_BYTES: usize = 2 * 1024 * 1024;
+/// What a finished turn keeps once its reader has had `CATCH_UP` to read the end.
+const FINISHED_REPLAY_EVENTS: usize = 256;
+const FINISHED_REPLAY_BYTES: usize = 256 * 1024;
+const CATCH_UP: Duration = Duration::from_secs(60);
 const MAX_PROJECTION_BYTES: usize = 1024 * 1024;
 const MAX_PROJECTION_EVENTS: usize = 256;
-const MAX_APPROVAL_PROJECTION_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_APPROVAL_PROJECTION_BYTES: usize = 256 * 1024;
 const MAX_APPROVAL_PROJECTIONS: usize = 32;
 const RETENTION: Duration = Duration::from_secs(30 * 60);
 const EXECUTION_LEASE: Duration = Duration::from_secs(60 * 60);
@@ -198,6 +205,7 @@ impl NativeTurn {
         let terminal_error = kind == "error"
             && !(event["fatal"].as_bool() == Some(false)
                 && event["terminal"].as_bool() == Some(false));
+        let new_text = new_text_only(&event);
         let mut encoded_len = event.to_string().len();
         if encoded_len > MAX_PROJECTION_BYTES {
             // The transcript stays authoritative. Never retain an unbounded
@@ -288,18 +296,16 @@ impl NativeTurn {
             }
         }
         let sequence = data.sequence;
+        let replayed = new_text.unwrap_or(retained);
+        let encoded_len = replayed.bytes;
         if encoded_len <= MAX_REPLAY_BYTES {
-            data.replay.push_back((sequence, retained));
+            data.replay.push_back((sequence, replayed));
             data.replay_bytes += encoded_len;
         } else {
             data.replay.clear();
             data.replay_bytes = 0;
         }
-        while data.replay.len() > MAX_REPLAY_EVENTS || data.replay_bytes > MAX_REPLAY_BYTES {
-            if let Some((_, entry)) = data.replay.pop_front() {
-                data.replay_bytes -= entry.bytes;
-            }
-        }
+        data.trim_replay(MAX_REPLAY_EVENTS, MAX_REPLAY_BYTES);
         if kind == "done" {
             data.state = if self.cancel.is_cancelled() {
                 TurnState::Cancelled
@@ -427,6 +433,37 @@ impl NativeTurn {
     }
 }
 
+impl TurnData {
+    fn trim_replay(&mut self, events: usize, bytes: usize) {
+        while self.replay.len() > events || self.replay_bytes > bytes {
+            let Some((_, entry)) = self.replay.pop_front() else {
+                break;
+            };
+            self.replay_bytes -= entry.bytes;
+        }
+        self.replay.shrink_to(events);
+    }
+}
+
+/// What the replay keeps of an update that only adds text. Each update also
+/// carries the whole message so far, so a long answer would fill the replay
+/// after a few words and every reader would have to start over. The snapshot has
+/// the whole message once, in `message`.
+fn new_text_only(event: &Value) -> Option<Arc<RetainedEvent>> {
+    let added = &event["assistantMessageEvent"];
+    if event["type"] != "message_update"
+        || !matches!(
+            added["type"].as_str(),
+            Some("text_delta" | "thinking_delta")
+        )
+    {
+        return None;
+    }
+    let value = serde_json::json!({"type": "message_update", "assistantMessageEvent": added});
+    let bytes = value.to_string().len();
+    Some(Arc::new(RetainedEvent { value, bytes }))
+}
+
 fn projection_key(event: &Value) -> Option<String> {
     let kind = event["type"].as_str()?;
     match kind {
@@ -456,7 +493,7 @@ fn latest_prompt(request: &ChatRequest) -> String {
 }
 fn request_identity(request: &ChatRequest) -> String {
     let tools = request.tools.iter().map(|tool| serde_json::json!({"name":tool.name,"description":tool.description,"parameters":tool.parameters})).collect::<Vec<_>>();
-    serde_json::json!({"model":request.model,"thinkingLevel":request.thinking_level,"sessionId":request.session_id,"interactionMode":request.interaction_mode,"messages":request.messages,"tools":tools}).to_string()
+    serde_json::json!({"model":request.model,"thinkingLevel":request.thinking_level,"sessionId":request.session_id,"interactionMode":request.interaction_mode,"permissionMode":request.permission_mode,"messages":request.messages,"tools":tools}).to_string()
 }
 fn check_generation(data: &TurnData, generation: u64) -> Result<(), TurnError> {
     if generation == data.generation {
@@ -555,9 +592,12 @@ impl NativeTurnRuntime {
         }
         let mut retained_bytes = 0usize;
         entries.turns.retain(|turn| {
-            let data = turn.data.lock().expect("native turn lock");
+            let mut data = turn.data.lock().expect("native turn lock");
             if data.finished_at.is_some_and(|at| at.elapsed() > RETENTION) {
                 return false;
+            }
+            if data.finished_at.is_some_and(|at| at.elapsed() > CATCH_UP) {
+                data.trim_replay(FINISHED_REPLAY_EVENTS, FINISHED_REPLAY_BYTES);
             }
             retained_bytes += data.request_bytes;
             true
@@ -735,6 +775,14 @@ impl NativeTurnRuntime {
         foreground
             .map(|turn| vec![turn.snapshot(&self.epoch, 0, self.queue(binding))])
             .unwrap_or_default()
+    }
+    /// Whether a turn has yet to end. Saving one that ended does not count.
+    pub(super) fn working(&self) -> bool {
+        let entries = self.entries.lock().expect("native registry lock");
+        entries
+            .turns
+            .iter()
+            .any(|turn| !turn.data.lock().expect("native turn lock").state.terminal())
     }
     pub(super) fn shutdown(&self) {
         self.shutdown.cancel();

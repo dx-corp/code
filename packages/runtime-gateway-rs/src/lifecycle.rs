@@ -201,9 +201,30 @@ async fn termination_signal() -> anyhow::Result<&'static str> {
     }
 }
 
+/// How long open turns may take to finish by themselves once a stop is asked
+/// for. An engine the desktop app or another program on this computer started
+/// stops them at once: the person has quit, and nobody is left to answer a
+/// question or watch a command. Hosted engines are replaced while people work.
+pub(crate) fn finish_time(watch: Option<super::OwnershipWatch>, hosted: bool) -> Duration {
+    match watch {
+        Some(super::OwnershipWatch::ParentPid(_)) if !hosted => Duration::ZERO,
+        _ => Duration::from_secs(10),
+    }
+}
+
+/// Ends the commands this engine left running in the background.
+async fn end_background_commands() {
+    let ended =
+        tokio::task::spawn_blocking(maestro_local_host::tools::cleanup_background_processes);
+    if let Err(error) = ended.await {
+        tracing::warn!(%error, "background commands may still be running");
+    }
+}
+
 pub(crate) async fn serve_connections(
     listener: TcpListener,
     state: AppState,
+    finish_time: Duration,
     owner_loss: impl Future<Output = String>,
 ) -> anyhow::Result<()> {
     tokio::pin!(owner_loss);
@@ -245,7 +266,10 @@ pub(crate) async fn serve_connections(
     };
     state.lifecycle().begin_shutdown();
     drop(listener);
-    if tokio::time::timeout(Duration::from_secs(10), state.lifecycle().idle())
+    // An engine the app releases because nobody used it for a while leaves its
+    // background commands alone: a server the person asked for should stay up.
+    let end_all = finish_time.is_zero() && state.native_turns.working();
+    if tokio::time::timeout(finish_time, state.lifecycle().idle())
         .await
         .is_err()
     {
@@ -254,10 +278,11 @@ pub(crate) async fn serve_connections(
         for sender in state.a2a_cancel_senders.lock().await.values() {
             let _ = sender.send(true);
         }
-        if tokio::time::timeout(Duration::from_secs(5), state.lifecycle().idle())
-            .await
-            .is_err()
-        {
+        let stopped = tokio::time::timeout(Duration::from_secs(5), state.lifecycle().idle()).await;
+        if end_all {
+            end_background_commands().await;
+        }
+        if stopped.is_err() {
             let incomplete = format!(
                 "shutdown_incomplete:{reason}:{}",
                 state.lifecycle().active()

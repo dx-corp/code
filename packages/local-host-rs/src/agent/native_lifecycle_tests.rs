@@ -664,6 +664,7 @@ async fn an_eval_gate_hook_runs_after_every_tool_call() {
             NativeToolExecutionOptions {
                 cancel: CancellationToken::new(),
                 approved_inline_env: None,
+                approved_file: None,
             },
         )
         .await;
@@ -705,6 +706,7 @@ async fn a_rejecting_eval_gate_marks_the_tool_result_failed() {
             NativeToolExecutionOptions {
                 cancel: CancellationToken::new(),
                 approved_inline_env: None,
+                approved_file: None,
             },
         )
         .await;
@@ -1272,6 +1274,7 @@ async fn serial_tool_boundary_invalidates_cached_reads() {
             NativeToolExecutionOptions {
                 cancel: CancellationToken::new(),
                 approved_inline_env: None,
+                approved_file: None,
             },
         )
         .await;
@@ -1286,6 +1289,7 @@ async fn serial_tool_boundary_invalidates_cached_reads() {
             NativeToolExecutionOptions {
                 cancel: CancellationToken::new(),
                 approved_inline_env: None,
+                approved_file: None,
             },
         )
         .await;
@@ -1304,6 +1308,7 @@ async fn serial_tool_boundary_invalidates_cached_reads() {
             NativeToolExecutionOptions {
                 cancel: CancellationToken::new(),
                 approved_inline_env: None,
+                approved_file: None,
             },
         )
         .await;

@@ -189,6 +189,7 @@ impl NativeAgentRunner {
                 NativeToolExecutionOptions {
                     cancel,
                     approved_inline_env: None,
+                    approved_file: None,
                 },
             )
             .await;
@@ -581,6 +582,7 @@ impl NativeAgentRunner {
                 NativeToolExecutionOptions {
                     cancel,
                     approved_inline_env,
+                    approved_file: None,
                 },
             )
             .instrument(span.clone())

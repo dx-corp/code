@@ -162,6 +162,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
+mod file_version;
+pub use file_version::FileVersion;
+use file_version::{Entry, real_folder};
+
 mod private_temp;
 pub use private_temp::prepare_private_temp_directory;
 
@@ -1229,7 +1233,40 @@ pub fn commit_native_write(
     path: &Path,
     contents: &[u8],
 ) -> Result<(), String> {
-    commit_native_write_impl(policy, cwd, path, contents)
+    commit_native_write_impl(policy, cwd, path, contents, None).map_err(|error| error.to_string())
+}
+
+/// Why [`commit_native_write_over`] wrote nothing.
+#[derive(Debug, Error)]
+pub enum NativeWriteError {
+    /// The path no longer holds what the caller expected.
+    #[error("The file changed, so nothing was written")]
+    Changed,
+    #[error("{0}")]
+    Failed(String),
+}
+
+impl From<String> for NativeWriteError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+/// [`commit_native_write`], but only over `expected`. Anything else found at
+/// `path` stays as it is.
+///
+/// The new file trades places with the old one in a single step and the old
+/// one is then checked, so an edit made right up to that step is seen and put
+/// back. A new file is only linked in where nothing is. A file system that can
+/// do neither gets a check immediately before the rename.
+pub fn commit_native_write_over(
+    policy: Option<&SandboxPolicy>,
+    cwd: &Path,
+    path: &Path,
+    contents: &[u8],
+    expected: &FileVersion,
+) -> Result<(), NativeWriteError> {
+    commit_native_write_impl(policy, cwd, path, contents, Some(expected))
 }
 
 #[cfg(unix)]
@@ -1238,11 +1275,12 @@ fn commit_native_write_impl(
     cwd: &Path,
     path: &Path,
     contents: &[u8],
-) -> Result<(), String> {
+    expected: Option<&FileVersion>,
+) -> Result<(), NativeWriteError> {
     use std::io::Write as _;
     use std::os::fd::{AsRawFd as _, FromRawFd as _};
     use std::os::unix::ffi::OsStrExt as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 
     let parent = path
         .parent()
@@ -1252,6 +1290,10 @@ fn commit_native_write_impl(
         .file_name()
         .ok_or_else(|| format!("path has no file name: {}", path.display()))?;
 
+    // Before making a folder for it, and again at the moment of writing.
+    if expected.is_some_and(|expected| FileVersion::of(path) != *expected || !expected.is_known()) {
+        return Err(NativeWriteError::Changed);
+    }
     std::fs::create_dir_all(parent)
         .map_err(|error| format!("Failed to create directory {}: {error}", parent.display()))?;
 
@@ -1270,6 +1312,17 @@ fn commit_native_write_impl(
     // open, so a path swap racing the earlier preflight is caught here
     // before any byte is written.
     preflight_native_write(policy, cwd, &real_parent.join(file_name))?;
+    if let Some(expected) = expected {
+        // The folder held open must be the one that was looked at.
+        let same = real_folder(parent) == expected.folder
+            && dir
+                .metadata()
+                .and_then(|held| Ok((held, std::fs::metadata(&expected.folder)?)))
+                .is_ok_and(|(held, seen)| (held.dev(), held.ino()) == (seen.dev(), seen.ino()));
+        if !same {
+            return Err(NativeWriteError::Changed);
+        }
+    }
 
     let dir_fd = dir.as_raw_fd();
     let tmp_name = format!(
@@ -1282,7 +1335,7 @@ fn commit_native_write_impl(
     let final_c = std::ffi::CString::new(file_name.as_bytes())
         .map_err(|_| "file name contains NUL byte".to_string())?;
 
-    let write_result = (|| -> std::io::Result<()> {
+    let write_result = (|| -> std::io::Result<bool> {
         // O_EXCL + O_NOFOLLOW: never follow or clobber anything that
         // already exists at the temp name.
         let raw = unsafe {
@@ -1300,17 +1353,97 @@ fn commit_native_write_impl(
         file.write_all(contents)?;
         file.sync_all()?;
         drop(file);
+        if let Some(expected) = expected {
+            let (new, old) = (
+                expected.folder.join(&tmp_name),
+                expected.folder.join(file_name),
+            );
+            if let Some(written) =
+                publish_over(dir_fd, (&tmp_c, &new), (&final_c, &old), &expected.entry)?
+            {
+                return Ok(written);
+            }
+        }
         if unsafe { libc::renameat(dir_fd, tmp_c.as_ptr(), dir_fd, final_c.as_ptr()) } == -1 {
             return Err(std::io::Error::last_os_error());
         }
-        Ok(())
+        Ok(true)
     })();
 
-    if let Err(error) = write_result {
-        unsafe { libc::unlinkat(dir_fd, tmp_c.as_ptr(), 0) };
-        return Err(format!("Failed to write file {}: {error}", path.display()));
+    let outcome = match write_result {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(NativeWriteError::Changed),
+        // The temporary name holds the person's file when it could not go back.
+        Err(error)
+            if error
+                .get_ref()
+                .is_some_and(|inner| inner.is::<NotPutBack>()) =>
+        {
+            return Err(NativeWriteError::Failed(format!(
+                "{} changed while it was being written. The version with that change is in {}",
+                path.display(),
+                real_parent.join(&tmp_name).display()
+            )));
+        }
+        Err(error) => Err(NativeWriteError::Failed(format!(
+            "Failed to write file {}: {error}",
+            path.display()
+        ))),
+    };
+    // Gone already after a rename; after a trade it is the replaced version.
+    unsafe { libc::unlinkat(dir_fd, tmp_c.as_ptr(), 0) };
+    outcome
+}
+
+#[derive(Debug, Error)]
+#[error("the changed file could not be put back")]
+struct NotPutBack;
+
+/// Puts the new file at the old one's name if that still holds `expected`.
+/// `None` when it does but this file system needs a plain rename to do it.
+#[cfg(unix)]
+fn publish_over(
+    dir: std::os::fd::RawFd,
+    (new_name, new): (&std::ffi::CStr, &Path),
+    (old_name, old): (&std::ffi::CStr, &Path),
+    expected: &Entry,
+) -> std::io::Result<Option<bool>> {
+    if *expected == Entry::Missing {
+        if unsafe { libc::linkat(dir, new_name.as_ptr(), dir, old_name.as_ptr(), 0) } == 0 {
+            return Ok(Some(true));
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            return Ok(Some(false));
+        }
+    } else if trade_places(dir, new_name, old_name) {
+        if Entry::at(new) == *expected {
+            return Ok(Some(true));
+        }
+        return if trade_places(dir, new_name, old_name) {
+            Ok(Some(false))
+        } else {
+            Err(std::io::Error::other(NotPutBack))
+        };
     }
-    Ok(())
+    Ok((Entry::at(old) != *expected).then_some(false))
+}
+
+#[cfg(target_os = "macos")]
+fn trade_places(dir: std::os::fd::RawFd, one: &std::ffi::CStr, other: &std::ffi::CStr) -> bool {
+    let (one, other) = (one.as_ptr(), other.as_ptr());
+    unsafe { libc::renameatx_np(dir, one, dir, other, libc::RENAME_SWAP) == 0 }
+}
+
+#[cfg(target_os = "linux")]
+fn trade_places(dir: std::os::fd::RawFd, one: &std::ffi::CStr, other: &std::ffi::CStr) -> bool {
+    let (one, other, call) = (one.as_ptr(), other.as_ptr(), libc::SYS_renameat2);
+    unsafe { libc::syscall(call, dir, one, dir, other, libc::RENAME_EXCHANGE) == 0 }
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+fn trade_places(_dir: std::os::fd::RawFd, _one: &std::ffi::CStr, _other: &std::ffi::CStr) -> bool {
+    false
 }
 
 /// Read the real, kernel-resolved path of an open descriptor back from the
@@ -1348,7 +1481,8 @@ fn commit_native_write_impl(
     cwd: &Path,
     path: &Path,
     contents: &[u8],
-) -> Result<(), String> {
+    expected: Option<&FileVersion>,
+) -> Result<(), NativeWriteError> {
     preflight_native_write(policy, cwd, path)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
@@ -1360,11 +1494,15 @@ fn commit_native_write_impl(
         uuid::Uuid::new_v4()
     ));
     std::fs::write(&tmp, contents)
-        .and_then(|()| std::fs::rename(&tmp, path))
-        .map_err(|error| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("Failed to write file {}: {error}", path.display())
-        })
+        .map_err(|error| format!("Failed to write file {}: {error}", path.display()))?;
+    if expected.is_some_and(|expected| FileVersion::of(path) != *expected || !expected.is_known()) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(NativeWriteError::Changed);
+    }
+    std::fs::rename(&tmp, path).map_err(|error| {
+        let _ = std::fs::remove_file(&tmp);
+        NativeWriteError::Failed(format!("Failed to write file {}: {error}", path.display()))
+    })
 }
 
 // ─────────────────────────────────────────────────────────────

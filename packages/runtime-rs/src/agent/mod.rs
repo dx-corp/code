@@ -66,7 +66,8 @@ pub use native_host::{
     NativeExecutionHost, NativeExecutionHostHandle, NativeFirewallVerdict, NativeHookEvent,
     NativeHookResult, NativeHostFuture, NativeModelCapabilities, NativeModelRoute,
     NativeReadOnlyToolCall, NativeResolvedClient, NativeToolAnnotations,
-    NativeToolExecutionOptions, NativeToolOperationAdmission, QueueMode, ToolDefinition,
+    NativeToolExecutionOptions, NativeToolOperationAdmission, Permissions, QueueMode,
+    ToolDefinition, ToolServerFailure,
 };
 pub use protocol::{
     DenialReason, ExecutionPhase, ExecutionReceipt, ExecutionSource, ExecutionStatus, FromAgent,

@@ -11,7 +11,7 @@ use dex_loop::{
     Summarize, Summary, ThreadId, ToolName, ToolResult, ToolSpec, Tools, TurnId, Usage, Verdict,
     rehydrate,
 };
-use futures_util::{Stream, StreamExt, stream};
+use futures_util::{FutureExt, Stream, StreamExt, stream};
 use tokio::sync::Barrier;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -71,6 +71,8 @@ struct LogState {
     /// Writes still allowed before every write is refused.
     allowed_writes: Option<usize>,
     refused: usize,
+    /// Committed by another writer just before the next reply is published.
+    before_reply: Option<Event>,
 }
 
 impl LogState {
@@ -101,6 +103,7 @@ pub struct FakeLog {
 /// Alice's `UserMessage` for `turn`, with no attachments or client tools.
 pub fn user_message(turn: &str, text: &str) -> Event {
     Event::UserMessage {
+        author: Some(dex_loop::TurnAuthor::person()),
         interaction_mode: dex_loop::InteractionMode::Unspecified,
         turn: TurnId::new(turn),
         message_id: None,
@@ -111,6 +114,7 @@ pub fn user_message(turn: &str, text: &str) -> Event {
         authorized_tools: Vec::new(),
         model_binding: None,
         context_window_tokens: None,
+        max_cost_micros: None,
         voice: None,
         approval_mode: dex_loop::ApprovalMode::Interactive,
         page: None,
@@ -149,6 +153,7 @@ impl FakeLog {
         client_tools: Vec<ClientToolSpec>,
     ) -> Context {
         self.host_append(Event::UserMessage {
+            author: Some(dex_loop::TurnAuthor::person()),
             interaction_mode: dex_loop::InteractionMode::Unspecified,
             turn: TurnId::new(turn),
             message_id: None,
@@ -159,6 +164,7 @@ impl FakeLog {
             authorized_tools: Vec::new(),
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode: dex_loop::ApprovalMode::Interactive,
             page: None,
@@ -177,6 +183,7 @@ impl FakeLog {
         approval_mode: dex_loop::ApprovalMode,
     ) -> Context {
         self.host_append(Event::UserMessage {
+            author: Some(dex_loop::TurnAuthor::person()),
             interaction_mode: dex_loop::InteractionMode::Unspecified,
             turn: TurnId::new(turn),
             message_id: None,
@@ -187,6 +194,7 @@ impl FakeLog {
             authorized_tools: Vec::new(),
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode,
             page: None,
@@ -241,6 +249,13 @@ impl FakeLog {
         lock(&self.state).allowed_writes = Some(writes);
     }
 
+    /// `event` lands after the engine last read control and before its next
+    /// reply is published: what a host that stops running in between allows.
+    #[allow(dead_code)] // used by tests/private_redirect.rs only
+    pub fn lands_before_reply(&self, event: Event) {
+        lock(&self.state).before_reply = Some(event);
+    }
+
     pub fn refused(&self) -> usize {
         lock(&self.state).refused
     }
@@ -254,6 +269,26 @@ impl Log for FakeLog {
             .iter()
             .map(|event| state.push(event.clone()))
             .collect())
+    }
+
+    /// As dex-runtime's log: a reply written before a steer is refused.
+    async fn append_shared_reply(
+        &self,
+        events: &[Event],
+        control_through: Cursor,
+    ) -> Result<Vec<Cursor>, Fenced> {
+        {
+            let mut state = lock(&self.state);
+            if let Some(event) = state.before_reply.take() {
+                state.push(event);
+            }
+            if state.events.iter().any(|(cursor, event)| {
+                *cursor > control_through && matches!(event, Event::Steer { .. })
+            }) {
+                return Err(Fenced::new("guidance arrived before publication"));
+            }
+        }
+        self.append(events).await
     }
 
     async fn append_text(&self, text: String) -> Result<(), Fenced> {
@@ -507,12 +542,16 @@ struct ToolState {
     on_run: Option<Hook>,
     runs: Vec<RunRecord>,
     policy_checks: Vec<(CallId, PrincipalId)>,
+    /// What the safety review of each call to a tool costs.
+    review_costs: HashMap<String, u64>,
     /// Every call `Tools::wrap_client_result` was asked to finish, in order.
     wrapped: Vec<CallId>,
     /// Stored outputs of identical calls hold the same content.
     same_stored: bool,
     /// Comparing stored outputs never finishes, as a stalled storage read.
     stalled_comparison: bool,
+    /// How far the clock moves once a stalled comparison begins.
+    stalled_for: Option<Duration>,
     /// Contents given to stored outputs, in run order, cycling.
     stored_contents: Vec<String>,
     /// The content of each stored output, by reference.
@@ -543,6 +582,14 @@ impl FakeTools {
             duplicates: Arc::from([]),
             state: Arc::default(),
         }
+    }
+
+    /// Every call to `tool` is reviewed first, at `cost`, as the host's guardian
+    /// does: one that does not fit what the turn can spend is denied.
+    #[allow(dead_code)] // configured by the spend cap scenarios
+    pub fn with_review_cost(self, tool: &str, cost: u64) -> Self {
+        lock(&self.state).review_costs.insert(tool.into(), cost);
+        self
     }
 
     /// Tools whose identical repeat in a turn is a duplicate (connector
@@ -620,6 +667,14 @@ impl FakeTools {
     pub fn stalled_comparison(self) -> Self {
         lock(&self.state).stalled_comparison = true;
         self
+    }
+
+    /// [`Self::stalled_comparison`], with the clock moved `past` the moment
+    /// the first one begins. Needs a current-thread runtime.
+    #[allow(dead_code)] // configured by the script deadline scenario
+    pub fn comparison_outlives(self, past: Duration) -> Self {
+        lock(&self.state).stalled_for = Some(past);
+        self.stalled_comparison()
     }
 
     /// Stored outputs hold these contents, one per run in order, cycling.
@@ -781,6 +836,19 @@ impl Tools for FakeTools {
         state
             .policy_checks
             .push((call.id.clone(), call.principal.clone()));
+        if let Some(&cost_micros) = state.review_costs.get(call.tool.as_str()) {
+            let review = dex_loop::ReviewSpend::hold(cost_micros);
+            if review.allowed().is_some_and(|left| left < cost_micros) {
+                review.settle(Usage::default());
+                return Verdict::Deny("its safety check does not fit".into());
+            }
+            review.settle(Usage {
+                input_tokens: 100,
+                output_tokens: 10,
+                cost_micros,
+                ..Usage::default()
+            });
+        }
         let by_principal = (call.tool.to_string(), call.principal.clone());
         state
             .principal_verdicts
@@ -910,6 +978,14 @@ impl Tools for FakeTools {
     ) -> Option<usize> {
         let stalled = lock(&self.state).stalled_comparison;
         if stalled {
+            let past = lock(&self.state).stalled_for.take();
+            if let Some(past) = past {
+                // One poll moves the clock. It runs again before this yields,
+                // so nothing else in the test sees it stopped.
+                tokio::time::pause();
+                let _ = tokio::time::advance(past).now_or_never();
+                tokio::time::resume();
+            }
             return std::future::pending().await;
         }
         let state = lock(&self.state);
@@ -1023,6 +1099,9 @@ pub fn shape(event: &Event) -> String {
     match event {
         Event::UserMessage { text, .. } => format!("user:{text}"),
         Event::Steer { text, .. } => format!("steer:{text}"),
+        Event::WorkUpdate {
+            notice: Some(text), ..
+        } => format!("notice:{text}"),
         Event::Interrupt { .. } => "interrupt".into(),
         Event::ApprovalDecided { call, approved, .. } => format!("decided:{call}:{approved}"),
         Event::Answer { call, text, .. } => format!("answer:{call}:{text}"),
@@ -1048,7 +1127,7 @@ pub fn shape(event: &Event) -> String {
         }
         Event::ToolStarted { call, .. } => format!("started:{call}"),
         Event::ToolProgress { call, label } => format!("progress:{call}:{label}"),
-        Event::WorkUpdate { text } => format!("work_update:{text}"),
+        Event::WorkUpdate { text, .. } => format!("work_update:{text}"),
         Event::Interim { step, text } => format!("interim:{step}:{text}"),
         Event::ToolsExposed { tools, .. } => format!(
             "exposed:[{}]",
@@ -1106,6 +1185,7 @@ pub fn view(messages: &[Message]) -> Vec<String> {
                 format!("tool:{call}:{}:{output}", outcome(*result))
             }
             Message::Summary { text } => format!("summary:{text}"),
+            Message::Notice { text } => format!("notice:{text}"),
         })
         .collect()
 }
@@ -1134,6 +1214,7 @@ pub fn approval(id: &str) -> Verdict {
 pub fn crashed_after_start(log: &FakeLog, call: &ProposedCall) {
     for event in [
         Event::UserMessage {
+            author: Some(dex_loop::TurnAuthor::person()),
             interaction_mode: dex_loop::InteractionMode::Unspecified,
             turn: TurnId::new("t1"),
             message_id: None,
@@ -1144,6 +1225,7 @@ pub fn crashed_after_start(log: &FakeLog, call: &ProposedCall) {
             authorized_tools: Vec::new(),
             model_binding: None,
             context_window_tokens: None,
+            max_cost_micros: None,
             voice: None,
             approval_mode: dex_loop::ApprovalMode::Interactive,
             page: None,

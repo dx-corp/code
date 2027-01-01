@@ -2945,10 +2945,7 @@ mod tests {
             &serde_json::json!({"command": "true"}),
             Some(&event_tx),
             "composed-policy-call",
-            maestro_runtime::agent::NativeToolExecutionOptions {
-                cancel: tokio_util::sync::CancellationToken::new(),
-                approved_inline_env: None,
-            },
+            maestro_runtime::agent::NativeToolExecutionOptions::default(),
         ));
         let mut emitted_receipts = Vec::new();
         while let Ok(event) = event_rx.try_recv() {

@@ -61,6 +61,7 @@ pub mod guardian;
 mod path_containment;
 mod policy;
 mod safe_mode;
+mod unasked;
 
 #[cfg(test)]
 mod integration_tests;
@@ -95,6 +96,8 @@ pub use policy::{
     record_managed_policy_audit, refresh_managed_policy, require_vendor_network,
     vendor_network_disabled,
 };
+pub use unasked::runs_unasked;
+
 pub use safe_mode::{
     ValidatorResult, is_safe_mode_enabled, run_validators, run_validators_with_diagnostics,
 };

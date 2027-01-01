@@ -2375,6 +2375,7 @@ async fn compaction_usage_is_durable_and_stops_an_exhausted_turn_before_dispatch
                     input_tokens: 100,
                     output_tokens: 0,
                     cost_micros: 1,
+                    assumed_cost_micros: 0,
                 },
             }
         }
@@ -2849,7 +2850,7 @@ async fn uncertain_mutations_keep_their_principal_identity() {
     assert_eq!(ctx, log.rehydrate());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_steer_during_a_cut_answer_continues_the_turn() {
     let log = FakeLog::default();
     let model = FakeModel::new(vec![
@@ -2868,9 +2869,9 @@ async fn a_steer_during_a_cut_answer_continues_the_turn() {
     let mut ctx = log.start_turn("t1", "question");
     let cancel = CancellationToken::new();
     let host = async {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
         while log.text_writes().is_empty() {
-            assert!(Instant::now() < deadline, "first visible text");
+            assert!(tokio::time::Instant::now() < deadline, "first visible text");
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
         log.host_append(Event::Steer {
