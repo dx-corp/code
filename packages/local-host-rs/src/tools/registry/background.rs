@@ -24,6 +24,9 @@ impl ToolExecutor {
         mut self,
         access: background_tasks::BackgroundTaskAccess,
     ) -> Self {
+        if let background_tasks::BackgroundTaskAccess::Scoped(scope) = &access {
+            self.seen_files = seen_files::SeenFiles::of_conversation(scope);
+        }
         self.background_task_access = access;
         self
     }

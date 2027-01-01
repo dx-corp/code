@@ -446,7 +446,6 @@ impl NativeAgentRunner {
                 self.execute_tool(&tool_name, &execution_args, &call_id, None)
                     .await
             };
-            let tool_name_for_cache = tool_name.clone();
             let call = ToolCallContext {
                 call_id,
                 tool_name,
@@ -461,10 +460,6 @@ impl NativeAgentRunner {
                 .finalize_tool_call_result(call, true, Some(result))
                 .await;
             tool_results.extend(result_block);
-            // Serial tools may mutate state through bash, inline, MCP,
-            // or external execution. Reads that follow in this model
-            // batch must not reuse entries cached before that call.
-            invalidate_cache_after_serial_tool(&self.tool_executor, &tool_name_for_cache, true);
         }
 
         self.drain_read_only_tool_calls(&mut pending_read_only_tool_calls, &mut tool_results)
@@ -758,14 +753,8 @@ impl NativeAgentRunner {
                             .with_managed_policy(self.tool_executor.managed_policy_metadata()),
                         )
                     };
-                    let tool_name_for_cache = call.tool_name.clone();
                     let result_block = self.finalize_tool_call_result(call, approved, result).await;
                     tool_results.extend(result_block);
-                    invalidate_cache_after_serial_tool(
-                        &self.tool_executor,
-                        &tool_name_for_cache,
-                        approved,
-                    );
                 }
                 DeferredToolCall::Execute(mut call) => {
                     // PreToolUse may depend on filesystem or workflow
@@ -956,16 +945,10 @@ impl NativeAgentRunner {
                         let result = self
                             .execute_tool(&call.tool_name, &execution_args, &call.call_id, None)
                             .await;
-                        let tool_name_for_cache = call.tool_name.clone();
                         let result_block = self
                             .finalize_tool_call_result(call, true, Some(result))
                             .await;
                         tool_results.extend(result_block);
-                        invalidate_cache_after_serial_tool(
-                            &self.tool_executor,
-                            &tool_name_for_cache,
-                            true,
-                        );
                     }
                 }
             }

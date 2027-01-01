@@ -430,8 +430,6 @@ impl NativeExecutionHost for RuntimeTestHost {
         self.fixture_read_wave_stream(calls, event_tx, cancel, completions)
     }
 
-    fn clear_cache(&self) {}
-
     fn set_steer_signal(&self, _signal: Arc<SteerSignal>) {}
 
     fn reset_coding_turn(&self) {}

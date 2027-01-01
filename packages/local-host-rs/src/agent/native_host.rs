@@ -620,10 +620,6 @@ impl NativeExecutionHost for LocalNativeExecutionHost {
         })
     }
 
-    fn clear_cache(&self) {
-        self.executor.clear_cache();
-    }
-
     fn set_steer_signal(&self, signal: Arc<SteerSignal>) {
         self.executor.set_steer_signal(signal);
     }

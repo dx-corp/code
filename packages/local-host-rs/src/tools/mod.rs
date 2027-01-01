@@ -79,7 +79,6 @@ mod ask_user;
 pub mod background_tasks;
 mod bash;
 mod batch;
-mod cache;
 pub(crate) mod context_tools;
 mod current_file;
 pub mod details;
@@ -116,7 +115,6 @@ mod web_fetch;
 pub(crate) use bash::resolve_shell_config;
 pub use bash::{BashOutputChunk, BashOutputStream, BashTool, BashVersion};
 pub use batch::{BatchConfig, BatchExecutor, BatchToolCall, BatchToolResult};
-pub use cache::{CacheConfig, CacheKey, CacheStats, CachedResult, ToolResultCache};
 pub use current_file::{current_file, file_version};
 pub use details::{
     BashDetails, BatchDetails, DiffDetails, EditDetails, GlobDetails, GrepDetails, ImageDetails,

@@ -47,7 +47,12 @@ impl ToolExecutor {
         let found = crate::sandbox::FileVersion::of(target);
         // The person answered for the file as it was shown to them.
         if approved_file.is_some_and(|shown| shown != found || !shown.is_known()) {
-            return changed_file_result(&path, start_time);
+            return self.changed_file_result(&path, start_time);
+        }
+        if let Some(why) = self.changed_since_read(&path, &found) {
+            let details = WriteDetails::new(path.clone())
+                .with_duration(start_time.elapsed().as_millis() as u64);
+            return ToolResult::failure(why).with_details(details.to_json());
         }
 
         let file_existed = target.exists();
@@ -91,7 +96,7 @@ impl ToolExecutor {
         match write_result {
             Ok(()) => {}
             Err(crate::sandbox::NativeWriteError::Changed) => {
-                return changed_file_result(&path, start_time);
+                return self.changed_file_result(&path, start_time);
             }
             Err(error) => {
                 let details = WriteDetails::new(path.clone())
@@ -156,7 +161,7 @@ impl ToolExecutor {
             None
         };
 
-        self.invalidate_file_cache(&path);
+        self.seen_files.record(&path, written);
 
         let mut details = WriteDetails::new(path.clone())
             .with_bytes(content.len() as u64)
@@ -179,14 +184,14 @@ impl ToolExecutor {
 
         ToolResult::success(summary).with_details(details.to_json())
     }
-}
 
-/// Nothing was written: the file is not the one this write was made for.
-fn changed_file_result(path: &str, started: Instant) -> ToolResult {
-    let details =
-        WriteDetails::new(path.to_owned()).with_duration(started.elapsed().as_millis() as u64);
-    ToolResult::failure(format!(
+    /// Nothing was written: the file is not the one this write was made for.
+    fn changed_file_result(&self, path: &str, started: Instant) -> ToolResult {
+        let details =
+            WriteDetails::new(path.to_owned()).with_duration(started.elapsed().as_millis() as u64);
+        ToolResult::failure(format!(
         "Nothing was written: {path} changed after this write was proposed. Read the file again, keep the new changes, then propose the write again."
     ))
     .with_details(details.to_json())
+    }
 }

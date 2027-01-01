@@ -18,10 +18,6 @@ async fn repeated_full_text_read_returns_an_unchanged_marker() {
 
     assert_eq!(first.output, "stable contents");
     assert_eq!(second.output, "Unchanged since previous read: stable.txt");
-    assert_eq!(
-        (executor.cache_stats().hits, executor.cache_stats().misses),
-        (1, 1)
-    );
 }
 
 #[tokio::test]
@@ -40,7 +36,6 @@ async fn changed_full_text_read_returns_a_unified_diff() {
     assert_eq!(first.output, "one\ntwo");
 
     std::fs::write(&file_path, "one\nthree\n").unwrap();
-    executor.clear_cache();
     let second = executor.execute("read", &args, None, "read-second").await;
 
     assert!(
@@ -75,28 +70,20 @@ async fn partial_reads_are_not_replaced_by_session_diffs() {
 }
 
 #[tokio::test]
-async fn cached_full_read_uses_the_session_projection() {
+async fn a_repeated_read_of_an_unchanged_file_stays_short() {
     let dir = tempfile::tempdir().unwrap();
-    let file_path = dir.path().join("cache_test.txt");
-    std::fs::write(&file_path, "cached content").unwrap();
+    let file_path = dir.path().join("repeat_test.txt");
+    std::fs::write(&file_path, "same content").unwrap();
     let executor = ToolExecutor::new(dir.path().to_str().unwrap());
-    let args = serde_json::json!({"path": "cache_test.txt"});
+    let args = serde_json::json!({"path": "repeat_test.txt"});
 
     let first = executor.execute("read", &args, None, "call-1").await;
     assert!(first.success);
-    assert_eq!(
-        (executor.cache_stats().hits, executor.cache_stats().misses),
-        (0, 1)
-    );
 
     let second = executor.execute("read", &args, None, "call-2").await;
     assert!(second.success);
     assert_eq!(
         second.output,
-        "Unchanged since previous read: cache_test.txt"
-    );
-    assert_eq!(
-        (executor.cache_stats().hits, executor.cache_stats().misses),
-        (1, 1)
+        "Unchanged since previous read: repeat_test.txt"
     );
 }

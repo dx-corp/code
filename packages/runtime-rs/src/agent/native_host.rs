@@ -426,7 +426,6 @@ pub trait NativeExecutionHost: Send + Sync {
             results
         })
     }
-    fn clear_cache(&self);
     fn set_steer_signal(&self, signal: Arc<SteerSignal>);
     fn reset_coding_turn(&self);
     fn set_subagent_parent_scope(&self, scope: String);
@@ -828,10 +827,6 @@ impl NativeExecutionHostHandle {
     ) -> NativeHostFuture<'a, HashMap<String, ToolExecution>> {
         self.0
             .execute_read_only_wave_stream(calls, event_tx, cancel, completions)
-    }
-
-    pub fn clear_cache(&self) {
-        self.0.clear_cache();
     }
 
     pub fn set_steer_signal(&self, signal: Arc<SteerSignal>) {
