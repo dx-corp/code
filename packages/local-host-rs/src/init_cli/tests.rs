@@ -824,6 +824,48 @@ fn refresh_expiry_rejects_invalid_or_expired_values_without_legacy_fallback() {
     assert!(refresh_expiry(&json!({"expires_in": 1}), i64::MAX).is_err());
 }
 
+/// Offline after a while away: the sign-in has to be renewed first.
+#[test]
+fn an_expired_login_without_a_connection_is_not_called_signed_out() {
+    let _guard = crate::config::test_process_env_lock();
+    let home = tempfile::tempdir().expect("maestro home");
+    let set = [
+        ("MAESTRO_HOME", home.path().to_str().unwrap()),
+        ("MAESTRO_OAUTH_STORAGE_MODE", "file"),
+        ("MAESTRO_DISABLE_KEYCHAIN", "1"),
+    ];
+    let before = set.map(|(name, _)| (name, std::env::var_os(name)));
+    for (name, value) in set {
+        std::env::set_var(name, value);
+    }
+    // A free port nothing listens on.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .unwrap();
+    save_credentials(&OAuthCredentials {
+        credential_type: "oauth".to_owned(),
+        refresh: "refresh-made-up".to_owned(),
+        access: "access-expired".to_owned(),
+        expires: Utc::now().timestamp_millis() - 1,
+        metadata: Map::from_iter([(
+            "identityBaseUrl".to_owned(),
+            Value::String(format!("http://{closed}")),
+        )]),
+    })
+    .expect("save expired credentials");
+    let error = crate::credential_mode::verified_current_identity_session()
+        .expect_err("nothing to renew with")
+        .to_string();
+    delete_credentials().expect("delete test credentials");
+    for (name, value) in before {
+        match value {
+            Some(value) => std::env::set_var(name, value),
+            None => std::env::remove_var(name),
+        }
+    }
+    assert_eq!(error, crate::credential_mode::IDENTITY_UNREACHABLE_MESSAGE);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn expired_evalops_login_refreshes_without_browser() {
     let _guard = crate::config::test_process_env_lock_async().await;
