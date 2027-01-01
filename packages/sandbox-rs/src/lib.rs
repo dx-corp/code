@@ -1350,6 +1350,13 @@ fn commit_native_write_impl(
             return Err(std::io::Error::last_os_error());
         }
         let mut file = unsafe { std::fs::File::from_raw_fd(raw) };
+        // Who may read or run the file stays as it was. Set before the text
+        // goes in, so a private file is never open to others.
+        if let Ok(replaced) = std::fs::metadata(real_parent.join(file_name)) {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = replaced.permissions().mode() & 0o777;
+            file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
         file.write_all(contents)?;
         file.sync_all()?;
         drop(file);
