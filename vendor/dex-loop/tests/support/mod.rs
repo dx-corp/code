@@ -566,6 +566,7 @@ pub struct FakeTools {
     blocked_system_reads: Arc<[ToolName]>,
     act: bool,
     act_operations: Arc<[dex_loop::ActOperation]>,
+    named: Option<ToolName>,
     duplicates: Arc<[ToolName]>,
     state: Arc<Mutex<ToolState>>,
 }
@@ -579,6 +580,7 @@ impl FakeTools {
             blocked_system_reads: Arc::from([]),
             act: false,
             act_operations: Arc::from([]),
+            named: None,
             duplicates: Arc::from([]),
             state: Arc::default(),
         }
@@ -623,6 +625,13 @@ impl FakeTools {
     #[allow(dead_code)] // configured by the act scenarios
     pub fn with_act(mut self) -> Self {
         self.act = true;
+        self
+    }
+
+    /// The one operation the turn's instructions say how to call.
+    #[allow(dead_code)] // configured by the tool exposure scenarios
+    pub fn with_named_in_instructions(mut self, name: &str) -> Self {
+        self.named = Some(ToolName::new(name));
         self
     }
 
@@ -802,6 +811,10 @@ impl Tools for FakeTools {
 
     fn act_operations(&self) -> &[dex_loop::ActOperation] {
         &self.act_operations
+    }
+
+    fn named_in_instructions(&self, name: &ToolName) -> bool {
+        self.named.as_ref() == Some(name)
     }
 
     fn codemode_refusal_invocations(&self, ctx: &Context) -> Vec<ToolName> {

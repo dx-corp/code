@@ -403,6 +403,13 @@ pub trait Tools: Send + Sync {
         &[]
     }
 
+    /// Whether the turn's instructions already say how to call `name`, so it
+    /// needs no search first. It is still not declared, and it must still be
+    /// in this turn's catalog.
+    fn named_in_instructions(&self, _name: &ToolName) -> bool {
+        false
+    }
+
     fn codemode_output_schema(&self, _name: &ToolName) -> Option<serde_json::Value> {
         None
     }
