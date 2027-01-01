@@ -6,6 +6,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::safety::ActionFirewall;
+use crate::sandbox::FileVersion;
 
 /// Larger files are reported without their text.
 const MAX_TEXT_BYTES: u64 = 64 * 1024;
@@ -40,6 +41,17 @@ pub async fn current_file(cwd: &str, args: &Value) -> Option<Value> {
         }
     }
     Some(current)
+}
+
+/// The version of that file, to hold an answer to what the person was shown.
+pub async fn file_version(cwd: &str, args: &Value) -> Option<FileVersion> {
+    let input = args.get("file_path").or_else(|| args.get("path"))?;
+    let path = super::registry::resolve_tool_path(cwd, input.as_str()?).ok()?;
+    tokio::task::spawn_blocking(move || FileVersion::of(Path::new(&path)))
+        .await
+        // Compares as unknown, which no write runs over.
+        .unwrap_or_else(|_| FileVersion::unknown())
+        .into()
 }
 
 #[cfg(test)]

@@ -29,6 +29,7 @@ use super::steer_signal::SteerSignal;
 use maestro_ai::Tool;
 use maestro_ai::UnifiedClient;
 use maestro_runtime_contracts::{ToolOperationRecord, ToolReplayPolicy};
+pub use maestro_sandbox::FileVersion;
 
 /// Approval policy consumed by the native loop.  The composing TUI maps its
 /// existing state selector to this runtime value at construction time.
@@ -277,9 +278,12 @@ pub struct NativeReadOnlyToolCall {
 }
 
 /// Options for the existing cancellable serial executor path.
+#[derive(Default)]
 pub struct NativeToolExecutionOptions<'a> {
     pub cancel: CancellationToken,
     pub approved_inline_env: Option<&'a HashMap<String, String>>,
+    /// What the person was shown this call would replace. It runs over nothing else.
+    pub approved_file: Option<FileVersion>,
 }
 
 /// Host-owned replay admission for one already policy-admitted operation.

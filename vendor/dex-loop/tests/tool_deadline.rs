@@ -515,7 +515,7 @@ async fn a_call_that_finishes_in_time_is_unaffected() {
     );
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn compaction_time_consumes_the_tool_calls_remaining_wall_budget() {
     struct SlowSummary;
     impl dex_loop::Summarize for SlowSummary {

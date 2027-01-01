@@ -239,7 +239,11 @@ pub(crate) use self::platform_requests::{
     capture_http_request, csrf_head, csrf_head_for_path, head_with_host, response_json,
     response_status, restore_env,
 };
+#[cfg(unix)]
+mod quit_mid_turn;
 mod web_routes;
+#[cfg(unix)]
+mod write_approval;
 #[allow(unused_imports)]
 pub(crate) use self::web_routes::security_fix_remote_env_snapshot;
 mod a2a_messaging;

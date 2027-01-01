@@ -11,7 +11,7 @@ use dex_loop::{
     Summarize, Summary, ThreadId, ToolName, ToolResult, ToolSpec, Tools, TurnId, Usage, Verdict,
     rehydrate,
 };
-use futures_util::{Stream, StreamExt, stream};
+use futures_util::{FutureExt, Stream, StreamExt, stream};
 use tokio::sync::Barrier;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -71,6 +71,8 @@ struct LogState {
     /// Writes still allowed before every write is refused.
     allowed_writes: Option<usize>,
     refused: usize,
+    /// Committed by another writer just before the next reply is published.
+    before_reply: Option<Event>,
 }
 
 impl LogState {
@@ -247,6 +249,13 @@ impl FakeLog {
         lock(&self.state).allowed_writes = Some(writes);
     }
 
+    /// `event` lands after the engine last read control and before its next
+    /// reply is published: what a host that stops running in between allows.
+    #[allow(dead_code)] // used by tests/private_redirect.rs only
+    pub fn lands_before_reply(&self, event: Event) {
+        lock(&self.state).before_reply = Some(event);
+    }
+
     pub fn refused(&self) -> usize {
         lock(&self.state).refused
     }
@@ -260,6 +269,26 @@ impl Log for FakeLog {
             .iter()
             .map(|event| state.push(event.clone()))
             .collect())
+    }
+
+    /// As dex-runtime's log: a reply written before a steer is refused.
+    async fn append_shared_reply(
+        &self,
+        events: &[Event],
+        control_through: Cursor,
+    ) -> Result<Vec<Cursor>, Fenced> {
+        {
+            let mut state = lock(&self.state);
+            if let Some(event) = state.before_reply.take() {
+                state.push(event);
+            }
+            if state.events.iter().any(|(cursor, event)| {
+                *cursor > control_through && matches!(event, Event::Steer { .. })
+            }) {
+                return Err(Fenced::new("guidance arrived before publication"));
+            }
+        }
+        self.append(events).await
     }
 
     async fn append_text(&self, text: String) -> Result<(), Fenced> {
@@ -521,6 +550,8 @@ struct ToolState {
     same_stored: bool,
     /// Comparing stored outputs never finishes, as a stalled storage read.
     stalled_comparison: bool,
+    /// How far the clock moves once a stalled comparison begins.
+    stalled_for: Option<Duration>,
     /// Contents given to stored outputs, in run order, cycling.
     stored_contents: Vec<String>,
     /// The content of each stored output, by reference.
@@ -636,6 +667,14 @@ impl FakeTools {
     pub fn stalled_comparison(self) -> Self {
         lock(&self.state).stalled_comparison = true;
         self
+    }
+
+    /// [`Self::stalled_comparison`], with the clock moved `past` the moment
+    /// the first one begins. Needs a current-thread runtime.
+    #[allow(dead_code)] // configured by the script deadline scenario
+    pub fn comparison_outlives(self, past: Duration) -> Self {
+        lock(&self.state).stalled_for = Some(past);
+        self.stalled_comparison()
     }
 
     /// Stored outputs hold these contents, one per run in order, cycling.
@@ -939,6 +978,14 @@ impl Tools for FakeTools {
     ) -> Option<usize> {
         let stalled = lock(&self.state).stalled_comparison;
         if stalled {
+            let past = lock(&self.state).stalled_for.take();
+            if let Some(past) = past {
+                // One poll moves the clock. It runs again before this yields,
+                // so nothing else in the test sees it stopped.
+                tokio::time::pause();
+                let _ = tokio::time::advance(past).now_or_never();
+                tokio::time::resume();
+            }
             return std::future::pending().await;
         }
         let state = lock(&self.state);
@@ -1052,6 +1099,9 @@ pub fn shape(event: &Event) -> String {
     match event {
         Event::UserMessage { text, .. } => format!("user:{text}"),
         Event::Steer { text, .. } => format!("steer:{text}"),
+        Event::WorkUpdate {
+            notice: Some(text), ..
+        } => format!("notice:{text}"),
         Event::Interrupt { .. } => "interrupt".into(),
         Event::ApprovalDecided { call, approved, .. } => format!("decided:{call}:{approved}"),
         Event::Answer { call, text, .. } => format!("answer:{call}:{text}"),
@@ -1077,7 +1127,7 @@ pub fn shape(event: &Event) -> String {
         }
         Event::ToolStarted { call, .. } => format!("started:{call}"),
         Event::ToolProgress { call, label } => format!("progress:{call}:{label}"),
-        Event::WorkUpdate { text } => format!("work_update:{text}"),
+        Event::WorkUpdate { text, .. } => format!("work_update:{text}"),
         Event::Interim { step, text } => format!("interim:{step}:{text}"),
         Event::ToolsExposed { tools, .. } => format!(
             "exposed:[{}]",
@@ -1135,6 +1185,7 @@ pub fn view(messages: &[Message]) -> Vec<String> {
                 format!("tool:{call}:{}:{output}", outcome(*result))
             }
             Message::Summary { text } => format!("summary:{text}"),
+            Message::Notice { text } => format!("notice:{text}"),
         })
         .collect()
 }

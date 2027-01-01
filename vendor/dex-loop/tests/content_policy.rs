@@ -702,7 +702,7 @@ fn work_updates(log: &FakeLog) -> Vec<String> {
     log.events()
         .into_iter()
         .filter_map(|event| match event {
-            Event::WorkUpdate { text } => Some(text),
+            Event::WorkUpdate { text, .. } => Some(text),
             _ => None,
         })
         .collect()

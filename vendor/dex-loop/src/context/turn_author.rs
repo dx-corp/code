@@ -50,6 +50,18 @@ pub enum TurnAuthor {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         wrote: Option<String>,
     },
+    /// The product started the turn because a person accepted an offer of
+    /// Dex's in another conversation. None of its text is a person's. A change
+    /// is weighed against the offer and their reply as two facts, and only
+    /// when that conversation shows the offer was made to them. A build that
+    /// does not know this author cannot read the turn, so it neither admits
+    /// nor resumes it: it would weigh the bare reply instead.
+    Accepted {
+        /// Where the person replied.
+        asked_in: AskedIn,
+        /// The offer, in the product's declared words.
+        offer: String,
+    },
 }
 
 impl TurnAuthor {
@@ -88,7 +100,7 @@ impl TurnAuthor {
                 asks: Some(String::new()),
                 asked_in: Some(place),
             },
-            Self::Person { .. } => self,
+            Self::Person { .. } | Self::Accepted { .. } => self,
         }
     }
 
@@ -97,7 +109,16 @@ impl TurnAuthor {
     pub const fn asked_in(&self) -> Option<&AskedIn> {
         match self {
             Self::Host { asked_in, .. } => asked_in.as_ref(),
+            Self::Accepted { asked_in, .. } => Some(asked_in),
             Self::Person { .. } => None,
+        }
+    }
+
+    /// The offer a person accepted there, when that is what started the turn.
+    pub fn accepted_offer(&self) -> Option<&str> {
+        match self {
+            Self::Accepted { offer, .. } => Some(offer),
+            Self::Host { .. } | Self::Person { .. } => None,
         }
     }
 
@@ -118,7 +139,7 @@ impl TurnAuthor {
     /// wrote any.
     pub fn words<'a>(&'a self, text: &'a str) -> Option<&'a str> {
         match self {
-            Self::Host { .. } => None,
+            Self::Host { .. } | Self::Accepted { .. } => None,
             Self::Person { wrote } => Some(wrote.as_deref().unwrap_or(text)),
         }
     }
@@ -128,7 +149,7 @@ impl TurnAuthor {
     pub fn asks<'a>(&'a self, text: &'a str) -> Option<&'a str> {
         match self {
             Self::Host { asks, .. } => Some(asks.as_deref().unwrap_or(text)),
-            Self::Person { .. } => None,
+            Self::Person { .. } | Self::Accepted { .. } => None,
         }
         .filter(|asks| !asks.is_empty())
     }

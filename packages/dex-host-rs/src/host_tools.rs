@@ -25,7 +25,7 @@ use dex_loop::{
 };
 use maestro_runtime::agent::loop_policy;
 use maestro_runtime::agent::native_host::{
-    ApprovalMode, NativeExecutionHostHandle, NativeFirewallVerdict, NativeHookResult,
+    ApprovalMode, FileVersion, NativeExecutionHostHandle, NativeFirewallVerdict, NativeHookResult,
     NativeToolExecutionOptions, Permissions, ToolDefinition,
 };
 use maestro_runtime::agent::workflow_state::{WorkflowStateTracker, apply_workflow_state_hooks};
@@ -70,6 +70,8 @@ pub struct HostTools {
     workflow: Arc<Mutex<WorkflowStateTracker>>,
     /// What the pre-tool hook made of each call.
     steps: Arc<Mutex<HashMap<CallId, Step>>>,
+    /// The file each approved write was shown to replace. Never saved.
+    shown_files: Arc<Mutex<HashMap<CallId, FileVersion>>>,
 }
 
 /// One proposed call and what its hook answered: arguments, or a refusal.
@@ -141,6 +143,7 @@ impl HostTools {
             catalog: Arc::from(catalog),
             workflow: Arc::new(Mutex::new(WorkflowStateTracker::default())),
             steps: Arc::default(),
+            shown_files: Arc::default(),
         }
     }
 
@@ -209,6 +212,14 @@ impl HostTools {
             .unwrap_or_else(PoisonError::into_inner)
             .get(call)
             .and_then(|step| step.outcome.clone().ok())
+    }
+
+    /// Lets `call` run only over the version of the file the person was shown.
+    pub(crate) fn hold_to(&self, call: &CallId, shown: FileVersion) {
+        self.shown_files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(call.clone(), shown);
     }
 
     /// What the hook made of exactly this call. The same id with another tool
@@ -395,6 +406,12 @@ impl Tools for HostTools {
         let Some(Ok(args)) = self.known_step(call) else {
             return ToolResult::error("this step was not checked, so it did not run");
         };
+        let approved_file = self
+            .shown_files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&call.id)
+            .cloned();
         let started = Instant::now();
         let execution = self
             .host
@@ -406,6 +423,7 @@ impl Tools for HostTools {
                 NativeToolExecutionOptions {
                     cancel: cancel.clone(),
                     approved_inline_env: None,
+                    approved_file,
                 },
             )
             .await;

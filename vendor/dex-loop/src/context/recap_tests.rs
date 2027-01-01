@@ -136,6 +136,7 @@ fn next_request(ctx: &Context) -> String {
         .map(|entry| match &entry.message {
             Message::Assistant { text, .. }
             | Message::Summary { text }
+            | Message::Notice { text }
             | Message::User { text, .. } => text.clone(),
             Message::Tool { .. } => String::new(),
         })

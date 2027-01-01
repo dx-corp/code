@@ -205,7 +205,7 @@ fn to_ai_message(message: &LoopMessage) -> Option<AiMessage> {
                 content: MessageContent::Blocks(blocks),
             })
         }
-        LoopMessage::Summary { text } => Some(AiMessage {
+        LoopMessage::Summary { text } | LoopMessage::Notice { text } => Some(AiMessage {
             role: Role::User,
             content: MessageContent::text(text.clone()),
         }),

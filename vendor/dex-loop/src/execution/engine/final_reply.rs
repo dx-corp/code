@@ -288,7 +288,9 @@ where
         // picked up again with that message in its input.
         let steerable = matches!(
             ctx.thread().context_profile(),
-            crate::ThreadContextProfile::SharedWorkspace | crate::ThreadContextProfile::Workspace
+            crate::ThreadContextProfile::SharedWorkspace
+                | crate::ThreadContextProfile::Workspace
+                | crate::ThreadContextProfile::IncidentFix
         );
         let cursors = if steerable
             && events

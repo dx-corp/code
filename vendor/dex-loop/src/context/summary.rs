@@ -61,7 +61,7 @@ fn mechanical_entries(text: &str) -> Option<Vec<Value>> {
             return None;
         }
         match entry.message.get("role").and_then(Value::as_str) {
-            Some("user" | "assistant" | "tool" | "untrusted_previous_summary") => {}
+            Some("user" | "assistant" | "tool" | "notice" | "untrusted_previous_summary") => {}
             _ => return None,
         }
         previous = entry.cursor;
@@ -505,7 +505,10 @@ fn mechanical_digest_with_outputs(
             continue;
         }
         let message = match &entry.message {
-            Message::User { .. } | Message::Assistant { .. } | Message::Summary { .. } => {
+            Message::User { .. }
+            | Message::Assistant { .. }
+            | Message::Summary { .. }
+            | Message::Notice { .. } => {
                 // material already excludes opaque provider reasoning; avoid
                 // serializing the internal Message with its continuation state.
                 let (text, _, _, _) = material(std::slice::from_ref(entry))?;
@@ -619,6 +622,7 @@ fn material_with_outputs(
                 references.extend(attachments.iter().map(ToString::to_string));
                 json!({"role": "user", "principal": principal, "message_id": message_id, "text": text, "attachments": attachments})
             }
+            Message::Notice { text } => json!({"role": "notice", "text": text}),
             Message::Assistant { text, calls, .. } => {
                 // Opaque provider state is needed only for verbatim retained
                 // call/result pairs; it is not interpreted by the summarizer.
@@ -1262,6 +1266,23 @@ mod tests {
             .unwrap();
             assert_eq!(repeated, second);
         }
+    }
+
+    /// A notice keeps its own role through repeated digests: never a user's.
+    #[test]
+    fn a_notice_is_digested_as_a_notice() {
+        let entries = [Entry {
+            cursor: Cursor(3),
+            message: Message::Notice {
+                text: "North: MFA is off.".into(),
+            },
+        }];
+        let digest = mechanical_digest(&entries, &[], 3, 3).unwrap();
+        let kept = mechanical_entries(&digest).expect("still a digest this build reads");
+        assert_eq!(
+            kept,
+            [json!({"cursor": 3, "message": {"role": "notice", "text": "North: MFA is off."}})]
+        );
     }
 
     #[test]

@@ -85,6 +85,7 @@ async fn explore_runs_nested_tool_hooks_for_each_operation() {
             ToolExecutionOptions {
                 cancel: tokio_util::sync::CancellationToken::new(),
                 approved_inline_env: None,
+                approved_file: None,
                 hooks: Some(&mut hooks),
                 emit_terminal_event: true,
             },

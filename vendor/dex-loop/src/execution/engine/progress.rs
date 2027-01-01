@@ -30,6 +30,7 @@ pub(super) const ANSWER_UNDERWAY_BYTES: usize = 200;
 pub(super) fn work_update(line: &str) -> Event {
     Event::WorkUpdate {
         text: line.to_owned(),
+        notice: None,
     }
 }
 

@@ -36,6 +36,7 @@ use maestro_dex_host::{
 use maestro_local_host::agent::dex_loop_execution_host;
 use maestro_local_host::agent::{NativeAgentConfig, dex_loop_execution_host_for_turn};
 use maestro_local_host::ai::ManagedGatewayReceipt;
+use maestro_local_host::tools::{current_file, file_version};
 use maestro_runtime::agent::native_host::{ApprovalMode, NativeExecutionHostHandle, Permissions};
 use maestro_runtime::agent::{CredentialVault, ToolResponseConsumption};
 
@@ -244,6 +245,15 @@ async fn tools_for_mode(
         tools.only(&HashSet::new())
     } else {
         tools.with_client_tools(client_tools.iter().map(client_tool_spec))
+    }
+}
+
+/// The id of the `asked`th card about one question. The first keeps the
+/// question's own id.
+fn approval_request_id(question: &str, asked: u32) -> String {
+    match asked {
+        0 => question.to_owned(),
+        again => format!("{question}-again-{again}"),
     }
 }
 
@@ -468,6 +478,29 @@ impl Transcript {
 
     pub fn client_result(&mut self, call: &str, success: bool) {
         finish_tool_metadata(&mut self.tools, call, success);
+    }
+
+    /// What a stopped turn had written and done by then, to keep in the
+    /// conversation.
+    fn cut_off(&mut self) -> Option<Value> {
+        if self.assistant_text.is_empty() && self.tools.is_empty() {
+            return None;
+        }
+        let unfinished: Vec<String> = self
+            .tools
+            .iter()
+            .filter(|tool| tool["result"].is_null())
+            .filter_map(|tool| tool["id"].as_str().map(str::to_owned))
+            .collect();
+        for call in unfinished {
+            finish_tool_metadata(&mut self.tools, &call, false);
+        }
+        Some(composer_assistant_message_with_tools(
+            &self.assistant_text,
+            &self.thinking_text,
+            self.usage.clone(),
+            &self.tools,
+        ))
     }
 }
 
@@ -1012,34 +1045,67 @@ async fn drive<W: ChatEventWriter>(
                     }
                     _ => {
                         let cwd = state.config.cwd.to_string_lossy();
-                        let current_file = if binding.tool.as_str() == "write" {
-                            maestro_local_host::tools::current_file(&cwd, &args).await
-                        } else {
-                            None
+                        let writes = binding.tool.as_str() == "write";
+                        let mut asked = 0;
+                        let answer = loop {
+                            // Read before the text: a change between the two asks again.
+                            let (shown, mut current_file) = if writes {
+                                (
+                                    file_version(&cwd, &args).await,
+                                    current_file(&cwd, &args).await,
+                                )
+                            } else {
+                                (None, None)
+                            };
+                            if asked > 0 {
+                                current_file
+                                    .get_or_insert_with(|| serde_json::json!({"exists": true}))["changedSinceAsked"] =
+                                    true.into();
+                            }
+                            // One id stands for one version of the file, so an
+                            // answer to an earlier card never reaches this one.
+                            let id = approval_request_id(question.as_str(), asked);
+                            sink.send(approval_event(
+                                &id,
+                                binding.tool.as_str(),
+                                &args,
+                                &reason,
+                                current_file,
+                            ))
+                            .await;
+                            // Parked, nothing in flight: a gone client ends here.
+                            if sink.detached {
+                                break None;
+                            }
+                            let Some((approved, _)) = await_pending(
+                                state,
+                                turn.auth,
+                                turn.session_id.as_deref(),
+                                &id,
+                                native_owner.as_ref(),
+                                true,
+                            )
+                            .await
+                            else {
+                                break None;
+                            };
+                            if !approved || !writes || file_version(&cwd, &args).await == shown {
+                                // The write checks again as it happens.
+                                if let Some(shown) = shown {
+                                    run.hold_to(&binding, shown);
+                                }
+                                break Some(approved);
+                            }
+                            sink.send(serde_json::json!({
+                                "type": "action_approval_resolved",
+                                "requestId": id,
+                                "reason": "file_changed"
+                            }))
+                            .await;
+                            asked += 1;
                         };
-                        sink.send(approval_event(
-                            question.as_str(),
-                            binding.tool.as_str(),
-                            &args,
-                            &reason,
-                            current_file,
-                        ))
-                        .await;
-                        // Parked, nothing in flight: a gone client ends here.
-                        if sink.detached {
-                            break Exit::Interrupted;
-                        }
-                        match await_pending(
-                            state,
-                            turn.auth,
-                            turn.session_id.as_deref(),
-                            question.as_str(),
-                            native_owner.as_ref(),
-                            true,
-                        )
-                        .await
-                        {
-                            Some((approved, _)) => approved,
+                        match answer {
+                            Some(approved) => approved,
                             None => break Exit::Interrupted,
                         }
                     }
@@ -1255,6 +1321,9 @@ async fn drive<W: ChatEventWriter>(
             Ok(true)
         }
         Exit::Interrupted => {
+            if let Some(message) = transcript.cut_off() {
+                record_chat_assistant_message(state, turn.session_id.as_deref(), message).await;
+            }
             sink.send(serde_json::json!({ "type": "error", "message": "Turn interrupted" }))
                 .await;
             sink.send(serde_json::json!({ "type": "done" })).await;

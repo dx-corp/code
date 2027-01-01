@@ -871,25 +871,6 @@ fn register_inline_tools(
     inline_tools
 }
 
-struct ToolExecutionContext<'a> {
-    code_decision: Option<crate::code_authority::CodeAuthorityDecision>,
-    cancel: Option<CancellationToken>,
-    approved_inline_env: Option<&'a HashMap<String, String>>,
-    hooks: Option<&'a mut crate::hooks::IntegratedHookSystem>,
-    /// Receipt callers suppress the dispatcher lifecycle events; new execute_impl
-    /// arms must use lifecycle_event_tx so ToolEnd remains singular.
-    emit_tool_events: bool,
-    emit_terminal_event: bool,
-}
-
-pub(crate) struct ToolExecutionOptions<'a> {
-    pub(crate) cancel: CancellationToken,
-    pub(crate) approved_inline_env: Option<&'a HashMap<String, String>>,
-    pub(crate) hooks: Option<&'a mut crate::hooks::IntegratedHookSystem>,
-    /// The owned host task emits the receipt after execution or a join failure.
-    pub(crate) emit_terminal_event: bool,
-}
-
 impl ToolExecutor {
     pub fn with_code_authority(mut self) -> Self {
         self.code_authority = crate::code_authority::CodeToolAuthority::configured();
@@ -1232,6 +1213,7 @@ impl ToolExecutor {
                 code_decision: None,
                 cancel: Some(cancel),
                 approved_inline_env: None,
+                approved_file: None,
                 hooks: None,
                 emit_tool_events: false,
                 emit_terminal_event: true,
@@ -2471,6 +2453,7 @@ impl ToolExecutor {
                 code_decision: None,
                 cancel,
                 approved_inline_env: None,
+                approved_file: None,
                 hooks: None,
                 emit_tool_events: true,
                 emit_terminal_event: true,
@@ -2796,6 +2779,7 @@ impl ToolExecutor {
                 code_decision: None,
                 cancel: Some(options.cancel),
                 approved_inline_env: options.approved_inline_env,
+                approved_file: options.approved_file,
                 hooks: options.hooks,
                 emit_tool_events: false,
                 emit_terminal_event: options.emit_terminal_event,
@@ -2823,6 +2807,7 @@ impl ToolExecutor {
                 code_decision: None,
                 cancel,
                 approved_inline_env: None,
+                approved_file: None,
                 hooks: None,
                 emit_tool_events: false,
                 emit_terminal_event: true,
@@ -2987,6 +2972,9 @@ pub(crate) fn emit_typed_tool_end(
 mod background;
 mod coding_task;
 mod execute;
+mod execution_options;
+use execution_options::ToolExecutionContext;
+pub(crate) use execution_options::ToolExecutionOptions;
 mod fathom;
 mod mcp_output;
 mod subagent_host;

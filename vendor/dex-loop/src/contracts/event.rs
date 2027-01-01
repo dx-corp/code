@@ -154,6 +154,9 @@ pub enum ThreadContextProfile {
     HandshakeCoordinator,
     HandshakeConsultation,
     Specialist,
+    /// Makes the change an incident offered. What the incident holds can quote
+    /// an attacker, so nothing but the code and the host's words reaches it.
+    IncidentFix,
 }
 
 /// An exact, reviewed specialist version resolved by the authenticated host.
@@ -234,6 +237,7 @@ impl ThreadId {
     pub const HANDSHAKE_PRIVATE_NAMESPACE: &str = "thread:handshake-private:";
     pub const HANDSHAKE_COORDINATOR_PRINCIPAL: &str = "dex:handshake-coordinator";
     pub const SPECIALIST_NAMESPACE: &str = "thread:specialist:";
+    pub const INCIDENT_FIX_NAMESPACE: &str = "thread:dex_incident_fix_";
 
     /// The exact registry version encoded in the immutable thread coordinate.
     /// Split from the right because registry agent IDs can contain colons.
@@ -273,6 +277,8 @@ impl ThreadId {
             ThreadContextProfile::SharedWorkspace
         } else if self.thread.starts_with(Self::SPECIALIST_NAMESPACE) {
             ThreadContextProfile::Specialist
+        } else if self.thread.starts_with(Self::INCIDENT_FIX_NAMESPACE) {
+            ThreadContextProfile::IncidentFix
         } else {
             ThreadContextProfile::Workspace
         }
@@ -1114,7 +1120,7 @@ impl QuestionPurpose {
 }
 
 /// One row in a thread's log. Hosts append the ingress events (`UserMessage`,
-/// `Steer`, `Interrupt`, `ApprovalDecided`, `Answer`, and optionally
+/// `Steer`, [`Event::notice`], `Interrupt`, `ApprovalDecided`, `Answer`, and optionally
 /// `ToolProgress`); the engine appends everything else.
 ///
 /// Surfaces render `TextDelta`, labels, summaries and questions. Tool names in
@@ -1358,8 +1364,16 @@ pub enum Event {
     /// the newest in its one status line, in place of the line before it.
     /// Never part of the answer or of model history, and never a finding: it
     /// is unverified.
+    ///
+    /// With `notice`, it is instead a control event ([`Event::notice`]) and
+    /// `text` is empty.
     WorkUpdate {
         text: String,
+        /// Carried here, not as a kind of its own, because a build from before
+        /// the field must still read the log: it sees an empty work update,
+        /// shows nothing and tells the model nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notice: Option<String>,
     },
     /// What Dex wrote beside a step's tool calls: a message of its own in the
     /// thread, in the order written, that stays after the answer. The engine
@@ -1496,6 +1510,10 @@ impl Event {
         matches!(
             self,
             Event::Steer { .. }
+                | Event::WorkUpdate {
+                    notice: Some(_),
+                    ..
+                }
                 | Event::Interrupt { .. }
                 | Event::ApprovalDecided { .. }
                 | Event::Answer { .. }
@@ -1509,6 +1527,18 @@ impl Event {
     /// cannot represent NUL codepoints directly, but it can store escaped
     /// JSON text inside a string. This key is outside the event vocabulary.
     pub const STORED_JSON_V1_KEY: &'static str = "_dex_event_json_v1";
+
+    /// Information the host places before the running turn's next model call,
+    /// such as what another Dex working on the same request reported. It is
+    /// data to check, never anyone's request: it has no principal, starts and
+    /// continues no turn, and changes neither who the turn acts for nor what
+    /// the person asked. The host bounds `text`.
+    pub fn notice(text: impl Into<String>) -> Self {
+        Self::WorkUpdate {
+            text: String::new(),
+            notice: Some(text.into()),
+        }
+    }
 
     /// A `Final` with no claims: a reply no final check has verified. Tests
     /// build a `Final` with this, so a field added to the variant is set here
@@ -1771,6 +1801,26 @@ mod tests {
             serde_json::to_value(replay).unwrap()["voice"]["policy"]["voice"],
             input["voice"]["policy"]["voice"]
         );
+    }
+
+    /// Every build since work updates reads this row: it ignores the field it
+    /// does not know and is left with an empty work update.
+    #[test]
+    fn a_notice_is_stored_as_an_empty_work_update() {
+        let event = Event::notice("North: MFA is off.");
+        let stored = serde_json::to_value(&event).expect("serialize");
+        assert_eq!(
+            stored,
+            serde_json::json!({"type": "work_update", "text": "", "notice": "North: MFA is off."})
+        );
+        assert_eq!(
+            Event::from_stored_json(&stored, Some("work_update")).expect("decode"),
+            event
+        );
+        assert!(event.is_control());
+        let update = serde_json::json!({"type": "work_update", "text": "Reading."});
+        let update = Event::from_stored_json(&update, Some("work_update")).expect("decode");
+        assert!(!update.is_control());
     }
 
     #[test]

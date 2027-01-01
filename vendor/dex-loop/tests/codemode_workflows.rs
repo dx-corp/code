@@ -1105,12 +1105,14 @@ async fn a_script_repeating_an_unchanged_stored_read_stops_counting_as_progress(
 async fn a_stalled_stored_comparison_does_not_outlive_the_script_deadline() {
     // The second read's comparison with the first never finishes. The
     // script's deadline still settles it: the fresh result is recorded and
-    // the turn goes on.
+    // the turn goes on. The script runs on a thread of its own in real time,
+    // so the clock moves to the deadline only once the comparison has begun.
+    let deadline = Duration::from_secs(30);
     let code =
         "await tools.lookup({key: 'same'}); await tools.lookup({key: 'same'}); text('saved');";
     let log = FakeLog::default();
     let model = FakeModel::new(vec![vec![script(code)], vec![text("done")]]);
-    let tools = FakeTools::new(vec![read_tool("lookup")]).stalled_comparison();
+    let tools = FakeTools::new(vec![read_tool("lookup")]).comparison_outlives(deadline);
     let effects = FakeEffects::default();
     let mut ctx = log.start_turn("t1", "read it twice");
     let engine = dex_loop::Engine::new(
@@ -1121,9 +1123,9 @@ async fn a_stalled_stored_comparison_does_not_outlive_the_script_deadline() {
         dex_loop::Lexicon::default(),
         Budget::default(),
     )
-    .with_tool_call_deadline(Duration::from_millis(300));
+    .with_tool_call_deadline(deadline);
     let exit = tokio::time::timeout(
-        Duration::from_secs(5),
+        deadline + Duration::from_secs(5),
         engine.run(&mut ctx, &CancellationToken::new()),
     )
     .await

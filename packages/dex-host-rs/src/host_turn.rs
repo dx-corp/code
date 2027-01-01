@@ -18,6 +18,7 @@ use dex_loop::{
     ClientToolSpec, ConfirmationDecision, Cursor, Engine, Event, Exit, Lexicon, Log as _, Model,
     ModelSummarizer, Outcome, PrincipalId, ThreadId, Threshold, ToolName, TurnId, rehydrate,
 };
+use maestro_runtime::agent::native_host::FileVersion;
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -389,6 +390,12 @@ impl<M: Model + 'static> HostTurnRun<M> {
     fn exit(&mut self, exit: Exit) -> Result<Step, String> {
         self.exited = Some(exit.clone());
         Ok(Step::Exit(exit))
+    }
+
+    /// Lets a parked write run only over the version of the file the person was
+    /// shown. Call before `confirm`.
+    pub fn hold_to(&self, binding: &ActionConfirmation, shown: FileVersion) {
+        self.tools.hold_to(&binding.proposal_call_id, shown);
     }
 
     /// Answers a `Park::Confirm`; the next pull resumes the turn.

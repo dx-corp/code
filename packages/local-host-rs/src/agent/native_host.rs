@@ -513,6 +513,7 @@ impl NativeExecutionHost for LocalNativeExecutionHost {
                         crate::tools::ToolExecutionOptions {
                             cancel,
                             approved_inline_env: approved_inline_env.as_ref(),
+                            approved_file: options.approved_file,
                             hooks: Some(&mut *hook_guard),
                             emit_terminal_event: false,
                         },

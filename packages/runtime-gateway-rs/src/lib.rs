@@ -788,7 +788,8 @@ async fn wait_for_owner_loss(watch: OwnershipWatch) -> String {
             if !process_is_alive(pid) {
                 return format!("parent_process_exited:{pid}");
             }
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            // Short, as a turn can start another command meanwhile.
+            tokio::time::sleep(Duration::from_millis(200)).await;
         },
         OwnershipWatch::LivenessFd(fd) => {
             #[cfg(unix)]
@@ -942,7 +943,8 @@ pub async fn serve_listener(
         }
     });
 
-    lifecycle::serve_connections(listener, state, owner_loss).await
+    let finish_time = lifecycle::finish_time(ownership_watch, state.config.native_code_hosted);
+    lifecycle::serve_connections(listener, state, finish_time, owner_loss).await
 }
 
 async fn handle_connection(mut stream: TcpStream, state: AppState) -> anyhow::Result<()> {

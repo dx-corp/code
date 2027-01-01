@@ -296,9 +296,9 @@ fn a_long_answer_can_still_be_read_piece_by_piece() {
     let runtime = NativeTurnRuntime::default();
     let turn = accept(&runtime, "turn-1", "one").turn;
     let mut whole = "x".repeat(25 * 1024);
-    for index in 0..100 {
-        let added = format!(" word-{index}");
-        whole.push_str(&added);
+    let added: Vec<_> = (0..100).map(|index| format!(" word-{index}")).collect();
+    for added in &added {
+        whole.push_str(added);
         turn.publish(serde_json::json!({
             "type": "message_update",
             "message": {"role": "assistant", "content": whole},
@@ -308,15 +308,22 @@ fn a_long_answer_can_still_be_read_piece_by_piece() {
     let snapshot = turn.snapshot(&runtime.epoch, 0, vec![]);
     assert_eq!(snapshot["resetRequired"], false);
     let events = snapshot["events"].as_array().unwrap();
-    assert_eq!(events.len(), 100);
-    for (index, item) in events.iter().enumerate() {
-        let event = &item["event"];
-        assert_eq!(
-            event["assistantMessageEvent"]["delta"],
-            format!(" word-{index}")
-        );
-        assert!(event.get("message").is_none());
-    }
+    let read: Vec<_> = events
+        .iter()
+        .map(|item| item["event"]["assistantMessageEvent"]["delta"].as_str())
+        .collect();
+    assert_eq!(
+        read,
+        added
+            .iter()
+            .map(|text| Some(text.as_str()))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        events
+            .iter()
+            .all(|item| item["event"].get("message").is_none())
+    );
     // A reader that joins late still gets the whole message, once.
     assert_eq!(snapshot["message"]["content"], whole);
     let latest = snapshot["projectionEvents"].as_array().unwrap();
@@ -346,7 +353,13 @@ fn a_reader_that_pauses_during_a_long_answer_can_catch_up() {
     let snapshot = turn.snapshot(&runtime.epoch, 0, vec![]);
     assert_eq!(snapshot["resetRequired"], false);
     let events = snapshot["events"].as_array().unwrap();
-    assert_eq!(events.len(), 4003);
+    // Nothing else is in the replay: after the text come only the closing events.
+    let closing: Vec<_> = events
+        .iter()
+        .filter(|item| item["event"]["type"] != "message_update")
+        .map(|item| item["event"]["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(closing, ["message_end", "turn_end", "agent_end"]);
     let read: String = events
         .iter()
         .filter_map(|item| item["event"]["assistantMessageEvent"]["delta"].as_str())

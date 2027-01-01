@@ -461,7 +461,7 @@ async fn an_interrupt_during_the_stream_ends_cleanly_with_a_read_in_flight() {
     assert!(!replayed.turn_running());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_stream_that_outlives_the_wall_budget_closes_its_reads() {
     let log = FakeLog::default();
     let model = FakeModel::new(vec![vec![call("search", json!({"key": "a"}))]])
@@ -473,8 +473,6 @@ async fn a_stream_that_outlives_the_wall_budget_closes_its_reads() {
         &model,
         &tools,
         Budget {
-            // Long enough that a loaded host still starts the read (the
-            // first chunk is 5 ms out) before the budget runs out.
             wall: Duration::from_millis(600),
             ..budget()
         },

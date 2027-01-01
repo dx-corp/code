@@ -86,6 +86,11 @@ pub enum Message {
     },
     /// A compaction summary of everything before it.
     Summary { text: String },
+    /// An [`Event::notice`], opened by
+    /// [`crate::host_frames::NOTICE_FRAME`]. It is not a user
+    /// message, so nothing that reads what a person wrote, asked or answered
+    /// can take it for one.
+    Notice { text: String },
 }
 
 impl Message {
@@ -111,7 +116,9 @@ impl Message {
     /// A rough size in bytes, for compaction thresholds.
     pub(crate) fn size(&self) -> usize {
         match self {
-            Message::User { text, .. } | Message::Summary { text } => text.len(),
+            Message::User { text, .. } | Message::Summary { text } | Message::Notice { text } => {
+                text.len()
+            }
             Message::Assistant {
                 text,
                 calls,
@@ -355,6 +362,8 @@ pub struct Context {
     steers: Vec<QueuedSteer>,
     /// The page of the newest message of this turn, as told to the model.
     message_page: Option<crate::PageContext>,
+    /// `Event::notice` rows of the running turn the engine has not placed.
+    notices: Vec<(Cursor, String)>,
     interrupt_requested: bool,
     /// Queued turns a stop named before they started: each ends as soon as
     /// it begins. Only a stop naming a turn other than the running one lands
@@ -502,6 +511,7 @@ impl Context {
             control: Cursor::START,
             steers: Vec::new(),
             message_page: None,
+            notices: Vec::new(),
             interrupt_requested: false,
             stopped_turns: Vec::new(),
             interrupted_turn: None,
@@ -1397,6 +1407,15 @@ impl Context {
                     });
                 }
             }
+            Event::WorkUpdate {
+                notice: Some(text), ..
+            } => {
+                // Like a steer, a notice belongs to the turn this replay saw
+                // start. Unlike one it is never carried past that turn.
+                if self.turn.is_some() {
+                    self.notices.push((cursor, text.clone()));
+                }
+            }
             // formal: begin dex_stop_names_turn/StopNamesTurn.Honor
             Event::Interrupt { turn, .. } => match turn {
                 // An unnamed stop ends whichever turn is running.
@@ -1527,6 +1546,7 @@ impl Context {
                 self.capped_step = self.spend_cap_reached();
                 self.step_began = self.usage;
                 self.flush_steers(cursor, *control_through);
+                self.flush_notices(cursor, *control_through);
                 if self.interrupted_answer.is_some() && !self.answer_continuation_used {
                     self.answer_continuation_started = true;
                     self.answer_continuation_used = true;
@@ -2152,6 +2172,8 @@ impl Context {
         // that turn's own `StepStarted` flush before it ended), so it is
         // attributed to that turn, not the one about to start.
         self.flush_steers(cursor, Cursor(i64::MAX));
+        // A notice the ended turn never read is not the next turn's.
+        self.notices.clear();
         let PendingTurn {
             author,
             turn,
@@ -2358,6 +2380,25 @@ impl Context {
                     attachments: Vec::new(),
                 },
             );
+        }
+    }
+
+    /// Notices the engine had read by `through` enter history at `cursor`,
+    /// after any steer. Each is a user-role message under the turn's own
+    /// admitted principal, opened by `NOTICE_FRAME`. It changes nothing a
+    /// steer changes: not who acts, not the turn's progress or stall counts,
+    /// and not whether the turn continues.
+    fn flush_notices(&mut self, cursor: Cursor, through: Cursor) {
+        let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.notices)
+            .into_iter()
+            .partition(|(at, _)| *at <= through);
+        self.notices = waiting;
+        for (_, text) in ready {
+            let text = format!("{}\n\n{text}", crate::host_frames::NOTICE_FRAME);
+            Arc::make_mut(&mut self.history).push(Entry {
+                cursor,
+                message: Message::Notice { text },
+            });
         }
     }
 

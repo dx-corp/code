@@ -11,6 +11,10 @@ fn handshake_profile_survives_serialization_without_a_caller_selected_override()
             ThreadId::HANDSHAKE_CONSULTATION_NAMESPACE,
             ThreadContextProfile::HandshakeConsultation,
         ),
+        (
+            ThreadId::INCIDENT_FIX_NAMESPACE,
+            ThreadContextProfile::IncidentFix,
+        ),
     ] {
         let thread = ThreadId {
             org: "org".into(),
@@ -35,6 +39,11 @@ fn malformed_reserved_ids_stay_restricted_instead_of_becoming_workspace_contexts
             ThreadContextProfile::HandshakeConsultation,
         ),
         ("ordinary", ThreadContextProfile::Workspace),
+        ("thread:dex_incident_1", ThreadContextProfile::Workspace),
+        (
+            "thread:dex_incident_fix_malformed",
+            ThreadContextProfile::IncidentFix,
+        ),
         (
             "thread:handshake:canonical",
             ThreadContextProfile::HandshakeCoordinator,
