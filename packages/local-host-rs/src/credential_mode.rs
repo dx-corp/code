@@ -42,6 +42,10 @@ pub const CREDENTIAL_NAME_ENV: &str = "MAESTRO_EVALOPS_CREDENTIAL_NAME";
 pub const TEAM_ID_ENV: &str = "MAESTRO_EVALOPS_TEAM_ID";
 
 pub const IDENTITY_REQUIRED_MESSAGE: &str = "A Deixic Identity account is required. Run `deixic-code evalops login` to sign in or create one.";
+/// The sign-in may be fine; it could not be checked. Signing in again would
+/// fail the same way.
+pub const IDENTITY_UNREACHABLE_MESSAGE: &str =
+    "Deixic could not be reached to check your sign-in. Check your connection and try again.";
 /// Doctor's `credential_mode` summary when Identity sign-in is the missing step.
 /// Setup matches this value to recommend sign-in before provider setup.
 pub const IDENTITY_REQUIRED_SUMMARY: &str = "Deixic Identity is required";
@@ -476,7 +480,7 @@ fn current_verified_identity_session_with_env()
     } else if hosted {
         bail!("hosted Runner Host admission requires its explicit tenant credential");
     } else {
-        crate::init_cli::load_current_evalops_snapshot()?
+        renewed_snapshot()?
     };
     if !hosted {
         let _ = crate::codex_auth::merge_codex_auth_snapshot_into_env(
@@ -497,7 +501,7 @@ pub fn verified_current_identity_session() -> Result<PlatformSession> {
     let snapshot = if platform_session_from(None, &env).is_some() {
         None
     } else {
-        crate::init_cli::load_current_evalops_snapshot()?
+        renewed_snapshot()?
     };
     verify_live_identity_session(snapshot.as_ref(), &env)
 }
@@ -620,8 +624,7 @@ fn verify_changed_identity<T>(
         return Ok(None);
     }
 
-    let snapshot =
-        crate::init_cli::load_current_evalops_snapshot()?.context(IDENTITY_REQUIRED_MESSAGE)?;
+    let snapshot = renewed_snapshot()?.context(IDENTITY_REQUIRED_MESSAGE)?;
     verify(Some(&snapshot), &env).map(Some)
 }
 
@@ -778,6 +781,17 @@ pub(crate) fn is_identity_outage(error: &anyhow::Error) -> bool {
     })
 }
 
+/// The stored sign-in, renewed when it is about to end.
+fn renewed_snapshot() -> Result<Option<EvalOpsCredentialSnapshot>> {
+    crate::init_cli::load_current_evalops_snapshot().map_err(|error| {
+        if is_identity_outage(&error) {
+            error.context(IDENTITY_UNREACHABLE_MESSAGE)
+        } else {
+            error
+        }
+    })
+}
+
 fn verify_live_identity_session(
     snapshot: Option<&EvalOpsCredentialSnapshot>,
     env: &HashMap<String, String>,
@@ -846,7 +860,13 @@ fn verify_live_runtime_identity_with_tls(
     })
     .join()
     .map_err(|_| anyhow::anyhow!("Deixic Identity verification thread panicked"))?
-    .with_context(|| IDENTITY_REQUIRED_MESSAGE.to_owned())?;
+    .map_err(|error| {
+        if is_identity_outage(&error) {
+            error.context(IDENTITY_UNREACHABLE_MESSAGE)
+        } else {
+            error.context(IDENTITY_REQUIRED_MESSAGE)
+        }
+    })?;
     if additional_scopes.iter().any(|required| {
         !introspection
             .scopes
@@ -2253,11 +2273,25 @@ mod tests {
                     assert_eq!(session.organization_id, "org-live");
                     assert_eq!(session.workspace_id.as_deref(), Some("workspace-live"));
                 }
-                Err(error) => assert_eq!(is_identity_outage(&error), second == 503, "{error:#}"),
+                Err(error) => {
+                    let outage = second == 503;
+                    assert_eq!(is_identity_outage(&error), outage, "{error:#}");
+                    assert_eq!(
+                        error.to_string() == IDENTITY_UNREACHABLE_MESSAGE,
+                        outage,
+                        "{error:#}"
+                    );
+                    assert_eq!(
+                        error.to_string().starts_with(IDENTITY_REQUIRED_MESSAGE),
+                        !outage,
+                        "{error:#}"
+                    );
+                }
             }
             // Nothing listens there any more.
             let error = verify_live_identity_session(None, &env).unwrap_err();
             assert!(is_identity_outage(&error), "{error:#}");
+            assert_eq!(error.to_string(), IDENTITY_UNREACHABLE_MESSAGE);
         }
     }
 

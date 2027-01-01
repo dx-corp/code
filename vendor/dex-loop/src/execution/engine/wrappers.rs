@@ -178,12 +178,13 @@ where
 
     /// Whether the model may call catalog tool `spec` this step: it is core,
     /// a search exposed it in this thread, a declared wrapper routes to it,
-    /// or `act` reaches it without a search.
+    /// `act` reaches it without a search, or the instructions name it.
     fn reachable(&self, ctx: &Context, spec: &ToolSpec) -> bool {
         spec.core
             || ctx.exposed_tools().contains(&spec.name)
             || self.routed_by_wrapper(&spec.name)
             || self.act_operation(&spec.name)
+            || self.tools.named_in_instructions(&spec.name)
     }
 
     /// A call still named as `tools.call` or a wrapper after unwrapping: its

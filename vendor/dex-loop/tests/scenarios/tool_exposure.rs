@@ -125,3 +125,36 @@ async fn tools_call_is_the_call_it_names() {
 mod act;
 #[path = "tool_wrappers.rs"]
 mod tool_wrappers;
+
+// An operation this turn's instructions say how to call runs from step one
+// with no search, and is still not declared. Any other one needs a search.
+#[tokio::test]
+async fn an_operation_named_in_the_instructions_needs_no_search() {
+    let log = FakeLog::default();
+    let direct = |name: &str| {
+        call(
+            "tools.call",
+            json!({"name": name, "arguments": {"key": "acme"}}),
+        )
+    };
+    let model = FakeModel::new(vec![
+        vec![direct("crm.lookup"), direct("crm.other")],
+        vec![text("done")],
+    ]);
+    let tools = FakeTools::new(vec![
+        read_tool("search"),
+        hidden_read_tool("crm.lookup"),
+        hidden_read_tool("crm.other"),
+    ])
+    .with_named_in_instructions("crm.lookup");
+    let engine = engine(&log, &model, &tools, budget());
+    let mut ctx = log.start_turn("t1", "find acme in the crm");
+    assert_eq!(
+        engine.run(&mut ctx, &CancellationToken::new()).await,
+        Ok(Exit::Done)
+    );
+    assert_eq!(tools.run_ids(), strings(&["t1-1-0"]));
+    for step in &model.offered() {
+        assert_eq!(*step, FIXED_TOOLS.map(String::from));
+    }
+}
