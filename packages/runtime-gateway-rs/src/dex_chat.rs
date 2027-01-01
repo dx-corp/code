@@ -297,6 +297,8 @@ pub(crate) struct Transcript {
     pub error: Option<String>,
     desktop_chart: Option<Value>,
     project_desktop_charts: bool,
+    /// The private files the step that just finished had read.
+    private_reads: Vec<String>,
     started: HashMap<String, String>,
     calls: HashMap<String, (String, Value)>,
 }
@@ -442,10 +444,17 @@ impl Transcript {
                     let mut frame = serde_json::json!({
                         "type": "tool_execution_end",
                         "toolCallId": id,
-                        "toolName": name,
+                        "toolName": &name,
                         "result": { "success": success, "output": text },
                         "isError": !success
                     });
+                    let private = std::mem::take(&mut self.private_reads);
+                    // A command can read one and still fail. A search or read that
+                    // failed returned nothing.
+                    let command = matches!(name.as_str(), "bash" | "background_tasks");
+                    if (success || command) && !private.is_empty() {
+                        frame["privateFiles"] = private.into();
+                    }
                     if let Some(chart) = chart {
                         frame["autoChart"] = chart.clone();
                         self.desktop_chart = Some(chart);
@@ -1004,6 +1013,9 @@ async fn drive<W: ChatEventWriter>(
                                 .calls
                                 .insert(call.as_str().to_owned(), (tool.as_str().to_owned(), args));
                         }
+                    }
+                    if let Event::ToolFinished { call, .. } = event.as_ref() {
+                        transcript.private_reads = run.private_reads(call);
                     }
                 }
                 if let (Some(generation), Observed::Event(_, event)) =

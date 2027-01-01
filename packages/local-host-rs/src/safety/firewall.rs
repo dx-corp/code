@@ -37,6 +37,7 @@ use super::policy::{
     check_command_policy, check_path_allowed, check_tool_allowed, check_url_allowed,
     managed_policy_gate_error,
 };
+use super::private_files::{self, Reads, is_private_name, private_file};
 use crate::mcp::McpToolAnnotations;
 use maestro_runtime::agent::workflow_state::{
     WorkflowStateSnapshot, has_tool_tags, is_human_facing_tool,
@@ -447,9 +448,19 @@ impl ActionFirewall {
         }
 
         // Reading is generally allowed, but we block certain sensitive files
-        if self.is_sensitive_file(path) {
+        if is_private_name(path) {
             return FirewallVerdict::RequireApproval {
                 reason: format!("Reading sensitive file: {}", path.display()),
+            };
+        }
+        // A plain name can be a link to one, or a copy of one.
+        if let Some(real) = private_file(&self.config.workspace, path) {
+            return FirewallVerdict::RequireApproval {
+                reason: format!(
+                    "Reading sensitive file: {}, which is {}",
+                    path.display(),
+                    real.display()
+                ),
             };
         }
 
@@ -491,6 +502,34 @@ impl ActionFirewall {
 
     /// Check a tool call with additional workflow context
     pub fn check_tool_with_context(&self, context: FirewallContext<'_>) -> FirewallVerdict {
+        let verdict = self.check_step(&context);
+        // A single named file is already judged by `check_file_read`, and the
+        // steps of an `explore` each come through here.
+        let reads = match context.tool_name {
+            "bash" | "shell" | "execute" | "background_tasks" | "grep" | "search"
+            | "parallel_ripgrep" | "diff"
+                if !matches!(verdict, FirewallVerdict::Block { .. }) =>
+            {
+                private_files::reads(&self.config.workspace, context.tool_name, context.args)
+            }
+            _ => return verdict,
+        };
+        match (verdict, reads.question()) {
+            (FirewallVerdict::Allow, Some(reason)) => FirewallVerdict::RequireApproval { reason },
+            // Say which private file it is, whatever else there was to ask.
+            (FirewallVerdict::RequireApproval { reason }, Some(files))
+                if matches!(reads, Reads::Private(_)) =>
+            {
+                FirewallVerdict::RequireApproval {
+                    reason: format!("{files}. {reason}"),
+                }
+            }
+            (verdict, _) => verdict,
+        }
+    }
+
+    /// The same, before looking at which files a command or search would read.
+    pub(super) fn check_step(&self, context: &FirewallContext<'_>) -> FirewallVerdict {
         let tool_name = context.tool_name;
         let args = context.args;
         if let Some(reason) = check_tool_allowed(tool_name) {
@@ -766,7 +805,7 @@ impl ActionFirewall {
             // Network tools (web_fetch, webfetch, extract_document, websearch, codesearch)
             // are handled earlier in the NETWORK_TOOLS check with URL policy validation
             "gh_pr" | "gh_issue" | "gh_repo" => FirewallVerdict::Allow,
-            "explore" => self.check_explore(&context),
+            "explore" => self.check_explore(context),
             _ => {
                 // Unknown tools require approval
                 FirewallVerdict::RequireApproval {
@@ -883,40 +922,6 @@ impl ActionFirewall {
         // Check prefix match (for commands with arguments)
         for approved in &self.config.approved_commands {
             if trimmed.starts_with(approved) {
-                return true;
-            }
-        }
-
-        false
-    }
-
-    /// Check if a file is considered sensitive
-    pub(super) fn is_sensitive_file(&self, path: &Path) -> bool {
-        let path_str = path.to_string_lossy().to_lowercase();
-        let file_name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
-
-        // Check for sensitive file patterns
-        let sensitive_patterns = [
-            ".env",
-            ".ssh",
-            "id_rsa",
-            "id_ed25519",
-            "credentials",
-            "secrets",
-            ".aws/credentials",
-            ".npmrc",
-            ".pypirc",
-            "token",
-            "password",
-            ".netrc",
-            ".pgpass",
-        ];
-
-        for pattern in sensitive_patterns {
-            if file_name.contains(pattern) || path_str.contains(pattern) {
                 return true;
             }
         }

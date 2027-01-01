@@ -349,6 +349,16 @@ pub trait NativeExecutionHost: Send + Sync {
     ) -> NativeHostFuture<'a, bool> {
         Box::pin(async { false })
     }
+    /// The private files this step is about to read, as full paths after
+    /// links are followed. Call it just before the step runs: the host then
+    /// also knows a later copy of their contents.
+    fn note_private_reads<'a>(
+        &'a self,
+        _name: &'a str,
+        _args: &'a Value,
+    ) -> NativeHostFuture<'a, Vec<String>> {
+        Box::pin(async { Vec::new() })
+    }
     fn requires_approval(&self, name: &str, args: &Value) -> bool;
     fn is_mcp_tool(&self, name: &str) -> bool;
     fn tool_annotations(&self, name: &str) -> Option<NativeToolAnnotations>;
@@ -694,6 +704,10 @@ impl NativeExecutionHostHandle {
 
     pub async fn runs_unasked(&self, permissions: Permissions, name: &str, args: &Value) -> bool {
         self.0.runs_unasked(permissions, name, args).await
+    }
+
+    pub async fn note_private_reads(&self, name: &str, args: &Value) -> Vec<String> {
+        self.0.note_private_reads(name, args).await
     }
 
     #[must_use]

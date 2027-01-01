@@ -70,6 +70,8 @@ pub struct HostTools {
     workflow: Arc<Mutex<WorkflowStateTracker>>,
     /// What the pre-tool hook made of each call.
     steps: Arc<Mutex<HashMap<CallId, Step>>>,
+    /// The private files each call that ran was about to read.
+    private_reads: Arc<Mutex<HashMap<CallId, Vec<String>>>>,
     /// The file each approved write was shown to replace. Never saved.
     shown_files: Arc<Mutex<HashMap<CallId, FileVersion>>>,
 }
@@ -143,6 +145,7 @@ impl HostTools {
             catalog: Arc::from(catalog),
             workflow: Arc::new(Mutex::new(WorkflowStateTracker::default())),
             steps: Arc::default(),
+            private_reads: Arc::default(),
             shown_files: Arc::default(),
         }
     }
@@ -212,6 +215,16 @@ impl HostTools {
             .unwrap_or_else(PoisonError::into_inner)
             .get(call)
             .and_then(|step| step.outcome.clone().ok())
+    }
+
+    /// The private files a call read, as full paths after links are followed.
+    pub(crate) fn private_reads(&self, call: &CallId) -> Vec<String> {
+        self.private_reads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(call)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Lets `call` run only over the version of the file the person was shown.
@@ -406,6 +419,13 @@ impl Tools for HostTools {
         let Some(Ok(args)) = self.known_step(call) else {
             return ToolResult::error("this step was not checked, so it did not run");
         };
+        let private = self.host.note_private_reads(name, &args).await;
+        if !private.is_empty() {
+            self.private_reads
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(call.id.clone(), private);
+        }
         let approved_file = self
             .shown_files
             .lock()
@@ -556,3 +576,7 @@ mod tests {
         assert!(!unasked().await);
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "host_tools/private_files_tests.rs"]
+mod private_files_tests;

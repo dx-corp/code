@@ -60,6 +60,7 @@ mod firewall;
 pub mod guardian;
 mod path_containment;
 mod policy;
+pub(crate) mod private_files;
 mod safe_mode;
 mod unasked;
 

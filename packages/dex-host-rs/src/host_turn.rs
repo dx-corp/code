@@ -246,6 +246,11 @@ impl<M: Model + 'static> HostTurnRun<M> {
         self.tools.step_args(call)
     }
 
+    /// The private files a call read, as full paths after links are followed.
+    pub fn private_reads(&self, call: &CallId) -> Vec<String> {
+        self.tools.private_reads(call)
+    }
+
     /// The directory holding this turn's log and ledger.
     pub fn dir(&self) -> &Path {
         &self.dir
