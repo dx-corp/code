@@ -310,8 +310,6 @@ impl NativeExecutionHost for FixtureHost {
         })
     }
 
-    fn clear_cache(&self) {}
-
     fn set_steer_signal(&self, _signal: Arc<SteerSignal>) {}
 
     fn reset_coding_turn(&self) {}

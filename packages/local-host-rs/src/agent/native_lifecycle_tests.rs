@@ -1,7 +1,7 @@
 //! Integration coverage for the TUI-owned native execution boundary.
 //!
 //! The native actor lives in `maestro-runtime`; these tests intentionally stay
-//! at the public actor/host seam so that local process, hook, cache, receipt,
+//! at the public actor/host seam so that local process, hook, receipt,
 //! and shutdown behavior is exercised with the real TUI implementations.
 
 #![cfg(test)]
@@ -1250,9 +1250,9 @@ async fn deferred_tool_call_event_matches_refreshed_vaulted_execution_input() {
 }
 
 #[tokio::test]
-async fn serial_tool_boundary_invalidates_cached_reads() {
+async fn a_read_shows_what_changed_since_the_last_one() {
     let workspace = tempfile::tempdir().expect("workspace");
-    let file_path = workspace.path().join("ordered-cache.txt");
+    let file_path = workspace.path().join("changed.txt");
     fs::write(&file_path, "before").expect("initial file");
     let host = test_host(
         workspace.path(),
@@ -1279,26 +1279,7 @@ async fn serial_tool_boundary_invalidates_cached_reads() {
         )
         .await;
     assert!(initial.raw_content().contains("before"));
-    fs::write(&file_path, "after").expect("serial mutation");
-    let stale = host
-        .execute_tool(
-            "read",
-            &args,
-            None,
-            "read-stale",
-            NativeToolExecutionOptions {
-                cancel: CancellationToken::new(),
-                approved_inline_env: None,
-                approved_file: None,
-            },
-        )
-        .await;
-    assert!(
-        stale
-            .raw_content()
-            .starts_with("Unchanged since previous read:")
-    );
-    maestro_runtime::agent::invalidate_cache_after_serial_tool_for_test(&host, "bash", true);
+    fs::write(&file_path, "after").expect("change by someone else");
     let refreshed = host
         .execute_tool(
             "read",

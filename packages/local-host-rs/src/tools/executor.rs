@@ -2,7 +2,7 @@
 //!
 //! [`ToolExecutor`] is the seam between "the agent decided to run this tool"
 //! and "something ran it". Everything above the seam -- approval, hooks, the
-//! action firewall, sandbox-policy denial, the result cache, credential
+//! action firewall, sandbox-policy denial, credential
 //! vaulting, and receipt construction -- stays in the agent process by
 //! construction. Everything below the seam is a single invocation that
 //! produces one [`ToolResult`] and may stream output while it runs.

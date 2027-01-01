@@ -1299,7 +1299,7 @@ impl ToolExecutor {
         .map(ToolResult::failure)
     }
 
-    /// Internal implementation of tool execution (without caching)
+    /// Internal implementation of tool execution
     pub(super) async fn execute_impl(
         &self,
         tool_name: &str,
@@ -2423,8 +2423,6 @@ impl ToolExecutor {
                     None
                 };
 
-                self.invalidate_file_cache(&path);
-
                 let mut details = EditDetails::new(path.clone())
                     .with_replacements(replacements_total)
                     .with_diff(diff)
@@ -2816,13 +2814,13 @@ impl ToolExecutor {
                     let resolved = if std::path::Path::new(trimmed).is_absolute() {
                         trimmed.to_string()
                     } else {
-                        std::path::Path::new(&self.cwd)
-                            .join(trimmed)
-                            .to_string_lossy()
-                            .to_string()
+                        format!("{}/{trimmed}", self.cwd)
                     };
                     if let Some(err) = self.deny_native_write_outside_sandbox(&resolved) {
                         return err;
+                    }
+                    if let Some(why) = self.notebook_changed_since_read(&resolved) {
+                        return ToolResult::failure(why);
                     }
                 }
                 notebook_edit::notebook_edit_with_cancellation(

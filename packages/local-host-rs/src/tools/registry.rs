@@ -107,7 +107,6 @@ use super::SubagentLifecycleEvent;
 use super::ask_user;
 use super::background_tasks;
 use super::bash::{BashArgs, BashOutputStream, BashTool, BashVersion};
-use super::cache::{CacheConfig, CacheKey, CacheStats, CachedResult, ToolResultCache};
 use super::details::{
     DiffDetails, EditDetails, GlobDetails, GrepDetails, ListDetails, ReadDetails, WriteDetails,
 };
@@ -208,95 +207,6 @@ fn vault_tool_result_credentials(
         result.details = Some(vault.vault_in_json_at_generation(generation, &details));
     }
     result
-}
-
-fn cache_dependency_paths(cwd: &str, tool_name: &str, args: &Value) -> Vec<PathBuf> {
-    let tool_name = tool_name.to_ascii_lowercase();
-    let mut dependencies = Vec::new();
-
-    let mut add_path = |base_cwd: &str, value: &Value| {
-        if let Some(raw) = value.as_str() {
-            if let Ok(path) = resolve_tool_path(base_cwd, raw) {
-                dependencies.push(PathBuf::from(path));
-            }
-        }
-    };
-
-    match tool_name.as_str() {
-        "read" | "read_image" => {
-            if let Some(path) = args.get("path").or_else(|| args.get("file_path")) {
-                add_path(cwd, path);
-            }
-        }
-        "glob" | "find" | "list" | "grep" => {
-            if let Some(path) = args.get("path").or_else(|| args.get("directory")) {
-                add_path(cwd, path);
-            } else {
-                dependencies.push(PathBuf::from(cwd));
-            }
-        }
-        "search" | "parallel_ripgrep" => {
-            // Search executes relative paths from its command cwd. Keep cache
-            // dependencies in that same coordinate system so a later edit of
-            // subdir/file.rs invalidates a search run with cwd=subdir.
-            let search_cwd = args
-                .get("cwd")
-                .and_then(Value::as_str)
-                .and_then(|raw| resolve_tool_path(cwd, raw).ok())
-                .unwrap_or_else(|| cwd.to_string());
-            match args.get("paths") {
-                Some(Value::Array(paths)) => {
-                    for path in paths {
-                        add_path(&search_cwd, path);
-                    }
-                }
-                Some(paths) => add_path(&search_cwd, paths),
-                None => dependencies.push(PathBuf::from(search_cwd)),
-            }
-        }
-        "diff" | "status" => dependencies.push(PathBuf::from(cwd)),
-        "vscode_get_diagnostics" | "jetbrains_get_diagnostics" => {
-            if let Some(raw_uri) = args.get("uri").and_then(Value::as_str) {
-                let normalized = normalize_uri_input(raw_uri);
-                if let Ok(path) = resolve_tool_path(cwd, &normalized) {
-                    dependencies.push(PathBuf::from(path));
-                }
-            } else {
-                // Workspace diagnostics have no file-specific key; the
-                // workspace directory is the narrowest safe dependency.
-                dependencies.push(PathBuf::from(cwd));
-            }
-        }
-        "vscode_get_definition"
-        | "jetbrains_get_definition"
-        | "vscode_find_references"
-        | "jetbrains_find_references" => {
-            // Definitions and references are project-sensitive: editing a
-            // different file can change the answer to a query for this URI.
-            // Keep the URI for precise bookkeeping, but also bind the entry to
-            // the workspace so edits elsewhere invalidate it.
-            dependencies.push(PathBuf::from(cwd));
-            if let Some(raw_uri) = args.get("uri").and_then(Value::as_str) {
-                let normalized = normalize_uri_input(raw_uri);
-                if let Ok(path) = resolve_tool_path(cwd, &normalized) {
-                    dependencies.push(PathBuf::from(path));
-                }
-            }
-        }
-        "vscode_read_file_range" | "jetbrains_read_file_range" => {
-            if let Some(raw_uri) = args.get("uri").and_then(Value::as_str) {
-                let normalized = normalize_uri_input(raw_uri);
-                if let Ok(path) = resolve_tool_path(cwd, &normalized) {
-                    dependencies.push(PathBuf::from(path));
-                }
-            }
-        }
-        _ => {}
-    }
-
-    dependencies.sort_unstable();
-    dependencies.dedup();
-    dependencies
 }
 
 fn build_glob_pattern(base_path: &str, pattern: &str) -> String {
@@ -675,16 +585,11 @@ pub struct ToolExecutor {
     /// and approval checking before execution.
     registry: ToolRegistry,
 
-    /// Cache for tool results
-    ///
-    /// Caches results from read-only tools (read, glob, grep) to avoid redundant
-    /// operations. Uses `RwLock` for thread-safe access across async tasks.
-    cache: RwLock<ToolResultCache>,
-
     /// Last full textual `read` projection for each resolved file path.
-    /// Cache entries retain full results; this session-local map only changes
-    /// what a repeat read returns to the model.
+    /// The file is read every time; this session-local map only changes what a
+    /// repeat read returns to the model.
     read_snapshots: RwLock<HashMap<String, String>>,
+    seen_files: Arc<seen_files::SeenFiles>,
 
     /// Session-local, revision-addressed Rust symbol projection. The schema is
     /// deferred behind `tool_search`; the index itself is built lazily on the
@@ -722,10 +627,9 @@ pub struct ToolExecutor {
     ///
     /// `None` -- the default -- means every tool runs on this process's own
     /// dispatch. When it is set, only the isolatable tools are handed to it;
-    /// approvals, hooks, the action firewall, sandbox-policy denial, the
-    /// result cache, credential vaulting, and receipt construction have all
-    /// already run in this process before the handoff, and every other tool
-    /// still runs here.
+    /// approvals, hooks, the action firewall, sandbox-policy denial, credential
+    /// vaulting, and receipt construction stay in this process, and every other
+    /// tool still runs here.
     isolated_dispatch: Option<Arc<dyn crate::tools::executor::ToolExecutor>>,
 }
 
@@ -998,8 +902,8 @@ impl ToolExecutor {
             mailbox_identity: crate::mailbox::local_identity(),
             cwd,
             registry,
-            cache: RwLock::new(ToolResultCache::default()),
             read_snapshots: RwLock::new(HashMap::new()),
+            seen_files: Arc::default(),
             repository_symbols,
             mcp_client: tokio::sync::Mutex::new(None),
             mcp_sync_lock: tokio::sync::Mutex::new(()),
@@ -1056,70 +960,8 @@ impl ToolExecutor {
             mailbox_identity: crate::mailbox::local_identity(),
             cwd,
             registry,
-            cache: RwLock::new(ToolResultCache::default()),
             read_snapshots: RwLock::new(HashMap::new()),
-            repository_symbols,
-            mcp_client: tokio::sync::Mutex::new(None),
-            mcp_sync_lock: tokio::sync::Mutex::new(()),
-            mcp_tool_annotations: RwLock::new(HashMap::new()),
-            mcp_last_errors: RwLock::new(HashMap::new()),
-            mcp_synced_configs: RwLock::new(HashMap::new()),
-            mcp_last_connect_attempts: RwLock::new(HashMap::new()),
-            mcp_permission_identities: RwLock::new(HashMap::new()),
-            isolated_dispatch: None,
-        }
-    }
-
-    /// Create a new tool executor with custom cache configuration
-    ///
-    /// # Arguments
-    ///
-    /// - `cwd`: Working directory for all tool operations
-    /// - `cache_config`: Configuration for the tool result cache
-    pub fn with_cache_config(cwd: impl Into<String>, cache_config: CacheConfig) -> Self {
-        Self::with_cache_config_and_credential_vault(cwd, cache_config, CredentialVault::new())
-    }
-
-    /// Create a new tool executor with custom cache configuration and a shared vault.
-    pub fn with_cache_config_and_credential_vault(
-        cwd: impl Into<String>,
-        cache_config: CacheConfig,
-        credential_vault: CredentialVault,
-    ) -> Self {
-        let cwd = cwd.into();
-        let cwd_path = std::path::Path::new(&cwd);
-
-        // Load inline tools from config files
-        let inline_tools_list = load_inline_tools(cwd_path);
-        let mut registry = ToolRegistry::new();
-        let inline_tools = register_inline_tools(&mut registry, inline_tools_list);
-        let repository_symbols = Arc::new(maestro_workspace::symbols::RepositorySymbolIndex::new(
-            &cwd,
-            maestro_workspace::symbols::SymbolIndexConfig::default(),
-        ));
-
-        Self {
-            background_task_access: crate::tools::background_tasks::BackgroundTaskAccess::Legacy,
-            code_authority: None,
-            credential_vault,
-            bash: BashTool::new(&cwd),
-            sandbox_policy: None,
-            unattended: false,
-            managed_mcp_policy: None,
-            fathom: None,
-            ambient_mutation_validators_enabled: true,
-            tool_versions: ToolVersionOverrides::default(),
-            web_fetch: WebFetchTool::new(),
-            image: ImageTool::new(),
-            inline_executor: InlineToolExecutor::new(&cwd),
-            inline_tools,
-            subagents: Arc::new(SubagentManager::new(cwd.clone())),
-            coding_task: std::sync::Mutex::new(None),
-            mailbox_identity: crate::mailbox::local_identity(),
-            cwd,
-            registry,
-            cache: RwLock::new(ToolResultCache::new(cache_config)),
-            read_snapshots: RwLock::new(HashMap::new()),
+            seen_files: Arc::default(),
             repository_symbols,
             mcp_client: tokio::sync::Mutex::new(None),
             mcp_sync_lock: tokio::sync::Mutex::new(()),
@@ -1190,7 +1032,7 @@ impl ToolExecutor {
         ))
     }
 
-    /// Run one invocation on this process's dispatch, with no policy, cache,
+    /// Run one invocation on this process's dispatch, with no policy,
     /// hook, or receipt work.
     ///
     /// This is the raw entry point behind
@@ -1501,23 +1343,6 @@ impl ToolExecutor {
     #[must_use]
     pub fn inline_tool_effective_shell(&self) -> (String, &'static str) {
         InlineToolExecutor::effective_shell()
-    }
-
-    /// Get cache statistics
-    ///
-    /// Returns statistics about cache performance including hit rate, entries, etc.
-    pub fn cache_stats(&self) -> CacheStats {
-        self.cache
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .stats()
-    }
-
-    /// Clear the tool result cache
-    pub fn clear_cache(&self) {
-        if let Ok(mut cache) = self.cache.write() {
-            cache.clear();
-        }
     }
 
     /// Replace a repeated full textual read with the delta from the last
@@ -2011,18 +1836,6 @@ impl ToolExecutor {
             .map_err(|err| err.to_string())
     }
 
-    /// Invalidate cache entries for a specific file path
-    ///
-    /// Called when files are modified to ensure stale data isn't returned.
-    fn invalidate_file_cache(&self, path: &str) {
-        if let Ok(mut cache) = self.cache.write() {
-            // Invalidate only reads that recorded this file (or a containing
-            // directory) as a dependency. Unrelated cached reads survive a
-            // write elsewhere in the workspace.
-            cache.invalidate_for_file(Path::new(path));
-        }
-    }
-
     fn invalidates_repository_symbols(&self, tool_name: &str) -> bool {
         self.get_inline_tool(tool_name).is_some()
             || matches!(
@@ -2509,14 +2322,6 @@ impl ToolExecutor {
             return ToolResult::failure(format!("Blocked by action firewall: {reason}"));
         }
 
-        // Check cache for cacheable tools
-        let cache_key = CacheKey::for_generation(tool_name, args, generation);
-        let is_cacheable = self
-            .cache
-            .read()
-            .map(|c| c.is_cacheable(tool_name))
-            .unwrap_or(false);
-
         if !self.owns_cancellation_cleanup(tool_name)
             && execution_context
                 .cancel
@@ -2538,56 +2343,13 @@ impl ToolExecutor {
             return result;
         }
 
-        if is_cacheable {
-            if let Ok(mut cache) = self.cache.write() {
-                if let Some(cached) = cache.get(&cache_key) {
-                    // Cache hit for tool execution
-                    let mut result = ToolResult {
-                        success: !cached.is_error,
-                        output: cached.output.clone(),
-                        error: if cached.is_error {
-                            Some(cached.output.clone())
-                        } else {
-                            None
-                        },
-                        details: None,
-                    };
-
-                    self.project_repeated_read(tool_name, args, &mut result);
-                    self.append_directory_skill_catalog(tool_name, args, generation, &mut result);
-
-                    // Send events for cached result
-                    if emit_tool_events {
-                        if let Some(tx) = event_tx {
-                            let _ = tx.send(FromAgent::ToolStart {
-                                call_id: call_id.to_string(),
-                            });
-                            if !result.output.is_empty() {
-                                let _ = tx.send(FromAgent::ToolOutput {
-                                    call_id: call_id.to_string(),
-                                    content: result.output.clone(),
-                                });
-                            }
-                            let _ = tx.send(FromAgent::ToolEnd {
-                                call_id: call_id.to_string(),
-                                success: !cached.is_error,
-                                result: Some(result.clone()),
-                                receipt: None,
-                            });
-                        }
-                    }
-
-                    return result;
-                }
-            }
-        }
-
         // Process-owning tools must run their kill-and-reap paths after
         // cancellation. Transactional file mutations must also finish so a
         // dropped future cannot strand a target between backup and publish.
         // Other tools can safely race their whole execution against the
         // per-call token.
         let cancellation = execution_context.cancel.clone();
+        let look = self.look_at_file(tool_name, args);
         let isolated = self.isolated_dispatch_for(tool_name);
         // An isolated executor owns its own kill path, so the outer select
         // below must not abandon the call and leave the child running.
@@ -2621,7 +2383,7 @@ impl ToolExecutor {
                 }
             }
         });
-        let (uncached_result, synthetically_cancelled) = match cancellation {
+        let raw_result = match cancellation {
             Some(token) if !owns_cancellation_cleanup => {
                 tokio::select! {
                     biased;
@@ -2638,17 +2400,17 @@ impl ToolExecutor {
                             });
                             }
                         }
-                        (result, true)
+                        result
                     }
-                    result = execution => (result, false),
+                    result = execution => result,
                 }
             }
-            _ => (execution.await, false),
+            _ => execution.await,
         };
 
-        // Execute the tool
+        self.remember_file(look, raw_result.success);
         let mut result =
-            vault_tool_result_credentials(&self.credential_vault, generation, uncached_result);
+            vault_tool_result_credentials(&self.credential_vault, generation, raw_result);
 
         // A mutating tool can leave workspace changes even when it reports a
         // failure (for example, `bash` may write before a later command exits
@@ -2657,28 +2419,7 @@ impl ToolExecutor {
             self.repository_symbols.invalidate();
         }
 
-        // Store result in cache for cacheable tools
-        if is_cacheable && !synthetically_cancelled && !result.is_cancelled() {
-            if let Ok(mut cache) = self.cache.write() {
-                let cached_result = CachedResult::new(
-                    if result.success {
-                        &result.output
-                    } else {
-                        result.error.as_deref().unwrap_or("")
-                    },
-                    !result.success,
-                );
-                let dependencies = cache_dependency_paths(&self.cwd, tool_name, args);
-                if dependencies.is_empty() {
-                    cache.put(cache_key, cached_result);
-                } else {
-                    cache.put_with_deps(cache_key, cached_result, dependencies);
-                }
-                // Stored result in cache
-            }
-        }
-
-        // Project only the cached/raw file contents. Derived catalogs are added
+        // Project only the raw file contents. Derived catalogs are added
         // afterwards so trust changes cannot leak a prior catalog through a diff.
         self.project_repeated_read(tool_name, args, &mut result);
         self.append_directory_skill_catalog(tool_name, args, generation, &mut result);
@@ -2893,11 +2634,6 @@ impl ToolExecutor {
         }
 
         let started = Instant::now();
-        let cache_key = CacheKey::for_generation(tool_name, args, generation);
-        let cache_hit =
-            self.cache.read().ok().is_some_and(|cache| {
-                cache.is_cacheable(tool_name) && cache.contains_fresh(&cache_key)
-            });
         if let Some(tx) = event_tx {
             let _ = tx.send(FromAgent::ToolStart {
                 call_id: call_id.to_string(),
@@ -2915,23 +2651,11 @@ impl ToolExecutor {
                 execution_context,
             )
             .await;
-        let used_cache = cache_hit && !result.is_cancelled();
-        let mut execution = ToolExecution::from_legacy(
-            call_id,
-            tool_name,
-            if used_cache {
-                ExecutionSource::Cache
-            } else {
-                ExecutionSource::Native
-            },
-            result,
-        )
-        .with_duration(started.elapsed().as_millis() as u64)
-        .with_managed_policy(crate::safety::managed_policy_metadata());
+        let mut execution =
+            ToolExecution::from_legacy(call_id, tool_name, ExecutionSource::Native, result)
+                .with_duration(started.elapsed().as_millis() as u64)
+                .with_managed_policy(crate::safety::managed_policy_metadata());
         execution.receipt.code_authority = code_decision.map(Box::new);
-        if used_cache {
-            execution.receipt.details = crate::agent::ToolReceiptDetails::Cached;
-        }
         if emit_terminal_event {
             emit_typed_tool_end(event_tx, call_id, &execution);
         }
@@ -2977,6 +2701,7 @@ use execution_options::ToolExecutionContext;
 pub(crate) use execution_options::ToolExecutionOptions;
 mod fathom;
 mod mcp_output;
+mod seen_files;
 mod subagent_host;
 mod tool_registry;
 mod tool_server_failures;

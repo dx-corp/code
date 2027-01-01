@@ -492,10 +492,10 @@ use self::tool_execution::{
     deferred_approved_policy_rejection, deferred_firewall_verdict, deferred_hook_block,
     deferred_policy_rejection_event, deferred_rejection_output_event,
     deferred_safety_rejection_event, deferred_tool_call_disposition, deferred_tool_call_event,
-    emit_deferred_failure, emit_deferred_policy_failure, invalidate_cache_after_serial_tool,
-    normalize_post_hook_tool_args, parse_tool_input, repeat_refusal_message,
-    rerun_deferred_pre_tool_use, run_post_execution_hooks, run_pre_tool_use_hook,
-    tool_args_for_execution, tool_is_visible_to_model, tool_requires_approval,
+    emit_deferred_failure, emit_deferred_policy_failure, normalize_post_hook_tool_args,
+    parse_tool_input, repeat_refusal_message, rerun_deferred_pre_tool_use,
+    run_post_execution_hooks, run_pre_tool_use_hook, tool_args_for_execution,
+    tool_is_visible_to_model, tool_requires_approval,
 };
 
 use self::read_only_tools::{
@@ -3523,17 +3523,6 @@ pub fn codex_native_effect_denial_for_test(
         CodexNativeFirewallDecision::Block { reason }
         | CodexNativeFirewallDecision::RequireApproval { reason } => Some(reason),
     }
-}
-
-/// Exercise the production serial-tool cache boundary from a composing-crate
-/// integration test without exposing the private lifecycle module.
-#[cfg(feature = "test-support")]
-pub fn invalidate_cache_after_serial_tool_for_test(
-    host: &NativeExecutionHostHandle,
-    tool_name: &str,
-    executed: bool,
-) {
-    invalidate_cache_after_serial_tool(host, tool_name, executed);
 }
 
 /// Exercise the production deferred firewall adapter from a composing-crate

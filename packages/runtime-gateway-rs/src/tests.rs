@@ -241,6 +241,8 @@ pub(crate) use self::platform_requests::{
 };
 #[cfg(unix)]
 mod quit_mid_turn;
+#[cfg(unix)]
+mod two_messages;
 mod web_routes;
 #[cfg(unix)]
 mod write_approval;

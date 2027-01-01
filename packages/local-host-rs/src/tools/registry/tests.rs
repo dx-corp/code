@@ -4,6 +4,7 @@ use super::*;
 mod explore;
 #[cfg(not(windows))]
 mod mcp_counter_fixture;
+mod repeated_steps;
 mod streaming_order;
 #[cfg(not(windows))]
 use mcp_counter_fixture::{failing_counter_server, read_counter};
@@ -2284,7 +2285,7 @@ fn test_normalize_git_path_strips_cwd() {
     assert_eq!(shell, "foo.txt");
 }
 
-// ========== Cache Integration Tests ==========
+// ========== Repeated calls and credentials ==========
 
 #[tokio::test]
 async fn reading_source_literals_does_not_poison_later_tool_results() {
@@ -2344,7 +2345,7 @@ async fn credential_read_events_and_result_carry_only_opaque_reference() {
 }
 
 #[tokio::test]
-async fn stale_generation_cacheable_read_cannot_repopulate_new_vault_cache() {
+async fn stale_generation_read_cannot_repopulate_the_new_vault() {
     let dir = tempfile::tempdir().unwrap();
     let file_path = dir.path().join("generation-secret.txt");
     let token = ["ghp", "123456789012345678901234567890123456"].join("_");
@@ -2382,17 +2383,19 @@ async fn stale_generation_cacheable_read_cannot_repopulate_new_vault_cache() {
     assert!(current.output.contains("+new generation content"));
     assert_eq!(vault.stats().count, 0);
 
-    let cached = executor.execute("read", &args, None, "cached-read").await;
-    assert!(cached.output.starts_with("Unchanged since previous read:"));
-    let stats = executor.cache_stats();
-    assert_eq!((stats.hits, stats.misses), (1, 2));
+    let repeated = executor.execute("read", &args, None, "repeated-read").await;
+    assert!(
+        repeated
+            .output
+            .starts_with("Unchanged since previous read:")
+    );
 }
 
 #[tokio::test]
-async fn typed_execution_receipt_marks_cache_provenance() {
+async fn a_repeated_read_runs_again_and_has_its_own_receipt() {
     let dir = tempfile::tempdir().unwrap();
-    let file_path = dir.path().join("cache_receipt.txt");
-    std::fs::write(&file_path, "cached receipt content").unwrap();
+    let file_path = dir.path().join("repeated_receipt.txt");
+    std::fs::write(&file_path, "receipt content").unwrap();
 
     let executor = ToolExecutor::new(dir.path().to_str().unwrap());
     let args = serde_json::json!({"file_path": file_path.to_str().unwrap()});
@@ -2406,17 +2409,16 @@ async fn typed_execution_receipt_marks_cache_provenance() {
         first.receipt.details,
         ToolReceiptDetails::BuiltIn(_)
     ));
-    let stats = executor.cache_stats();
-    assert_eq!((stats.hits, stats.misses), (0, 1));
 
-    let cached = executor
+    let repeated = executor
         .execute_with_receipt("read", &args, None, "call-2")
         .await;
-    assert!(matches!(cached.outcome, ToolOutcome::Succeeded { .. }));
-    assert_eq!(cached.receipt.source, ExecutionSource::Cache);
-    assert!(matches!(cached.receipt.details, ToolReceiptDetails::Cached));
-    let stats = executor.cache_stats();
-    assert_eq!((stats.hits, stats.misses), (1, 1));
+    assert!(matches!(repeated.outcome, ToolOutcome::Succeeded { .. }));
+    assert_eq!(repeated.receipt.source, ExecutionSource::Native);
+    assert!(matches!(
+        repeated.receipt.details,
+        ToolReceiptDetails::BuiltIn(_)
+    ));
 }
 
 #[tokio::test]
@@ -2766,50 +2768,6 @@ async fn typed_bash_streaming_caps_live_output() {
             .concat()
             .contains("[Showing last ")
     );
-}
-
-#[test]
-fn cache_dependencies_follow_effective_search_cwd_and_lsp_inputs() {
-    let search = cache_dependency_paths(
-        "/workspace",
-        "search",
-        &serde_json::json!({"cwd": "subdir", "paths": ["file.rs"]}),
-    );
-    assert_eq!(
-        search,
-        vec![std::path::PathBuf::from("/workspace/subdir/file.rs")]
-    );
-
-    let workspace_diagnostics = cache_dependency_paths(
-        "/workspace",
-        "vscode_get_diagnostics",
-        &serde_json::json!({}),
-    );
-    assert_eq!(
-        workspace_diagnostics,
-        vec![std::path::PathBuf::from("/workspace")]
-    );
-
-    for tool in [
-        "vscode_get_definition",
-        "jetbrains_get_definition",
-        "vscode_find_references",
-        "jetbrains_find_references",
-    ] {
-        let dependencies = cache_dependency_paths(
-            "/workspace",
-            tool,
-            &serde_json::json!({"uri": "file:///workspace/src/lib.rs"}),
-        );
-        assert_eq!(
-            dependencies,
-            vec![
-                std::path::PathBuf::from("/workspace"),
-                std::path::PathBuf::from("/workspace/src/lib.rs")
-            ],
-            "{tool} should track its query file and workspace"
-        );
-    }
 }
 
 #[test]
@@ -3208,22 +3166,7 @@ async fn background_tasks_start_denies_a_cwd_outside_every_writable_root() {
 }
 
 #[tokio::test]
-async fn typed_execution_does_not_probe_cache_for_excluded_tools() {
-    let dir = tempfile::tempdir().unwrap();
-    let executor = ToolExecutor::new(dir.path().to_str().unwrap());
-    let args = serde_json::json!({"command": "printf receipt"});
-
-    let execution = executor
-        .execute_with_receipt("bash", &args, None, "call-1")
-        .await;
-
-    assert!(matches!(execution.outcome, ToolOutcome::Succeeded { .. }));
-    let stats = executor.cache_stats();
-    assert_eq!((stats.hits, stats.misses), (0, 0));
-}
-
-#[tokio::test]
-async fn test_executor_cache_invalidation_on_write() {
+async fn a_read_after_a_write_shows_the_new_content() {
     let dir = tempfile::tempdir().unwrap();
     let file_path = dir.path().join("invalidate_test.txt");
     std::fs::write(&file_path, "original content").unwrap();
@@ -3231,12 +3174,10 @@ async fn test_executor_cache_invalidation_on_write() {
     let executor = ToolExecutor::new(dir.path().to_str().unwrap());
     let read_args = serde_json::json!({"file_path": file_path.to_str().unwrap()});
 
-    // Read file - populates cache
     let result1 = executor.execute("read", &read_args, None, "call-1").await;
     assert!(result1.success);
     assert!(result1.output.contains("original content"));
 
-    // Write to file - should invalidate cache
     let write_args = serde_json::json!({
         "file_path": file_path.to_str().unwrap(),
         "content": "new content"
@@ -3244,79 +3185,24 @@ async fn test_executor_cache_invalidation_on_write() {
     let write_result = executor.execute("write", &write_args, None, "call-2").await;
     assert!(write_result.success);
 
-    // Read again - should get new content (cache was invalidated)
     let result2 = executor.execute("read", &read_args, None, "call-3").await;
     assert!(result2.success);
     assert!(result2.output.contains("new content"));
 }
 
 #[tokio::test]
-async fn targeted_cache_invalidation_preserves_unrelated_reads() {
+async fn a_read_after_an_edit_shows_the_new_content() {
     let dir = tempfile::tempdir().unwrap();
-    let first_path = dir.path().join("first.txt");
-    let second_path = dir.path().join("second.txt");
-    std::fs::write(&first_path, "first-v1").unwrap();
-    std::fs::write(&second_path, "second-v1").unwrap();
-
-    let executor = ToolExecutor::new(dir.path().to_str().unwrap());
-    let first_args = serde_json::json!({"file_path": first_path});
-    let second_args = serde_json::json!({"file_path": second_path});
-    executor
-        .execute("read", &first_args, None, "targeted-first")
-        .await;
-    executor
-        .execute("read", &second_args, None, "targeted-second")
-        .await;
-
-    let write_args = serde_json::json!({
-        "file_path": first_args["file_path"].clone(),
-        "content": "first-v2"
-    });
-    assert!(
-        executor
-            .execute("write", &write_args, None, "targeted-write")
-            .await
-            .success
-    );
-
-    let second_cached = executor
-        .execute("read", &second_args, None, "targeted-second-hit")
-        .await;
-    assert!(second_cached.success);
-    assert!(
-        second_cached
-            .output
-            .starts_with("Unchanged since previous read:")
-    );
-    assert_eq!(executor.cache_stats().hits, 1);
-
-    let first_fresh = executor
-        .execute("read", &first_args, None, "targeted-first-fresh")
-        .await;
-    assert!(first_fresh.success);
-    assert!(
-        first_fresh.output.starts_with("Diff since previous read:")
-            && first_fresh.output.contains("first-v2"),
-        "{}",
-        first_fresh.output
-    );
-}
-
-#[tokio::test]
-async fn test_executor_cache_invalidation_on_edit() {
-    let dir = tempfile::tempdir().unwrap();
-    let file_path = dir.path().join("edit_cache_test.txt");
+    let file_path = dir.path().join("edit_test.txt");
     std::fs::write(&file_path, "hello world").unwrap();
 
     let executor = ToolExecutor::new(dir.path().to_str().unwrap());
     let read_args = serde_json::json!({"file_path": file_path.to_str().unwrap()});
 
-    // Read file - populates cache
     let result1 = executor.execute("read", &read_args, None, "call-1").await;
     assert!(result1.success);
     assert!(result1.output.contains("hello world"));
 
-    // Edit file - should invalidate cache
     let edit_args = serde_json::json!({
         "file_path": file_path.to_str().unwrap(),
         "old_string": "world",
@@ -3325,29 +3211,9 @@ async fn test_executor_cache_invalidation_on_edit() {
     let edit_result = executor.execute("edit", &edit_args, None, "call-2").await;
     assert!(edit_result.success);
 
-    // Read again - should get updated content (cache was invalidated)
     let result2 = executor.execute("read", &read_args, None, "call-3").await;
     assert!(result2.success);
     assert!(result2.output.contains("hello rust"));
-}
-
-#[tokio::test]
-async fn test_executor_cache_not_used_for_bash() {
-    let dir = tempfile::tempdir().unwrap();
-    let executor = ToolExecutor::new(dir.path().to_str().unwrap());
-
-    let args = serde_json::json!({"command": "echo hello"});
-
-    // First call
-    executor.execute("bash", &args, None, "call-1").await;
-
-    // Second call - should NOT be cached (bash is excluded)
-    executor.execute("bash", &args, None, "call-2").await;
-
-    let stats = executor.cache_stats();
-    // Bash calls should not affect cache stats (they're excluded)
-    assert_eq!(stats.hits, 0);
-    assert_eq!(stats.misses, 0);
 }
 
 #[tokio::test]
@@ -3388,37 +3254,6 @@ async fn new_executors_use_isolated_credential_vaults() {
             .resolve_all(&result.output)
             .contains(&token)
     );
-}
-
-#[test]
-fn test_executor_clear_cache() {
-    let executor = ToolExecutor::new("/tmp");
-
-    // Verify cache starts empty
-    let stats1 = executor.cache_stats();
-    assert_eq!(stats1.entries, 0);
-
-    // Clear cache (no-op when empty, but should not panic)
-    executor.clear_cache();
-
-    let stats2 = executor.cache_stats();
-    assert_eq!(stats2.entries, 0);
-}
-
-#[test]
-fn test_executor_with_custom_cache_config() {
-    use std::time::Duration;
-
-    let config = CacheConfig {
-        max_entries: 10,
-        ttl: Duration::from_secs(30),
-        enabled: true,
-        excluded_tools: vec!["bash".to_string()],
-    };
-
-    let executor = ToolExecutor::with_cache_config("/tmp", config);
-    let stats = executor.cache_stats();
-    assert_eq!(stats.max_entries, 10);
 }
 
 // ============================================================
@@ -3663,12 +3498,6 @@ async fn non_process_tool_is_cancelled_before_execution() {
         .await;
     assert!(first_real_attempt.success);
     assert!(first_real_attempt.output.contains("must not be returned"));
-    let stats = executor.cache_stats();
-    assert_eq!(
-        (stats.hits, stats.misses),
-        (0, 1),
-        "synthetic cancellation must bypass the cache entirely"
-    );
     assert!(matches!(
         execution.receipt.status,
         crate::agent::ExecutionStatus::Cancelled { .. }
@@ -3676,34 +3505,27 @@ async fn non_process_tool_is_cancelled_before_execution() {
 }
 
 #[tokio::test]
-async fn pre_cancelled_tool_does_not_return_a_warm_cached_success() {
+async fn a_cancelled_repeat_of_a_read_returns_nothing() {
     let dir = tempfile::tempdir().expect("tempdir");
-    std::fs::write(dir.path().join("cached.txt"), "cached content").expect("read fixture");
+    std::fs::write(dir.path().join("repeated.txt"), "file content").expect("read fixture");
     let executor = ToolExecutor::new(dir.path().display().to_string());
-    let args = serde_json::json!({"path":"cached.txt"});
+    let args = serde_json::json!({"path":"repeated.txt"});
 
     let warm = executor
-        .execute_with_receipt("read", &args, None, "warm-cache")
+        .execute_with_receipt("read", &args, None, "first-read")
         .await;
     assert!(!warm.is_error());
 
     let cancel = CancellationToken::new();
     cancel.cancel();
     let cancelled = executor
-        .execute_with_receipt_cancellable("read", &args, None, "cancelled-cache-hit", cancel)
+        .execute_with_receipt_cancellable("read", &args, None, "cancelled-read", cancel)
         .await;
 
     assert!(matches!(
         cancelled.receipt.status,
         ExecutionStatus::Cancelled { .. }
     ));
-    assert!(!matches!(cancelled.receipt.source, ExecutionSource::Cache));
-    let stats = executor.cache_stats();
-    assert_eq!(
-        (stats.hits, stats.misses),
-        (0, 1),
-        "pre-cancelled invocation must not consult the warm cache"
-    );
 }
 
 #[tokio::test]
@@ -4080,7 +3902,6 @@ async fn explore_runs_independent_reads_in_one_call() {
     assert!(result.success);
     assert!(result.output.contains("alpha"));
     assert!(result.output.contains("beta"));
-    assert_eq!(executor.cache_stats().misses, 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -4244,7 +4065,7 @@ async fn in_process_executor_matches_direct_dispatch() {
 }
 
 #[tokio::test]
-async fn directory_skills_follow_real_reads_and_revoked_trust_even_on_cache_hits() {
+async fn directory_skills_follow_real_reads_and_revoked_trust_on_repeated_reads() {
     let dir = isolated_tempdir();
     let _trust = trust_workspace_for_test(dir.path()).await;
     let skill = dir.path().join("ui/.maestro/skills/forms");
@@ -4290,7 +4111,7 @@ fn code_test_allow() -> crate::code_authority::CodeAuthorityDecision {
 }
 
 #[tokio::test]
-async fn code_authority_denial_prevents_effect_and_cache_return() {
+async fn code_authority_denial_prevents_effect_and_read_return() {
     use crate::code_authority::CodeToolAuthority;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("protected.txt");
@@ -4318,10 +4139,9 @@ async fn code_authority_denial_prevents_effect_and_cache_return() {
             .await
             .success
     );
-    let denied = executor.execute("read", &args, None, "read-cached").await;
+    let denied = executor.execute("read", &args, None, "read-again").await;
     assert!(!denied.success);
     assert!(!denied.output.contains("original"));
-    assert_eq!(executor.cache_stats().hits, 0);
 }
 
 #[tokio::test]
@@ -4358,7 +4178,7 @@ async fn code_authority_expiry_prevents_dispatch_and_receipts_carry_evidence() {
 }
 
 #[tokio::test]
-async fn code_authority_direct_execution_rejects_expired_decisions_before_effects_and_cache() {
+async fn code_authority_direct_execution_rejects_expired_decisions_before_effects_and_reads() {
     use crate::code_authority::CodeToolAuthority;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("protected.txt");
@@ -4374,7 +4194,7 @@ async fn code_authority_direct_execution_rejects_expired_decisions_before_effect
     let read_args = serde_json::json!({"file_path":file});
     assert!(
         executor
-            .execute("read", &read_args, None, "warm-cache")
+            .execute("read", &read_args, None, "first-read")
             .await
             .success
     );
@@ -4392,11 +4212,10 @@ async fn code_authority_direct_execution_rejects_expired_decisions_before_effect
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "original");
     let denied = executor
-        .execute("read", &read_args, None, "expired-cache")
+        .execute("read", &read_args, None, "expired-read")
         .await;
     assert!(!denied.success);
     assert!(!denied.output.contains("original"));
-    assert_eq!(executor.cache_stats().hits, 0);
 }
 
 #[tokio::test]

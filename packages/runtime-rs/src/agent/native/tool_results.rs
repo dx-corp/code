@@ -197,7 +197,6 @@ impl NativeAgentRunner {
             .tool_executor
             .with_managed_policy(execution.with_duration(started.elapsed().as_millis() as u64));
         self.set_active_tool_cancel_token(None, false);
-        invalidate_cache_after_serial_tool(&self.tool_executor, &tool_name, true);
         self.record_tool_operation_outcome(pending, &execution)
             .await;
         execution
@@ -591,10 +590,6 @@ impl NativeAgentRunner {
             .tool_executor
             .with_managed_policy(execution.with_duration(started.elapsed().as_millis() as u64));
         self.set_active_tool_cancel_token(None, false);
-        // Direct Codex/native dispatch does not pass through the main turn's
-        // serial-tool boundary. Keep the warm executor honest after a Bash,
-        // inline, MCP, or other side-effecting call from that path too.
-        invalidate_cache_after_serial_tool(&self.tool_executor, tool_name, true);
         if tool_name.eq_ignore_ascii_case("update_goal")
             && execution.receipt.source == ExecutionSource::Native
         {

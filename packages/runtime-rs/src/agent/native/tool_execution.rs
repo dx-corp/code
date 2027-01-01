@@ -508,53 +508,6 @@ pub(super) fn emit_deferred_policy_failure(
     });
 }
 
-pub(super) fn invalidate_cache_after_serial_tool(
-    tool_executor: &NativeExecutionHostHandle,
-    tool_name: &str,
-    executed: bool,
-) {
-    if executed && tool_can_change_workspace(tool_name) {
-        tool_executor.clear_cache();
-    }
-}
-
-pub(super) fn tool_can_change_workspace(tool_name: &str) -> bool {
-    !matches!(
-        tool_name.to_ascii_lowercase().as_str(),
-        "read"
-            | "read_image"
-            | "glob"
-            | "grep"
-            | "diff"
-            | "list"
-            | "find"
-            | "search"
-            | "parallel_ripgrep"
-            | "explore"
-            | "websearch"
-            | "codesearch"
-            | "status"
-            | "ask_user"
-            | "extract_document"
-            | "web_fetch"
-            | "webfetch"
-            | "screenshot"
-            | "mcp_list_resources"
-            | "mcp_list_prompts"
-            | "mcp_read_resource"
-            | "mcp_get_prompt"
-            | "get_goal"
-            | "vscode_get_diagnostics"
-            | "jetbrains_get_diagnostics"
-            | "vscode_get_definition"
-            | "jetbrains_get_definition"
-            | "vscode_find_references"
-            | "jetbrains_find_references"
-            | "vscode_read_file_range"
-            | "jetbrains_read_file_range"
-    )
-}
-
 pub(super) fn tool_is_visible_to_model(
     tool_name: &str,
     goal_tools_visible: bool,

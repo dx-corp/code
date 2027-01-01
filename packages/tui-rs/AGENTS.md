@@ -289,11 +289,6 @@ Emit events (ToolStart, ToolOutput, ToolEnd)
 Return ToolResult { success, output, error }
 ```
 
-**Tool Result Caching** (`products/maestro/packages/local-host-rs/src/tools/cache.rs`):
-- LRU cache for read-only tools (read, glob, grep)
-- Excluded: bash, write, edit (side effects)
-- Configurable TTL and max entries
-
 ### Safety Systems
 
 **Action Firewall** (`products/maestro/packages/local-host-rs/src/safety/`):
