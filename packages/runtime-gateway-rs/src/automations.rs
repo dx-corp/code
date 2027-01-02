@@ -1519,7 +1519,7 @@ async fn execute_native_turn(
 /// None of the engine's own tools: nobody is attached to ask. A run with access
 /// gets the fixed list for reading its project.
 fn run_tools(host: NativeExecutionHostHandle, reads_project: bool) -> HostTools {
-    let tools = HostTools::new(host, HostApprovalMode::Selective).only(&HashSet::new());
+    let tools = HostTools::empty(host, HostApprovalMode::Selective);
     if reads_project {
         tools.with_client_tools(project_reader::tools())
     } else {

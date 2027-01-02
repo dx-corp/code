@@ -234,18 +234,20 @@ async fn tools_for_mode(
     interaction_mode: crate::chat::InteractionMode,
     local_desktop: bool,
 ) -> HostTools {
-    let tools = if local_desktop && interaction_mode == crate::chat::InteractionMode::Implement {
+    if interaction_mode == crate::chat::InteractionMode::Discuss {
+        // Policy denies unsolicited calls because they are absent from the catalog.
+        return HostTools::empty(host, approval);
+    }
+    let tools = if local_desktop {
         HostTools::with_local_mcp(host, approval).await
     } else {
         HostTools::new(host, approval)
     };
-    if interaction_mode == crate::chat::InteractionMode::Discuss {
-        // The policy port denies even unsolicited model calls because they
-        // are absent from this catalog. No executable tool is delegated.
-        tools.only(&HashSet::new())
-    } else {
-        tools.with_client_tools(client_tools.iter().map(client_tool_spec))
-    }
+    tools.with_client_tools(client_tools.iter().map(client_tool_spec))
+}
+
+fn governed_tools(host: NativeExecutionHostHandle, approval: ApprovalMode) -> HostTools {
+    HostTools::empty(host, approval).with_client_tools([crate::governed_native::spec()])
 }
 
 /// The id of the `asked`th card about one question. The first keeps the
@@ -904,9 +906,7 @@ async fn drive<W: ChatEventWriter>(
         None
     };
     let tools = if governed.is_some() {
-        HostTools::new(kernel.host.clone(), mode)
-            .only(&HashSet::new())
-            .with_client_tools([crate::governed_native::spec()])
+        governed_tools(kernel.host.clone(), mode)
     } else {
         tools_for_mode(
             kernel.host.clone(),
@@ -1607,7 +1607,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn discuss_denies_unsolicited_commands_and_client_calls_even_in_yolo() {
+    async fn restricted_catalogs_deny_unsolicited_commands_and_client_calls_even_in_yolo() {
         use maestro_dex_host::dex_loop::{CallId, ProposedCall, Tools, Verdict, rehydrate};
         let workspace = tempfile::tempdir().unwrap();
         let config = NativeAgentConfig {
@@ -1624,6 +1624,8 @@ mod tests {
             tool: Tool::new("client_write", "write the source"),
             requires_approval: false,
         }];
+        let governed = governed_tools(host.clone(), ApprovalMode::Yolo);
+        assert_eq!(governed.catalog(), &[crate::governed_native::spec()]);
         let tools = tools_for_mode(
             host,
             ApprovalMode::Yolo,
@@ -1643,6 +1645,10 @@ mod tests {
             );
             assert!(matches!(
                 tools.policy(&context, &call).await,
+                Verdict::Deny(_)
+            ));
+            assert!(matches!(
+                governed.policy(&context, &call).await,
                 Verdict::Deny(_)
             ));
         }

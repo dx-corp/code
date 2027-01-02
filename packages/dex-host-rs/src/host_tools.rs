@@ -91,6 +91,11 @@ impl HostTools {
         Self::with_host_definitions(host, mode, Vec::new())
     }
 
+    /// Offer no native tools. The caller may still add its own client tools.
+    pub fn empty(host: NativeExecutionHostHandle, mode: ApprovalMode) -> Self {
+        Self::with_catalog(host, mode, Vec::new())
+    }
+
     /// Applies the person's permission choice. Without one, every gated step asks.
     #[must_use]
     pub fn with_permissions(mut self, permissions: Permissions) -> Self {
@@ -138,6 +143,14 @@ impl HostTools {
                 executor: ExecutorKind::InProcess,
             });
         }
+        Self::with_catalog(host, mode, catalog)
+    }
+
+    fn with_catalog(
+        host: NativeExecutionHostHandle,
+        mode: ApprovalMode,
+        catalog: Vec<ToolSpec>,
+    ) -> Self {
         Self {
             host,
             mode,
