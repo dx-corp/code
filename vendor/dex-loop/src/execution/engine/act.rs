@@ -47,7 +47,8 @@ fn description(operations: &[ActOperation], catalog: &[ToolSpec]) -> String {
          not fit returns the operation's description and input schema; preview again with \
          args that fit. Reads do not go through act: a question that only reads (a list, a \
          count, an earlier result's rows) never needs act or a computer, and the rest of a \
-         long earlier result is read by its ref.",
+         long earlier result is read by its ref. The one exception is counting or filtering an \
+         earlier result too long to read, on the computer.",
     );
     if !operations.is_empty() {
         description.push_str("\n\nOperations, with no search first:");
