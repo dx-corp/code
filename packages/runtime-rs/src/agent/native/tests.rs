@@ -9,6 +9,7 @@ use super::super::{
     BoostStatus, ModelChoice, ModelDynamicsConfig, NativeCodingCompletion, SteerSignal,
     ThinkingLevel, WorkflowStateSnapshot,
 };
+use super::deferred_tool_tests::profile_fixture_definitions;
 use super::*;
 
 #[path = "tests/request_cancellation.rs"]
@@ -1424,35 +1425,6 @@ fn provider_request_policy_routes_restore_the_active_provider_namespace() {
             "openrouter/stealth/union-alphax",
         ),
         "openrouter/stealth/union-alphax"
-    );
-}
-
-#[test]
-fn provider_request_ids_are_stable_and_change_with_identity_inputs() {
-    let messages = vec![Message {
-        role: Role::User,
-        content: MessageContent::text("same logical request"),
-    }];
-    let first = provider_request_id("primary", "model-a", &messages).expect("request id");
-    assert_eq!(
-        first,
-        provider_request_id("primary", "model-a", &messages).expect("same request id")
-    );
-    assert_ne!(
-        first,
-        provider_request_id("side_question", "model-a", &messages).expect("kind request id")
-    );
-    assert_ne!(
-        first,
-        provider_request_id("primary", "model-b", &messages).expect("model request id")
-    );
-    let changed_messages = vec![Message {
-        role: Role::User,
-        content: MessageContent::text("different logical request"),
-    }];
-    assert_ne!(
-        first,
-        provider_request_id("primary", "model-a", &changed_messages).expect("history request id")
     );
 }
 
@@ -6244,71 +6216,6 @@ fn test_tool_definition_clone() {
     assert!(cloned.requires_approval);
 }
 
-fn profile_fixture_definitions() -> HashMap<String, ToolDefinition> {
-    [
-        "bash",
-        "read",
-        "write",
-        "tool_search",
-        "explore",
-        "get_rlm_context",
-        "set_rlm_context",
-        "websearch",
-        "vscode_get_definition",
-        "get_goal",
-        "update_goal",
-    ]
-    .into_iter()
-    .map(|name| {
-        (
-            name.to_owned(),
-            ToolDefinition {
-                tool: Tool::new(name, format!("fixture {name}")).with_schema(serde_json::json!({
-                    "type": "object",
-                    "properties": {}
-                })),
-                requires_approval: false,
-            },
-        )
-    })
-    .collect()
-}
-
-#[test]
-fn fast_tool_profile_is_small_but_has_an_escape_hatch() {
-    let definitions = profile_fixture_definitions();
-    let active = super::initial_active_tool_names(
-        super::ToolProfile::Fast,
-        &definitions,
-        &HashSet::new(),
-        None,
-        super::ExternalToolSchemaPolicy::Eager,
-    );
-
-    assert!(active.contains("read"));
-    assert!(active.contains("bash"));
-    assert!(active.contains("tool_search"));
-    assert!(active.contains("explore"));
-    assert!(!active.contains("get_rlm_context"));
-    assert!(!active.contains("set_rlm_context"));
-    assert!(!active.contains("websearch"));
-    assert!(!active.contains("vscode_get_definition"));
-}
-
-#[test]
-fn all_tool_profile_preserves_every_registered_tool() {
-    let definitions = profile_fixture_definitions();
-    let active = super::initial_active_tool_names(
-        super::ToolProfile::All,
-        &definitions,
-        &HashSet::new(),
-        None,
-        super::ExternalToolSchemaPolicy::Eager,
-    );
-
-    assert_eq!(active.len(), definitions.len());
-}
-
 #[test]
 fn minimal_tool_profile_starts_with_native_file_search() {
     let mut definitions = profile_fixture_definitions();
@@ -6392,59 +6299,6 @@ fn minimal_tool_discovery_retains_fast_authority_restrictions() {
         ),
         HashSet::from([String::from("read")])
     );
-}
-
-#[test]
-fn fast_tool_search_blocks_rlm_unless_explicitly_allowed() {
-    assert!(!super::tool_search_profile_allows(
-        super::ToolProfile::Fast,
-        "set_rlm_context",
-        &HashSet::new()
-    ));
-    assert!(super::tool_search_profile_allows(
-        super::ToolProfile::Fast,
-        "set_rlm_context",
-        &HashSet::from([String::from("set_rlm_context")])
-    ));
-    assert!(super::tool_search_profile_allows(
-        super::ToolProfile::All,
-        "set_rlm_context",
-        &HashSet::new()
-    ));
-}
-
-#[test]
-fn all_tool_profile_cannot_widen_a_governed_registry() {
-    let allowed = HashSet::from([String::from("read")]);
-    let definitions = profile_fixture_definitions()
-        .into_iter()
-        .filter(|(name, _)| allowed.contains(name))
-        .collect::<HashMap<_, _>>();
-    let active = super::initial_active_tool_names(
-        super::ToolProfile::All,
-        &definitions,
-        &HashSet::new(),
-        Some(&allowed),
-        super::ExternalToolSchemaPolicy::Eager,
-    );
-
-    assert_eq!(active, HashSet::from([String::from("read")]));
-}
-
-#[test]
-fn explicit_allowed_tools_override_fast_profile() {
-    let definitions = profile_fixture_definitions();
-    let allowed = HashSet::from([String::from("websearch"), String::from("set_rlm_context")]);
-    let active = super::initial_active_tool_names(
-        super::ToolProfile::Fast,
-        &definitions,
-        &HashSet::new(),
-        Some(&allowed),
-        super::ExternalToolSchemaPolicy::Eager,
-    );
-
-    assert!(active.contains("websearch"));
-    assert!(active.contains("set_rlm_context"));
 }
 
 #[test]
