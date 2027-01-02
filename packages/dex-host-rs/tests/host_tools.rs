@@ -482,6 +482,29 @@ async fn a_large_new_file_can_be_approved() {
 }
 
 #[tokio::test]
+async fn nobody_is_asked_about_replacing_a_file_the_agent_has_not_read() {
+    let workspace = TempDir::new().expect("workspace");
+    let path = workspace.path().join("notes.txt");
+    std::fs::write(&path, "mine").expect("seed");
+    let write = || call("write", json!({"path": path, "content": "theirs"}));
+    let tools = host_tools(workspace.path(), ApprovalMode::Selective);
+    let calls = vec![write(), answer("done")];
+    let turn = Turn::start(tools, TurnMode::Interactive, calls).await;
+    assert_eq!(turn.run().await, Exit::Done);
+    assert!(turn.events().await.iter().any(|event| matches!(
+        event,
+        Event::ToolFinished { outcome: Outcome::Failed, output: dex_loop::Output::Text(text), .. }
+            if text.contains("Read the whole file first")
+    )));
+
+    let tools = host_tools(workspace.path(), ApprovalMode::Selective);
+    let calls = vec![call("read", json!({"path": path})), write(), answer("done")];
+    let turn = Turn::start(tools, TurnMode::Interactive, calls).await;
+    assert!(matches!(turn.run().await, Exit::Asked(_)));
+    assert_eq!(std::fs::read_to_string(&path).expect("file"), "mine");
+}
+
+#[tokio::test]
 async fn an_approved_read_returns_the_file() {
     let workspace = TempDir::new().expect("workspace");
     let path = workspace.path().join(".env");

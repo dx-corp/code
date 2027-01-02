@@ -372,6 +372,18 @@ pub trait NativeExecutionHost: Send + Sync {
     fn is_explicit_inline_read_only_tool(&self, name: &str) -> bool;
     fn credential_generation(&self) -> u64;
     fn file_read_verdict(&self, path: &str) -> NativeFirewallVerdict;
+    /// Names the model reply whose steps are judged and run next. What those
+    /// steps read, the model has seen only once another reply begins.
+    fn begin_reply(&self, _reply: &str) {}
+    /// Why a proposed write must wait until the agent has read the file it
+    /// would replace. Ask before a person is asked about that write.
+    fn unread_before_write<'a>(
+        &'a self,
+        _name: &'a str,
+        _args: &'a Value,
+    ) -> NativeHostFuture<'a, Option<String>> {
+        Box::pin(async { None })
+    }
     fn video_mime(&self, path: &Path) -> Option<(String, u64)>;
     fn extract_video_frames<'a>(
         &'a self,
@@ -754,6 +766,14 @@ impl NativeExecutionHostHandle {
     #[must_use]
     pub fn credential_generation(&self) -> u64 {
         self.0.credential_generation()
+    }
+
+    pub fn begin_reply(&self, reply: &str) {
+        self.0.begin_reply(reply);
+    }
+
+    pub async fn unread_before_write(&self, name: &str, args: &Value) -> Option<String> {
+        self.0.unread_before_write(name, args).await
     }
 
     #[must_use]

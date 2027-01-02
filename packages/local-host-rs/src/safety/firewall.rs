@@ -503,6 +503,14 @@ impl ActionFirewall {
     /// Check a tool call with additional workflow context
     pub fn check_tool_with_context(&self, context: FirewallContext<'_>) -> FirewallVerdict {
         let verdict = self.check_step(&context);
+        if !matches!(verdict, FirewallVerdict::Block { .. }) {
+            let workspace = &self.config.workspace;
+            if let Some(reason) =
+                private_files::asks_to_replace(workspace, context.tool_name, context.args)
+            {
+                return FirewallVerdict::RequireApproval { reason };
+            }
+        }
         // A single named file is already judged by `check_file_read`, and the
         // steps of an `explore` each come through here.
         let reads = match context.tool_name {

@@ -9,9 +9,10 @@ use super::*;
 
 const PROPOSED: &str = "from the agent\n";
 
-/// A model that proposes `calls`, each a tool and its input, and, once
-/// answered, says "done".
-pub(super) async fn model(listener: TcpListener, calls: Vec<(&'static str, Value)>) {
+/// A model that gives `replies` in turn, each some tools and their input, and
+/// then says "done".
+pub(super) async fn model(listener: TcpListener, replies: Vec<Vec<(&'static str, Value)>>) {
+    let mut replies = replies.into_iter();
     loop {
         let (mut stream, _) = listener.accept().await.unwrap();
         let mut request = Vec::new();
@@ -32,9 +33,16 @@ pub(super) async fn model(listener: TcpListener, calls: Vec<(&'static str, Value
                 break body.to_owned();
             }
         };
-        let (delta, finish) = if body.contains("\"role\":\"tool\"") {
-            (serde_json::json!({"content": "done"}), "stop")
-        } else {
+        assert!(
+            !body.contains("old-secret"),
+            "an old secret reached the model"
+        );
+        // A long conversation is summed up in between, in a request without tools.
+        let reply = body
+            .contains("\"tools\":")
+            .then(|| replies.next())
+            .flatten();
+        let (delta, finish) = if let Some(calls) = reply {
             let calls: Vec<_> = calls
                 .iter()
                 .enumerate()
@@ -47,6 +55,8 @@ pub(super) async fn model(listener: TcpListener, calls: Vec<(&'static str, Value
                 serde_json::json!({"content": "I will start now.", "tool_calls": calls}),
                 "tool_calls",
             )
+        } else {
+            (serde_json::json!({"content": "done"}), "stop")
         };
         let chunk = |delta: Value, finish: Value| {
             let choice = serde_json::json!({"index": 0, "delta": delta, "finish_reason": finish});
@@ -161,10 +171,15 @@ async fn case(
     env::set_var("MAESTRO_HOME", root.path().join("home"));
     let server = tokio::spawn(model(
         listener,
-        vec![(
-            "write",
-            serde_json::json!({"path": file, "content": PROPOSED}),
-        )],
+        before
+            .filter(|_| name != "secret")
+            .map(|_| vec![("read", serde_json::json!({"path": file}))])
+            .into_iter()
+            .chain([vec![(
+                "write",
+                serde_json::json!({"path": file, "content": PROPOSED}),
+            )]])
+            .collect(),
     ));
     let session = test_session_record("session-1");
     let created = session.created_at.clone();
@@ -243,8 +258,8 @@ async fn an_approved_write_never_replaces_a_file_changed_since_the_card_was_show
     case(
         "secret",
         ".env",
-        Some(b"KEY=1\n"),
-        |target| std::fs::write(target, "KEY=2\n").unwrap(),
+        Some(b"KEY=old-secret-1\n"),
+        |target| std::fs::write(target, "KEY=old-secret-2\n").unwrap(),
         false,
     )
     .await;

@@ -139,7 +139,7 @@ use crate::safety::{
     ActionFirewall, FirewallVerdict, expand_tilde, is_tilde_path, run_validators_with_diagnostics,
 };
 
-const MAX_READ_SIZE_BYTES: u64 = 10 * 1024 * 1024;
+pub(crate) const MAX_READ_SIZE_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_GREP_LINES: usize = 100;
 const MAX_LIST_LINES: usize = 200;
 const MAX_DIFF_LINES: usize = 400;
@@ -220,7 +220,7 @@ fn build_glob_pattern(base_path: &str, pattern: &str) -> String {
         .to_string()
 }
 
-pub(super) fn resolve_tool_path(cwd: &str, input: &str) -> Result<String, String> {
+pub(crate) fn resolve_tool_path(cwd: &str, input: &str) -> Result<String, String> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return Err("Missing file_path argument".to_string());

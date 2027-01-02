@@ -340,6 +340,9 @@ impl Tools for HostTools {
         if spec.executor == ExecutorKind::Client {
             return Verdict::Allow;
         }
+        if let Some(turn) = ctx.turn() {
+            self.host.begin_reply(&format!("{turn:?} {}", ctx.step()));
+        }
         let name = call.tool.as_str();
         let decision = ctx.call_decision(call);
         let shown = self.known_step(call).is_some();
@@ -363,6 +366,13 @@ impl Tools for HostTools {
         let firewall = self.firewall(name, args);
         if let NativeFirewallVerdict::Block { reason } = &firewall {
             return Verdict::Deny(reason.clone());
+        }
+        // The agent reads the file first, so nobody is asked about a write that
+        // cannot run. An approved write is held to the version that was shown.
+        if decision.is_none() {
+            if let Some(reason) = self.host.unread_before_write(name, args).await {
+                return Verdict::Deny(reason);
+            }
         }
         let required = loop_policy::approval_required(
             self.mode,

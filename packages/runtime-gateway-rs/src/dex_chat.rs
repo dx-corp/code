@@ -1046,7 +1046,15 @@ async fn drive<W: ChatEventWriter>(
                 args,
             }) => {
                 let approved = match session_mode.as_str() {
-                    "auto" => true,
+                    "auto" => {
+                        if binding.tool.as_str() == "write" {
+                            let cwd = state.config.cwd.to_string_lossy();
+                            if let Some(found) = file_version(&cwd, &args).await {
+                                run.hold_to(&binding, found);
+                            }
+                        }
+                        true
+                    }
                     "fail" => {
                         sink.send(approval_blocked_tool_event(
                             question.as_str(),

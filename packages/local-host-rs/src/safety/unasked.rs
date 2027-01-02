@@ -12,7 +12,7 @@ use std::time::Duration;
 use maestro_runtime::agent::native_host::Permissions;
 use serde_json::Value;
 
-use super::private_files::{Reads, is_private_name, reads};
+use super::private_files::{Reads, asks_to_replace, is_private_name, reads};
 use super::{ActionFirewall, CommandRisk, FirewallContext, analyze_bash_command};
 
 /// Names that can run code or change settings, wherever they are in a project.
@@ -54,6 +54,10 @@ pub async fn runs_unasked(
     args: &Value,
 ) -> bool {
     let tool = tool.to_ascii_lowercase();
+    // The agent has not read what it would replace, so the person decides.
+    if asks_to_replace(workspace, &tool, args).is_some() {
+        return false;
+    }
     match permissions {
         Permissions::Supervised => false,
         Permissions::Edits => {

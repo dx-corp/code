@@ -460,6 +460,18 @@ impl NativeExecutionHost for LocalNativeExecutionHost {
         Self::firewall_result(ActionFirewall::new(self.executor.cwd()).check_file_read(path))
     }
 
+    fn begin_reply(&self, reply: &str) {
+        self.executor.begin_reply(reply);
+    }
+
+    fn unread_before_write<'a>(
+        &'a self,
+        name: &'a str,
+        args: &'a Value,
+    ) -> NativeHostFuture<'a, Option<String>> {
+        Box::pin(async move { self.executor.unread_before_call(name, args) })
+    }
+
     fn video_mime(&self, path: &Path) -> Option<(String, u64)> {
         crate::video::detect_video_mime(path)
             .map(|mime| (mime.to_owned(), crate::video::MAX_VIDEO_BYTES))

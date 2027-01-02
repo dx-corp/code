@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use wait_timeout::ChildExt;
 
+use crate::tools::MAX_READ_SIZE_BYTES;
+
 use super::bash_analyzer::{ParsedCommand, analyze_bash_command, tokenize};
 
 mod copies;
@@ -237,6 +239,58 @@ impl Reads {
             }
         }
     }
+}
+
+/// The private file a `write` would replace as a whole.
+pub(crate) fn replaced(workspace: &Path, tool: &str, args: &Value) -> Option<PathBuf> {
+    if !tool.eq_ignore_ascii_case("write") {
+        return None;
+    }
+    private_file(workspace, &written(workspace, args)?)
+}
+
+/// The file a `write` with `args` is for, as the write itself finds it.
+fn written(workspace: &Path, args: &Value) -> Option<PathBuf> {
+    let path = args.get("file_path").or_else(|| args.get("path"))?;
+    crate::tools::resolve_tool_path(&workspace.to_string_lossy(), path.as_str()?)
+        .ok()
+        .map(PathBuf::from)
+}
+
+/// Why a person is asked before a `write` replaces a whole file, in every
+/// permission setting: the agent was not, or cannot be, shown what is in it.
+pub(crate) fn asks_to_replace(workspace: &Path, tool: &str, args: &Value) -> Option<String> {
+    if let Some(file) = replaced(workspace, tool, args) {
+        return Some(format!(
+            "Replaces the whole of a private file: {}",
+            file.display()
+        ));
+    }
+    let file = written(workspace, args).filter(|_| tool.eq_ignore_ascii_case("write"))?;
+    cannot_be_shown(&file).then(|| {
+        format!(
+            "Replaces the whole of a file the agent cannot read as text: {}",
+            file.display()
+        )
+    })
+}
+
+/// True for an image, a PDF or another file whose text is not all there is.
+/// One too large to read, or that this account may not open, is not replaced.
+pub(crate) fn cannot_be_shown(path: &Path) -> bool {
+    let is_pdf = path
+        .extension()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("pdf"));
+    let fits = std::fs::metadata(path)
+        .is_ok_and(|file| file.is_file() && file.len() <= MAX_READ_SIZE_BYTES);
+    fits && std::fs::File::open(path).is_ok() && (is_pdf || !is_text(path))
+}
+
+/// Whether the `read` tool can show this file as text.
+pub(crate) fn is_text(path: &Path) -> bool {
+    std::fs::read(path).is_ok_and(|bytes| {
+        !bytes.iter().take(2048).any(|byte| *byte == 0) && std::str::from_utf8(&bytes).is_ok()
+    })
 }
 
 fn one(workspace: &Path, path: Option<&str>) -> Reads {

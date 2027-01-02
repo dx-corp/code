@@ -46,22 +46,24 @@ impl ToolExecutor {
         let target = std::path::Path::new(&path);
         let found = crate::sandbox::FileVersion::of(target);
         // The person answered for the file as it was shown to them.
-        if approved_file.is_some_and(|shown| shown != found || !shown.is_known()) {
-            return self.changed_file_result(&path, start_time);
-        }
-        if let Some(why) = self.changed_since_read(&path, &found) {
+        let unread = match approved_file {
+            Some(shown) if shown == found && shown.is_known() => None,
+            Some(_) => return self.changed_file_result(&path, start_time),
+            None => self.unread_before_write(&path, &found),
+        };
+        if let Some(why) = unread {
             let details = WriteDetails::new(path.clone())
                 .with_duration(start_time.elapsed().as_millis() as u64);
             return ToolResult::failure(why).with_details(details.to_json());
         }
 
+        // The old text of a private file is not repeated anywhere.
+        let private = crate::safety::private_files::replaced(self.cwd.as_ref(), "write", args);
         let file_existed = target.exists();
-        let mut previous_content: Option<String> = None;
-        if file_existed {
-            if let Ok(text) = tokio::fs::read_to_string(&path).await {
-                previous_content = Some(text);
-            }
-        }
+        let previous = tokio::fs::read(&path).await.ok();
+        let previous_content = previous
+            .as_deref()
+            .and_then(|bytes| std::str::from_utf8(bytes).ok());
 
         if !begin_mutation_commit(cancel).await {
             return cancelled_tool_result("write cancelled");
@@ -70,8 +72,8 @@ impl ToolExecutor {
         // Nothing is made in the project before the write itself: the folder
         // could be swapped for a link in between.
         let mut backup_path: Option<String> = None;
-        if let Some(previous) = previous_content.as_ref().filter(|_| backup) {
-            match file_backups::keep(target, previous.as_bytes()) {
+        if let Some(previous) = previous.as_ref().filter(|_| backup) {
+            match file_backups::keep(target, previous) {
                 Ok(copy) => backup_path = Some(copy.to_string_lossy().into_owned()),
                 Err(error) => report_diagnostic_nonblocking(format!(
                     "[write] no backup of {path} was kept: {error}"
@@ -106,8 +108,8 @@ impl ToolExecutor {
         }
         let written = crate::sandbox::FileVersion::of(target);
 
-        let diff = if preview_diff {
-            previous_content.as_ref().map(|old| {
+        let diff = if preview_diff && private.is_none() {
+            previous_content.map(|old| {
                 let diff = similar::TextDiff::from_lines(old, &content);
                 diff.unified_diff().to_string()
             })
@@ -141,12 +143,12 @@ impl ToolExecutor {
             {
                 Ok(results) => Some(results),
                 Err(err) => {
-                    if let Some(prev) = &previous_content {
+                    if let Some(prev) = &previous {
                         if let Err(error) = crate::sandbox::commit_native_write_over(
                             self.sandbox_policy.as_ref(),
                             std::path::Path::new(&self.cwd),
                             target,
-                            prev.as_bytes(),
+                            prev,
                             &written,
                         ) {
                             report_diagnostic_nonblocking(format!(

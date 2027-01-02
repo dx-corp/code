@@ -37,7 +37,7 @@ async fn quit_when(
     let address = listener.local_addr().unwrap();
     env::set_var("OLLAMA_BASE_URL", format!("http://{address}/v1"));
     env::set_var("MAESTRO_HOME", root.path().join("home"));
-    let model = tokio::spawn(model(listener, calls));
+    let model = tokio::spawn(model(listener, vec![calls]));
     let session = test_session_record("session-1");
     let created = session.created_at.clone();
     let mut state = test_app_state_with_sessions(HashMap::from([(session.id.clone(), session)]));
