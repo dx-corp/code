@@ -212,6 +212,9 @@ pub struct Reflection {
     /// The reply's statements, verbatim, that nothing read confirms, for
     /// [`FinalCheck::salvage_reflected`] to keep and mark.
     pub unsure: Vec<String>,
+    /// Statements `facts` names that delivery itself marks or corrects, so
+    /// the salvage leaves them alone. The rewrite may still change them.
+    pub flagged: Vec<String>,
     /// A substantive disagreement can use the remaining repair allowance
     /// if the check cannot keep any of the reply.
     pub retry_if_unsalvageable: bool,
@@ -236,6 +239,36 @@ impl Reflection {
             .collect::<Vec<_>>()
             .join(" ")
     }
+}
+
+/// The draft a rewrite starts from, with every statement the check named.
+fn rejected(reply: &str, reflection: &Reflection) -> crate::RejectedDraft {
+    crate::RejectedDraft {
+        text: reply.to_owned(),
+        disputed: [
+            &reflection.disputed,
+            &reflection.unsure,
+            &reflection.flagged,
+        ]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect(),
+    }
+}
+
+fn breaks_writing_rules(ctx: &Context, text: &str) -> bool {
+    ctx.voice()
+        .and_then(|voice| voice.policy.as_ref())
+        .is_some_and(|policy| {
+            !evaluate_content_policy(
+                policy,
+                &AuthoredContent::from_text(text),
+                ContentPolicyScope::Response,
+            )
+            .violations
+            .is_empty()
+        })
 }
 
 /// Prefer verified text to another rewrite after the primary has tried once.
@@ -344,6 +377,19 @@ where
             }
         }
         let deferred = check.defers_publication();
+        // Held text was never shown, so it may still change before its check.
+        // The rewrite passed the writing rules; the two together must as well.
+        if deferred
+            && let Some(kept) = ctx.keep_undisputed(reply)
+            && !breaks_writing_rules(ctx, &kept)
+        {
+            tracing::info!(
+                event = "dex_turn_rewrite_restored",
+                step,
+                "a rewrite dropped lines nobody disputed"
+            );
+            *reply = kept;
+        }
         let unsupported = || Event::Error {
             class: Some(crate::ErrorClass::Rejected),
             code: ErrorCode::AnswerUnsupported,
@@ -420,7 +466,11 @@ where
                 .exhausted(step, usage, started.elapsed())
                 .is_none();
         if !try_salvage && can_repair {
-            return Ok(Some(Event::ContentPolicyRepairRequested { step, feedback }));
+            return Ok(Some(Event::ContentPolicyRepairRequested {
+                step,
+                feedback,
+                draft: Some(rejected(reply, &reflection)),
+            }));
         }
         if !deferred {
             return Ok(None);
@@ -460,7 +510,11 @@ where
                 violation.rule_id, violation.field_path, violation.code, violation.message
             );
             return Ok(Some(if can_repair {
-                Event::ContentPolicyRepairRequested { step, feedback }
+                Event::ContentPolicyRepairRequested {
+                    step,
+                    feedback,
+                    draft: None,
+                }
             } else {
                 unsupported()
             }));
@@ -472,7 +526,11 @@ where
                 None
             }
             None if can_repair && reflection.retry_if_unsalvageable => {
-                Some(Event::ContentPolicyRepairRequested { step, feedback })
+                Some(Event::ContentPolicyRepairRequested {
+                    step,
+                    feedback,
+                    draft: Some(rejected(reply, &reflection)),
+                })
             }
             None => Some(unsupported()),
         })
