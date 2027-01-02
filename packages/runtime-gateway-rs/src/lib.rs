@@ -1561,12 +1561,26 @@ async fn handle_local_endpoint(
             if let Err(response) = authorize(&head, &state.config) {
                 return response;
             }
+            if head
+                .query
+                .get("action")
+                .is_some_and(|action| action == "commands")
+            {
+                return background::commands_response(state);
+            }
             let settings = state.background_settings.lock().await.clone();
             json_response(200, &background_response(&head, &settings))
         }
         ("POST", "/api/background") => {
             if let Err(response) = authorize(&head, &state.config) {
                 return response;
+            }
+            if head
+                .query
+                .get("action")
+                .is_some_and(|action| action == "stop")
+            {
+                return background::stop_command_response(stream, initial, &head, state).await;
             }
             update_background_response(stream, initial, &head, state).await
         }

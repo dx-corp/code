@@ -122,21 +122,85 @@ async fn quitting_ends_what_runs_and_starts_nothing_more() {
     restore_env(snapshot);
 }
 
-/// The app also stops an engine nobody used for a while.
+/// Waits until no turn is open.
+async fn answered(state: &AppState) {
+    while state.lifecycle().active() != 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+async fn background(state: &AppState, method: &str, action: &str, body: Value) -> Value {
+    let path = format!("/api/background?action={action}");
+    let (status, answer) = request(state, method, &path, &body).await;
+    assert_eq!(status, 200, "{answer}");
+    answer
+}
+
+/// The app keeps an engine with a background command, so a stop is a quit.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_background_command_outlives_an_engine_with_no_turn_open() {
+async fn quitting_also_ends_a_background_command_on_its_own() {
     let _guard = ENV_LOCK.lock().await;
     let snapshot = snapshot_env(&["OLLAMA_BASE_URL", "MAESTRO_HOME"]);
+    // Ends tidily when asked, and a second one that will not.
+    let tidy = "trap 'echo bye > tidy.txt; exit' TERM; echo > up1.txt; while :; do sleep 0.1; done";
+    let stubborn = format!("trap '' TERM; {}", ticking("server.txt"));
+    let start = |command: &str| {
+        let args = serde_json::json!({"command": command, "run_in_background": true});
+        ("bash", args)
+    };
     let ready = async |state: &AppState, project: &Path| {
         appears(&project.join("server.txt")).await;
-        while state.native_turns.working() {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
+        appears(&project.join("up1.txt")).await;
+        answered(state).await;
     };
     let after = async |_: &AppState, project: &Path| {
-        assert!(grows(&project.join("server.txt")).await);
-        maestro_local_host::tools::cleanup_background_processes();
+        assert!(project.join("tidy.txt").exists(), "it was not asked first");
+        assert!(!grows(&project.join("server.txt")).await);
     };
-    quit_when(vec![server()], ready, after).await;
+    quit_when(vec![start(tidy), start(&stubborn)], ready, after).await;
+    restore_env(snapshot);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_sees_and_stops_one_background_command() {
+    let _guard = ENV_LOCK.lock().await;
+    let snapshot = snapshot_env(&["OLLAMA_BASE_URL", "MAESTRO_HOME"]);
+    let secret = format!("API_TOKEN=made-up-0123456789abcdef; {}", ticking("one.txt"));
+    let calls = vec![
+        (
+            "bash",
+            serde_json::json!({"command": secret, "run_in_background": true}),
+        ),
+        (
+            "background_tasks",
+            serde_json::json!({"action": "start", "command": ticking("two.txt"), "shell": true}),
+        ),
+    ];
+    let ready = async |state: &AppState, project: &Path| {
+        appears(&project.join("one.txt")).await;
+        appears(&project.join("two.txt")).await;
+        answered(state).await;
+        let list = async || {
+            let answer = background(state, "GET", "commands", Value::Null).await;
+            answer["commands"].as_array().unwrap().clone()
+        };
+        let shown = list().await;
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        let text = shown[0]["command"].as_str().unwrap();
+        assert!(text.contains("one.txt") && !text.contains("0123456789abcdef"));
+        for (at, file, other) in [(1, "two.txt", Some("one.txt")), (0, "one.txt", None)] {
+            let id = serde_json::json!({"id": shown[at]["id"]});
+            let stopped = background(state, "POST", "stop", id.clone()).await;
+            assert_eq!(stopped["stopped"], true);
+            assert!(!grows(&project.join(file)).await, "{file} kept growing");
+            if let Some(other) = other {
+                assert!(grows(&project.join(other)).await, "{other} was ended too");
+            }
+            let again = background(state, "POST", "stop", id).await;
+            assert_eq!(again["stopped"], false);
+        }
+        assert!(list().await.is_empty());
+    };
+    quit_when(calls, ready, async |_: &AppState, _: &Path| {}).await;
     restore_env(snapshot);
 }

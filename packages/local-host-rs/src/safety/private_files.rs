@@ -32,6 +32,8 @@ const PRIVATE_PLACES: &[&str] = &[
     ".pypirc",
     ".netrc",
     ".pgpass",
+    // The old copies of files the agent replaced, private ones among them.
+    "file-backups/",
     // Keychains
     "library/keychains",
     ".keychain",

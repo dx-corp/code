@@ -24,9 +24,11 @@
 //! The registry uses `RwLock` for thread-safe access across the async runtime.
 //! It's safe to register and unregister from multiple tasks concurrently.
 
-use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
-use super::process_utils::kill_process_tree;
+use super::process_utils::{ask_process_tree, groups_running, kill_groups, kill_process_tree};
 
 /// Global registry of tracked background process IDs
 static PROCESS_REGISTRY: std::sync::LazyLock<RwLock<ProcessRegistry>> =
@@ -116,6 +118,106 @@ pub fn register(pid: u32) {
     if let Ok(mut registry) = PROCESS_REGISTRY.write() {
         registry.register(pid);
         eprintln!("[process_registry] Registered background process: {pid}");
+    }
+}
+
+/// A background command that is still running, as a person may see it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningCommand {
+    pub id: String,
+    /// On one line, with secrets masked.
+    pub command: String,
+    pub started_at: String,
+}
+
+/// What each registered process runs. An entry counts only while its process
+/// is registered.
+static COMMANDS: RwLock<Vec<(u32, RunningCommand)>> = RwLock::new(Vec::new());
+static NEXT_COMMAND: AtomicU64 = AtomicU64::new(1);
+
+/// How long a command has to end by itself once it is asked to.
+pub const STOP_TIME: Duration = Duration::from_secs(2);
+
+/// Register a process together with the command it runs.
+pub fn register_command(pid: u32, command: &str) {
+    let running = RunningCommand {
+        id: NEXT_COMMAND.fetch_add(1, Ordering::Relaxed).to_string(),
+        command: shown(command),
+        started_at: chrono::Utc::now().to_rfc3339(),
+    };
+    let tracked = tracked_pids();
+    let mut commands = COMMANDS.write().unwrap_or_else(PoisonError::into_inner);
+    // Also drops an ended one that had the same process number.
+    commands.retain(|(other, _)| *other != pid && tracked.contains(other));
+    commands.push((pid, running));
+    drop(commands);
+    register(pid);
+}
+
+fn shown(command: &str) -> String {
+    let masked = crate::agent::credential_store::redact_tool_arguments_preserving_references(
+        "bash",
+        &serde_json::json!({ "command": command }),
+    );
+    let text = masked["command"].as_str().unwrap_or("A command");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The background commands that are still running, oldest first.
+pub fn running_commands() -> Vec<RunningCommand> {
+    let tracked = tracked_pids();
+    COMMANDS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|(pid, _)| tracked.contains(pid))
+        .map(|(_, command)| command.clone())
+        .collect()
+}
+
+/// Stops one background command. Returns whether it was running.
+pub fn stop_command(id: &str) -> bool {
+    let pid = COMMANDS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(_, command)| command.id == id)
+        .map(|(pid, _)| *pid)
+        .filter(|pid| tracked_pids().contains(pid));
+    stop_processes(pid.as_slice(), STOP_TIME);
+    pid.is_some()
+}
+
+/// Stops every background command.
+pub fn stop_all_commands() {
+    stop_processes(&tracked_pids(), STOP_TIME);
+}
+
+/// Asks the processes to end, with everything they started, and ends what is
+/// left after `time`.
+fn stop_processes(pids: &[u32], time: Duration) {
+    let asked: Vec<(u32, Vec<u32>)> = pids
+        .iter()
+        .map(|pid| {
+            super::background_tasks::mark_stopped(*pid);
+            (*pid, ask_process_tree(*pid))
+        })
+        .collect();
+    let until = Instant::now() + time;
+    let running = || {
+        asked
+            .iter()
+            .any(|(pid, groups)| groups_running(groups, *pid))
+    };
+    while running() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for (pid, groups) in &asked {
+        if groups_running(groups, *pid) {
+            kill_groups(groups);
+        }
+        unregister(*pid);
     }
 }
 

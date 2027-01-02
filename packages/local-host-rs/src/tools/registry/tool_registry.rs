@@ -184,7 +184,7 @@ impl ToolRegistry {
                         },
                         "backup": {
                             "type": "boolean",
-                            "description": "Keep a copy of the replaced file in the app's private folder (default: true)"
+                            "description": "Keep a copy of the replaced file in the app's private folder (default: true). Always kept for a private file, a PDF or a file that is not text"
                         }
                     },
                     "required": ["path"]
