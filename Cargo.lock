@@ -117,6 +117,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tokio-test",
+ "toml 0.8.23",
  "tracing",
  "tracing-subscriber",
  "uuid",
@@ -3668,6 +3669,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "toml 0.8.23",
  "tracing",
  "uuid",
  "wait-timeout",
@@ -4070,6 +4072,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+ "toml 0.8.23",
  "uuid",
 ]
 
@@ -4211,6 +4214,7 @@ dependencies = [
  "thiserror 2.0.20",
  "tokio",
  "tokio-stream",
+ "toml 0.8.23",
  "tracing",
  "uncurses",
  "url",

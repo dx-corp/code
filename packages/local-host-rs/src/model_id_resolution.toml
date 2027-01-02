@@ -1,0 +1,70 @@
+# The ids a model lookup tries, in order, for each way of writing a model id.
+# The Rust and TypeScript lookups are both held to this list. Write cases with
+# made-up names: a real model can leave the catalog in any daily refresh.
+
+[[cases]]
+id = ""
+tries = []
+
+[[cases]]
+id = " "
+tries = []
+
+[[cases]]
+id = "/"
+tries = ["/"]
+
+[[cases]]
+id = "maker/"
+tries = ["maker/"]
+
+[[cases]]
+id = "  maker/model  "
+tries = ["maker/model", "model"]
+
+[[cases]]
+id = "host/maker/model"
+tries = ["host/maker/model", "maker/model", "model"]
+
+[[cases]]
+id = "maker//model"
+tries = ["maker//model", "/model", "model"]
+
+# A variant can have its own price and window, so its suffix stays.
+[[cases]]
+id = "maker/model-4:free"
+tries = ["maker/model-4:free", "model-4:free"]
+
+# Only Claude ids are also tried with dashes for dots.
+[[cases]]
+id = "maker/model-4.1"
+tries = ["maker/model-4.1", "model-4.1"]
+
+[[cases]]
+id = "claude-made-up-1.5"
+tries = ["claude-made-up-1.5", "claude-made-up-1-5"]
+
+[[cases]]
+id = "maker/claude-made-up-1.5:free"
+tries = ["maker/claude-made-up-1.5:free", "claude-made-up-1.5:free", "maker/claude-made-up-1-5:free", "claude-made-up-1-5:free"]
+
+[[cases]]
+id = "host/maker/claude-made-up-1.5"
+tries = ["host/maker/claude-made-up-1.5", "maker/claude-made-up-1.5", "claude-made-up-1.5", "host/maker/claude-made-up-1-5", "maker/claude-made-up-1-5", "claude-made-up-1-5"]
+
+[[cases]]
+id = "claude-"
+tries = ["claude-"]
+
+[[cases]]
+id = "claude-."
+tries = ["claude-.", "claude--"]
+
+# Names every JavaScript object inherits.
+[[cases]]
+id = "constructor"
+tries = ["constructor"]
+
+[[cases]]
+id = "__proto__"
+tries = ["__proto__"]

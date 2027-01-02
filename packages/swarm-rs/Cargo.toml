@@ -15,6 +15,9 @@ sha2.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 uuid.workspace = true
 
+[dev-dependencies]
+toml = "0.8"
+
 # Preserve the lint policy applied before extraction from maestro-tui.
 [lints.clippy]
 # Enable pedantic lints for code quality

@@ -2,8 +2,8 @@
 //!
 //! The catalog follows the "always-fresh snapshot" approach:
 //!
-//! 1. A bundled snapshot (`model_catalog_data.json`, embedded via
-//!    `include_str!`) is regenerated from <https://models.dev/api.json> and
+//! 1. A bundled snapshot (`model_catalog.toml`, embedded as JSON by
+//!    `build.rs`) is regenerated from <https://models.dev/api.json> and
 //!    OpenRouter's public <https://openrouter.ai/api/v1/models> catalog by
 //!    `scripts/fetch-model-catalog.mjs` and committed, so offline builds and
 //!    fresh installs always have current data with zero build-time network.
@@ -147,7 +147,8 @@ pub const MODEL_SELECTOR_PROVIDERS: &[&str] = &[
     "llamacpp",
 ];
 
-const BUNDLED_CATALOG_JSON: &str = include_str!("model_catalog_data.json");
+/// `model_catalog.toml` as JSON, written by `build.rs`.
+const BUNDLED_CATALOG_JSON: &str = include_str!(concat!(env!("OUT_DIR"), "/model_catalog.json"));
 const VENDOR_CORRECTIONS_JSON: &str = include_str!("../../../config/vendor-corrections.json");
 
 #[derive(Deserialize)]
@@ -2728,42 +2729,44 @@ mod tests {
     }
 
     #[test]
-    fn generated_model_facts_replay_the_resolution_fixture() {
+    fn model_lookups_try_the_ids_in_the_resolution_cases() {
         use crate::model_facts_generated::model_facts_candidates;
 
-        // Computed by the generator's reference implementation; the
-        // TypeScript and Python bindings replay the same file.
-        let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("model_facts_resolution.generated.json"))
-                .expect("resolution fixture parses");
-        let probes = fixture["probes"].as_array().expect("probes array");
-        assert!(
-            probes.len() > 100,
-            "fixture is unexpectedly small: {}",
-            probes.len()
-        );
-        for entry in probes {
-            let probe = entry["probe"].as_str().expect("probe");
-            let expected: Vec<&str> = entry["candidates"]
-                .as_array()
-                .expect("candidates")
-                .iter()
-                .map(|value| value.as_str().expect("candidate"))
-                .collect();
+        // The TypeScript binding is held to the same file.
+        let file: serde_json::Value =
+            toml::from_str(include_str!("model_id_resolution.toml")).expect("cases parse");
+        let cases = file["cases"].as_array().expect("cases");
+        assert!(!cases.is_empty());
+        for case in cases {
+            let id = case["id"].as_str().expect("id");
             assert_eq!(
-                model_facts_candidates(probe),
-                expected,
-                "candidates for {probe:?}"
+                serde_json::json!(model_facts_candidates(id)),
+                case["tries"],
+                "{id:?}"
             );
-            match (model_facts(probe), entry["resolved"].as_str()) {
-                (None, None) => {}
-                (Some(found), Some(id)) => {
-                    assert_eq!(Some(found), model_facts(id), "{probe:?} resolves to {id}");
-                }
-                (found, expected) => {
-                    panic!("{probe:?}: found {found:?}, fixture says {expected:?}")
-                }
-            }
+            assert_eq!(model_facts(id), None, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn every_model_is_found_by_its_id_through_a_gateway_and_by_its_alias() {
+        use crate::model_facts_generated::{BARE_ALIASES, MODEL_FACTS, model_facts_candidates};
+
+        for (id, facts) in MODEL_FACTS {
+            assert_eq!(model_facts(id), Some(facts), "{id}");
+            let routed = format!("made-up-gateway/{id}");
+            assert_eq!(model_facts(&routed), Some(facts), "{routed}");
+        }
+        for (bare, id) in BARE_ALIASES {
+            assert!(
+                MODEL_FACTS
+                    .binary_search_by(|(key, _)| key.cmp(bare))
+                    .is_err()
+            );
+            assert!(
+                model_facts_candidates(bare).iter().any(|tried| tried == id),
+                "{bare}"
+            );
         }
     }
 

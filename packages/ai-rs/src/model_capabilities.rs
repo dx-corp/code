@@ -1389,9 +1389,9 @@ mod tests {
         // scripts/fetch-model-catalog.mjs. When a new Anthropic model lands in
         // it, this fails until the model is given a row above, which is the
         // one place that forces every family list to be revisited.
-        let catalog: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        let catalog: serde_json::Value = toml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../local-host-rs/src/model_catalog_data.json"
+            "/../local-host-rs/src/model_catalog.toml"
         )))
         .expect("bundled catalog parses");
 
@@ -1492,9 +1492,9 @@ mod tests {
     }
 
     fn bundled_catalog() -> serde_json::Value {
-        serde_json::from_str(include_str!(concat!(
+        toml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../local-host-rs/src/model_catalog_data.json"
+            "/../local-host-rs/src/model_catalog.toml"
         )))
         .expect("bundled catalog parses")
     }

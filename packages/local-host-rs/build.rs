@@ -1,5 +1,5 @@
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
@@ -25,6 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let proto_file = proto_dir.join("maestro/v1/headless.proto");
 
     println!("cargo:rerun-if-changed=build.rs");
+    embed_model_catalog(&manifest_dir)?;
     println!("cargo:rerun-if-changed={}", proto_file.display());
 
     let protoc = protoc_bin_vendored::protoc_bin_path()?;
@@ -43,5 +44,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     config.compile_protos(&[proto_file, public_proto], &includes)?;
 
+    Ok(())
+}
+
+/// Embed the bundled model catalog as JSON, the format the runtime cache at
+/// `~/.composer/models-catalog.json` uses, so both are read by one parser.
+fn embed_model_catalog(manifest_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let source = manifest_dir.join("src/model_catalog.toml");
+    println!("cargo:rerun-if-changed={}", source.display());
+    let catalog: toml::Value = toml::from_str(&std::fs::read_to_string(source)?)?;
+    let output = PathBuf::from(env::var("OUT_DIR")?).join("model_catalog.json");
+    std::fs::write(output, serde_json::to_vec(&catalog)?)?;
     Ok(())
 }
