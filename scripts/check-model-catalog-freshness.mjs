@@ -2,7 +2,7 @@
 
 /**
  * Advisory freshness check for the bundled model catalog snapshot at
- * `packages/local-host-rs/src/model_catalog_data.json`.
+ * `packages/local-host-rs/src/model_catalog.toml`.
  *
  * Modes:
  *   (default)            warn when the committed snapshot's `generated_at` is
@@ -13,9 +13,9 @@
  * Advisory automation fails open: this script always exits 0.
  */
 
-import { readFileSync } from "node:fs";
+import { readModelCatalog } from "./model-catalog-toml.mjs";
 
-const SNAPSHOT_PATH = "packages/local-host-rs/src/model_catalog_data.json";
+const SNAPSHOT_PATH = "packages/local-host-rs/src/model_catalog.toml";
 const DEFAULT_STALE_DAYS = 7;
 
 function parseArgs(argv) {
@@ -35,7 +35,7 @@ function parseArgs(argv) {
 }
 
 function readSnapshot(path) {
-	const snapshot = JSON.parse(readFileSync(path, "utf8"));
+	const snapshot = readModelCatalog(path);
 	if (!Number.isInteger(snapshot.generated_at) || !Array.isArray(snapshot.models)) {
 		throw new Error(`${path} is not a model catalog snapshot`);
 	}

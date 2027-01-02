@@ -178,6 +178,8 @@ kani-verifier = "0.67"
 [build-dependencies]
 prost-build = "0.14"
 protoc-bin-vendored = "3"
+serde_json.workspace = true
+toml = "0.8"
 
 [lints.clippy]
 # Enable pedantic lints for code quality

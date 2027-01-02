@@ -63,6 +63,7 @@ test-support = []
 tokio = { workspace = true, features = ["test-util"] }
 maestro-local-host = { workspace = true, features = ["test-support"] }
 pretty_assertions = "1"
+toml = "0.8"
 vt100 = "0.16.2"
 
 [lints.clippy]

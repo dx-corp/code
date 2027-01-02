@@ -216,7 +216,7 @@ impl Default for ModelPricing {
 
         // Anthropic Claude models. Rates are per million tokens from
         // platform.claude.com/docs/en/about-claude/pricing, mirrored by the
-        // bundled models.dev snapshot in model_catalog_data.json.
+        // bundled models.dev snapshot in model_catalog.toml.
         // Claude Opus 5.5 ($4/$20; cache reads are 5% of input, not 10%)
         pricing.add_tier("claude-opus-5-5", PricingTier::new(4.0, 20.0, 0.20, 5.0));
         // Claude Opus 5 ($5/$25 per M tokens)
@@ -503,9 +503,9 @@ mod tests {
     }
 
     fn bundled_catalog() -> serde_json::Value {
-        serde_json::from_str(include_str!(concat!(
+        toml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../local-host-rs/src/model_catalog_data.json"
+            "/../local-host-rs/src/model_catalog.toml"
         )))
         .expect("bundled catalog parses")
     }

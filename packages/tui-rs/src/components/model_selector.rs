@@ -1734,8 +1734,8 @@ mod tests {
 
     #[test]
     fn preferred_models_have_sourced_catalog_or_subscription_metadata() {
-        let bundled: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../local-host-rs/src/model_catalog_data.json"
+        let bundled: serde_json::Value = toml::from_str(include_str!(
+            "../../../local-host-rs/src/model_catalog.toml"
         ))
         .unwrap();
         let subscription_models = [("claude-code", "sonnet"), ("github-copilot", "auto")];

@@ -104,7 +104,7 @@ impl ModelLimits {
         match model_name(model_id) {
             // Claude models. Context and output limits track the published
             // per-model values in platform.claude.com/docs/en/models/overview
-            // and the bundled models.dev snapshot in model_catalog_data.json.
+            // and the bundled models.dev snapshot in model_catalog.toml.
             s if is_model_family(s, "claude-3-5-sonnet") => Self {
                 max_context: 200_000,
                 max_output: 8_192,

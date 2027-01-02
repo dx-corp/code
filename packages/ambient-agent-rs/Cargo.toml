@@ -29,6 +29,7 @@ async-nats = { version = "0.48", default-features = false, features = ["server_2
 # Serialization
 serde.workspace = true
 serde_json.workspace = true
+toml = "0.8"
 serde_yaml.workspace = true
 
 # Error handling

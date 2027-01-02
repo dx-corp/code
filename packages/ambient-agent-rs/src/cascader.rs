@@ -25,9 +25,9 @@ pub const DEFAULT_FRONTIER_PROVIDER: &str = "openrouter";
 /// Read directly rather than through `maestro-local-host`: adding a crate
 /// dependency here would need matching Bazel wiring, and this only needs two
 /// numbers per model.
-const CATALOG_JSON: &str = include_str!(concat!(
+const CATALOG_TOML: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../local-host-rs/src/model_catalog_data.json"
+    "/../local-host-rs/src/model_catalog.toml"
 ));
 
 /// Which models an operator permits for each complexity band.
@@ -65,7 +65,7 @@ impl EconomyAllowlist {
 /// The catalog states USD per million tokens; `ModelTier` is per thousand.
 fn catalog_rates_per_1k(model_id: &str) -> Option<(f64, f64)> {
     static RATES: LazyLock<HashMap<String, (f64, f64)>> = LazyLock::new(|| {
-        let parsed: serde_json::Value = match serde_json::from_str(CATALOG_JSON) {
+        let parsed: serde_json::Value = match toml::from_str(CATALOG_TOML) {
             Ok(value) => value,
             Err(_) => return HashMap::new(),
         };
@@ -617,9 +617,9 @@ mod tests {
         // This is the same failure the Google subagent tiers had in #10149.
         // Inlined rather than a module constant so this does not collide
         // with the economy-allowlist work, which introduces one.
-        let catalog: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        let catalog: serde_json::Value = toml::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../local-host-rs/src/model_catalog_data.json"
+            "/../local-host-rs/src/model_catalog.toml"
         )))
         .expect("bundled catalog parses");
         let ids: std::collections::HashSet<&str> = catalog["models"]

@@ -1980,9 +1980,9 @@ fn every_tier_model_exists_in_the_bundled_catalog() {
     // experimental previews absent from the catalog, so every Google-provider
     // subagent dispatch named a model that no longer exists. Nothing checked
     // these ids against the catalog, so they went stale silently.
-    let catalog: serde_json::Value = serde_json::from_str(include_str!(concat!(
+    let catalog: serde_json::Value = toml::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../local-host-rs/src/model_catalog_data.json"
+        "/../local-host-rs/src/model_catalog.toml"
     )))
     .expect("bundled catalog parses");
     let ids: std::collections::HashSet<&str> = catalog["models"]

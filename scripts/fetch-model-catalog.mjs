@@ -2,10 +2,11 @@
 
 import { omitUnverifiedSonarOutput } from "./catalog-output-limits.mjs";
 import { openAiProtocol } from "./catalog-provider-protocol.mjs";
+import { CATALOG_FILE, formatGeneratedToml, writeAtomically } from "./model-catalog-toml.mjs";
 
 /**
  * Regenerate the bundled model catalog snapshot consumed by
- * `packages/local-host-rs/src/model_catalog.rs` via `include_str!`.
+ * `packages/local-host-rs/src/model_catalog.rs`, as TOML.
  *
  * Native provider rows come from the MIT-licensed community catalog at
  * models.dev (https://models.dev/api.json). OpenRouter rows come from
@@ -20,7 +21,6 @@ import { openAiProtocol } from "./catalog-provider-protocol.mjs";
  */
 
 import { readFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -30,7 +30,6 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const DESCRIPTION_MAX_LEN = 120;
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DEFAULT_OUT = path.join(REPO_ROOT, "packages/local-host-rs/src/model_catalog_data.json");
 
 // Maestro provider id -> fixed catalog protocol. OpenAI is per-model below.
 const PROVIDER_PROTOCOLS = {
@@ -491,7 +490,7 @@ function mapCost(cost) {
  * Every entry cites the vendor source and should be deleted once upstream
  * corrects it.
  */
-// REPO_ROOT is products/maestro (see DEFAULT_OUT above), so this path is
+// REPO_ROOT is products/maestro (see CATALOG_FILE above), so this path is
 // relative to it. Joining the repo-relative path doubled products/maestro
 // and made every refresh fail with ENOENT.
 const VENDOR_CORRECTIONS_PATH = path.join(REPO_ROOT, "config/vendor-corrections.json");
@@ -880,7 +879,7 @@ function mapEmbeddingModel(providerId, modelId, model) {
 
 function parseArgs(argv) {
 	const args = {
-		out: DEFAULT_OUT,
+		out: CATALOG_FILE,
 		vendorCorrections: VENDOR_CORRECTIONS_PATH,
 		timeoutMs: DEFAULT_TIMEOUT_MS,
 		verifyConfig: false,
@@ -1079,7 +1078,7 @@ async function main() {
 		embedding_models: embeddingModels,
 	};
 
-	await writeFile(args.out, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
+	writeAtomically(args.out, formatGeneratedToml("products/maestro/scripts/fetch-model-catalog.mjs", snapshot));
 	const counts = Object.fromEntries(
 		[...Object.keys(PROVIDER_PROTOCOLS), "vertex-ai", "openrouter"].map((providerId) => [
 			providerId,

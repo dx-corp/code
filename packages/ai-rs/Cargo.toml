@@ -53,4 +53,5 @@ test-support = ["dep:tempfile"]
 
 [dev-dependencies]
 tempfile.workspace = true
+toml = "0.8"
 tokio = { workspace = true, features = ["test-util"] }
