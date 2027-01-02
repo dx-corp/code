@@ -265,15 +265,30 @@ fn deferred_external_schemas_keep_search_visible_without_shipping_the_tools() {
     assert!(definitions.contains_key("client_calendar"));
 }
 
+fn paginated_calendar() -> crate::agent::ToolDefinition {
+    let mut calendar = external_tool_definition("client_calendar");
+    calendar.tool.input_schema =
+        serde_json::json!({"type":"object","properties":{"continuationToken":{"type":"string"}}});
+    calendar
+}
+
 #[tokio::test]
 async fn tool_search_materializes_a_deferred_external_schema_on_the_next_request() {
-    exercise_tool_search(serde_json::json!({"names":["client_calendar"]})).await;
+    for calendar in [
+        external_tool_definition("client_calendar"),
+        paginated_calendar(),
+    ] {
+        exercise_tool_search(serde_json::json!({"names":["client_calendar"]}), calendar).await;
+    }
 }
 
 #[tokio::test]
 async fn native_discovery_searches_schema_parameters_with_namespace_filtering() {
-    exercise_tool_search(serde_json::json!({"query":"continuationToken", "namespace":"client"}))
-        .await;
+    exercise_tool_search(
+        serde_json::json!({"query":"continuationToken", "namespace":"client"}),
+        paginated_calendar(),
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -429,7 +444,7 @@ async fn discovery_reuses_snapshots_but_rebuilds_after_learning_a_credential() {
     );
 }
 
-async fn exercise_tool_search(search_args: Value) {
+async fn exercise_tool_search(search_args: Value, calendar: crate::agent::ToolDefinition) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
@@ -473,9 +488,6 @@ async fn exercise_tool_search(search_args: Value) {
     let client = UnifiedClient::OpenAI(
         crate::ai::OpenAiClient::with_base_url("test-key", format!("http://{address}/v1")).unwrap(),
     );
-    let mut calendar = external_tool_definition("client_calendar");
-    calendar.tool.input_schema =
-        serde_json::json!({"type":"object","properties":{"continuationToken":{"type":"string"}}});
     let (agent, mut events) =
         NativeAgent::new_with_external_tools(config, vec![calendar], None, client).unwrap();
     agent
