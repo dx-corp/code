@@ -1046,7 +1046,15 @@ async fn drive<W: ChatEventWriter>(
                 args,
             }) => {
                 let approved = match session_mode.as_str() {
-                    "auto" => true,
+                    "auto" => {
+                        if binding.tool.as_str() == "write" {
+                            let cwd = state.config.cwd.to_string_lossy();
+                            if let Some(found) = file_version(&cwd, &args).await {
+                                run.hold_to(&binding, found);
+                            }
+                        }
+                        true
+                    }
                     "fail" => {
                         sink.send(approval_blocked_tool_event(
                             question.as_str(),
@@ -1105,6 +1113,14 @@ async fn drive<W: ChatEventWriter>(
                                 // The write checks again as it happens.
                                 if let Some(shown) = shown {
                                     run.hold_to(&binding, shown);
+                                }
+                                // The end of a step clears only the first card.
+                                if asked > 0 {
+                                    sink.send(serde_json::json!({
+                                        "type": "action_approval_resolved",
+                                        "requestId": id
+                                    }))
+                                    .await;
                                 }
                                 break Some(approved);
                             }

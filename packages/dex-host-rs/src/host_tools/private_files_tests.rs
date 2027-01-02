@@ -254,6 +254,86 @@ async fn a_private_file_is_asked_about_by_every_route() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn replacing_a_private_file_asks_and_never_shows_its_old_text() {
+    let project = project("replace");
+    let key = project.home.join(".ssh/id_ed25519");
+    for permissions in ALL {
+        for (path, real) in [
+            (".env", project.root.join(".env")),
+            ("links/ssh", key.clone()),
+        ] {
+            let args = json!({"path": path, "content": "KEY=new"});
+            let question = project.call(permissions, "write", args).await;
+            let question = question.expect_err("asks");
+            assert!(question.starts_with("Replaces the whole of"), "{question}");
+            assert!(question.contains(&*real.to_string_lossy()), "{question}");
+        }
+    }
+    let other = json!({"path": "src/.env.new", "content": "KEY=new"});
+    assert!(
+        project
+            .call(Permissions::Full, "write", other)
+            .await
+            .is_ok()
+    );
+
+    let file = project.root.join(".env");
+    for (changed, written) in [(true, false), (false, true)] {
+        put(&file, &format!("KEY={SECRET}\n"));
+        let tools = project.tools(Permissions::Full);
+        let call = proposed("write", json!({"path": ".env", "content": "KEY=new"}));
+        assert!(matches!(
+            tools.policy(&context(), &call).await,
+            Verdict::AskOnCall { .. }
+        ));
+        tools.hold_to(&call.id, FileVersion::of(&file));
+        if changed {
+            put(&file, &format!("KEY={SECRET} mine\n"));
+        }
+        let answer = ran(&tools, &call).await;
+        assert!(!answer.contains(SECRET), "{answer}");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(text == "KEY=new", written, "{answer}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replacing_a_file_that_is_not_text_asks_and_then_goes_ahead() {
+    let project = project("not-text");
+    let samples: [(&str, &[u8]); 3] = [
+        ("logo.png", b"\x89PNG\r\n\x1a\n\0\0"),
+        ("data.bin", b"\xff\xfe plain"),
+        ("plan.pdf", b"%PDF-1.4 plain"),
+    ];
+    for (name, old) in samples {
+        let file = project.root.join(name);
+        for permissions in ALL {
+            std::fs::write(&file, old).unwrap();
+            let tools = project.tools(permissions);
+            let args = json!({"path": name, "content": "new"});
+            let call = proposed("write", args);
+            let Verdict::AskOnCall { question } = tools.policy(&context(), &call).await else {
+                panic!("{name} {permissions:?}: not asked");
+            };
+            assert!(question.contains("cannot read as text"), "{question}");
+            tools.hold_to(&call.id, FileVersion::of(&file));
+            let answer = ran(&tools, &call).await;
+            assert_eq!(std::fs::read(&file).unwrap(), b"new", "{answer}");
+        }
+    }
+    // The agent reads a text file itself, so nobody is asked.
+    for permissions in ALL {
+        let args = json!({"path": "notes.txt", "content": "new"});
+        let tools = project.tools(permissions);
+        let call = proposed("write", args);
+        let Verdict::Deny(why) = tools.policy(&context(), &call).await else {
+            panic!("{permissions:?}: not sent to read");
+        };
+        assert!(why.contains("Read the whole file first"), "{why}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_question_about_a_link_names_the_real_file() {
     let project = project("question");
     let key = project.home.join(".ssh/id_ed25519");

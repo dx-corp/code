@@ -2052,16 +2052,13 @@ async fn repository_symbols_executes_and_refreshes_after_native_write() {
         .expect("initial revision")
         .to_string();
 
+    let args = serde_json::json!({
+        "file_path": file.display().to_string(),
+        "content": "pub enum Replacement { Value }\n"
+    });
+    executor.execute("read", &args, None, "symbols-read").await;
     let write = executor
-        .execute(
-            "write",
-            &serde_json::json!({
-                "file_path": file.display().to_string(),
-                "content": "pub enum Replacement { Value }\n"
-            }),
-            None,
-            "symbols-write",
-        )
+        .execute("write", &args, None, "symbols-write")
         .await;
     assert!(write.success, "write failed: {:?}", write.error);
 
@@ -3317,9 +3314,9 @@ async fn test_write_details_overwrite() {
         "content": "new content"
     });
 
+    executor.execute("read", &args, None, "read").await;
     let result = executor.execute("write", &args, None, "test-call").await;
     assert!(result.success);
-    assert!(result.details.is_some());
 
     let details: details::WriteDetails = serde_json::from_value(result.details.unwrap()).unwrap();
     assert!(!details.created); // File already existed

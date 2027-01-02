@@ -137,6 +137,7 @@ mod tests {
         std::fs::write(at(".env.bak"), "the person's own").unwrap();
         let executor = crate::tools::ToolExecutor::new(project.path().to_str().unwrap());
         let args = serde_json::json!({"path": ".env", "content": "KEY=new"});
+        executor.execute("read", &args, None, "read").await;
         let result = executor.execute("write", &args, None, "write").await;
         match before {
             Some(before) => std::env::set_var("MAESTRO_HOME", before),

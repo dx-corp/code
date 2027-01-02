@@ -2,6 +2,7 @@ use super::mcp_output::mcp_model_output;
 use super::*;
 
 mod explore;
+mod notebook_text;
 mod write_file;
 use crate::headless::report_diagnostic_nonblocking;
 #[cfg(windows)]
@@ -1748,7 +1749,8 @@ impl ToolExecutor {
                 if let Some(ext) = extension.as_deref() {
                     let is_image =
                         matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg");
-                    if is_image {
+                    // An SVG is text, and is read as such.
+                    if is_image && !crate::safety::private_files::is_text(Path::new(&path)) {
                         let image_args = ReadImageArgs {
                             file_path: path.clone(),
                             max_dimension: None,
@@ -1824,80 +1826,14 @@ impl ToolExecutor {
 
                 if let Some(ext) = extension.as_deref() {
                     if ext == "ipynb" {
-                        let content = match tokio::fs::read_to_string(&path).await {
-                            Ok(text) => text,
-                            Err(err) => {
-                                let details = ReadDetails::new(path.clone())
-                                    .with_duration(start_time.elapsed().as_millis() as u64);
-                                return ToolResult::failure(format!(
-                                    "Failed to read notebook: {err}"
-                                ))
-                                .with_details(details.to_json());
-                            }
-                        };
-                        let notebook: serde_json::Value = match serde_json::from_str(&content) {
-                            Ok(val) => val,
-                            Err(err) => {
-                                let details = ReadDetails::new(path.clone())
-                                    .with_duration(start_time.elapsed().as_millis() as u64);
-                                return ToolResult::failure(format!(
-                                    "Failed to parse notebook: {err}"
-                                ))
-                                .with_details(details.to_json());
-                            }
-                        };
-                        let cells = notebook.get("cells").and_then(|v| v.as_array()).cloned();
-                        let cells = match cells {
-                            Some(val) => val,
-                            None => {
-                                return ToolResult::failure(
-                                    "Invalid notebook format: missing cells".to_string(),
-                                );
-                            }
-                        };
-                        let mut lines = Vec::new();
-                        for (idx, cell) in cells.iter().enumerate() {
-                            let cell_type = cell
-                                .get("cell_type")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("code");
-                            let cell_id = cell.get("id").and_then(|v| v.as_str());
-                            let source = cell.get("source").map(|v| {
-                                if v.is_array() {
-                                    v.as_array()
-                                        .unwrap_or(&Vec::new())
-                                        .iter()
-                                        .filter_map(|line| line.as_str())
-                                        .collect::<Vec<_>>()
-                                        .join("")
-                                } else {
-                                    v.as_str().unwrap_or("").to_string()
-                                }
-                            });
-                            let preview = source.unwrap_or_default();
-                            let preview_lines: Vec<&str> = preview.lines().take(3).collect();
-                            let truncated = if preview.lines().count() > 3 {
-                                "..."
-                            } else {
-                                ""
-                            };
-                            let id_suffix =
-                                cell_id.map(|id| format!(" (id: {id})")).unwrap_or_default();
-                            lines.push(format!(
-                                "[{}] {}{}:\n{}{}",
-                                idx,
-                                cell_type,
-                                id_suffix,
-                                preview_lines.join("\n"),
-                                truncated
-                            ));
-                            lines.push(String::new());
+                        // One that is not a valid notebook is read as plain text.
+                        let text = tokio::fs::read_to_string(&path).await.unwrap_or_default();
+                        if let Some(output) = notebook_text::notebook_text(&text) {
+                            let details = ReadDetails::new(path.clone())
+                                .with_size(text.len() as u64)
+                                .with_duration(start_time.elapsed().as_millis() as u64);
+                            return ToolResult::success(output).with_details(details.to_json());
                         }
-                        let output = lines.join("\n");
-                        let details = ReadDetails::new(path.clone())
-                            .with_size(content.len() as u64)
-                            .with_duration(start_time.elapsed().as_millis() as u64);
-                        return ToolResult::success(output).with_details(details.to_json());
                     }
                 }
 
@@ -2819,7 +2755,9 @@ impl ToolExecutor {
                     if let Some(err) = self.deny_native_write_outside_sandbox(&resolved) {
                         return err;
                     }
-                    if let Some(why) = self.notebook_changed_since_read(&resolved) {
+                    // A cancelled edit changes nothing and is reported as cancelled.
+                    let cancelled = cancel.as_ref().is_some_and(|stop| stop.is_cancelled());
+                    if let Some(why) = self.unread_notebook(args).filter(|_| !cancelled) {
                         return ToolResult::failure(why);
                     }
                 }

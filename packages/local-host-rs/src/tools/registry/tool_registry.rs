@@ -161,7 +161,7 @@ impl ToolRegistry {
             ToolDefinition {
                 tool: Tool::new(
                     "write",
-                    "Write content to a file. Creates the file if it doesn't exist.",
+                    "Write content to a file. Creates the file if it doesn't exist. Read an existing file in full before you replace it.",
                 )
                 .with_schema(serde_json::json!({
                     "type": "object",
@@ -1120,7 +1120,7 @@ impl ToolRegistry {
         tools.insert(
             "notebook_edit".to_string(),
             ToolDefinition {
-                tool: Tool::new("notebook_edit", "Edit Jupyter notebook (.ipynb) files.")
+                tool: Tool::new("notebook_edit", "Edit Jupyter notebook (.ipynb) files. Read the notebook in full before you replace or delete a cell.")
                     .with_schema(serde_json::json!({
                         "type": "object",
                         "properties": {
