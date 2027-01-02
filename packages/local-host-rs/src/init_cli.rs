@@ -1721,11 +1721,17 @@ impl CredentialCache {
     }
 }
 
+/// The keychain entry that holds the saved sign-in. Its name is stored on
+/// people's computers: a new one would sign everybody out.
+fn saved_login_entry() -> Result<keyring::Entry> {
+    let entry = crate::native_credentials::entry("maestro-oauth", "evalops")
+        .context("open Deixic keychain storage")?;
+    Ok(entry)
+}
+
 #[cfg(not(test))]
 fn read_keychain() -> KeychainRead {
-    let read = crate::native_credentials::entry("maestro-oauth", "evalops")
-        .map(|entry| entry.get_password());
-    match read {
+    match saved_login_entry().map(|entry| entry.get_password()) {
         Ok(Ok(raw)) => KeychainRead::Login(raw),
         Ok(Err(keyring::Error::NoEntry)) => KeychainRead::NoEntry,
         Ok(Err(error)) => KeychainRead::Failed(error.into()),
@@ -1792,9 +1798,7 @@ fn save_credentials(credentials: &OAuthCredentials) -> Result<()> {
     if !context.force_file {
         let keychain_result = (|| -> Result<()> {
             migrate_plaintext_credentials_to_keychain("evalops")?;
-            let entry = crate::native_credentials::entry("maestro-oauth", "evalops")
-                .context("open Deixic keychain storage")?;
-            entry
+            saved_login_entry()?
                 .set_password(&serialized)
                 .context("write Deixic keychain storage")?;
             update_provider_registry("evalops")?;
@@ -2859,7 +2863,7 @@ async fn revoke_refresh_token(credentials: &OAuthCredentials, client: &Client) -
 fn delete_credentials() -> Result<()> {
     invalidate_evalops_credentials_cache();
     if !force_file_storage() {
-        match crate::native_credentials::entry("maestro-oauth", "evalops") {
+        match saved_login_entry() {
             Ok(entry) => match entry.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => {}
                 Err(error) if force_keychain_storage() => {

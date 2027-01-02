@@ -1114,6 +1114,14 @@ async fn drive<W: ChatEventWriter>(
                                 if let Some(shown) = shown {
                                     run.hold_to(&binding, shown);
                                 }
+                                // The end of a step clears only the first card.
+                                if asked > 0 {
+                                    sink.send(serde_json::json!({
+                                        "type": "action_approval_resolved",
+                                        "requestId": id
+                                    }))
+                                    .await;
+                                }
                                 break Some(approved);
                             }
                             sink.send(serde_json::json!({

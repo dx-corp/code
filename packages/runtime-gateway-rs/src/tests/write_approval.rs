@@ -233,6 +233,10 @@ async fn case(
     assert_eq!(turn.answer(&second, next, "approved").await, 200, "{name}");
     let ended = turn.settled(next).await;
     assert_eq!(ended["state"], "completed", "{name}: {ended}");
+    let cleared = ended["events"].as_array().unwrap().iter().any(|entry| {
+        entry["event"]["type"] == "action_approval_resolved" && entry["event"]["requestId"] == next
+    });
+    assert!(cleared, "{name}: the answered card is still listed");
     assert_eq!(held(&target), Some((false, PROPOSED.into())), "{name}");
     server.abort();
 }
