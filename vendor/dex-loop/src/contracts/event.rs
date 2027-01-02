@@ -1302,11 +1302,16 @@ pub enum Event {
     ModelAttemptAbandoned {
         step: u32,
     },
-    /// A rejected unpublished draft. Only safe, generated rule diagnostics are retained.
+    /// A rejected unpublished draft, with safe, generated rule diagnostics.
     /// No proposed call from this attempt is eligible to run.
     ContentPolicyRepairRequested {
         step: u32,
         feedback: String,
+        /// The draft the rewrite starts from, when the records disagreed with
+        /// parts of it. Internal: no surface shows it. Absent for a draft
+        /// that broke a writing rule, and on rows written before it existed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        draft: Option<crate::RejectedDraft>,
     },
     /// A model attempt on one route ended without a `ModelStepCompleted`.
     /// Debug data for staff: the route, bounded error code, timing and

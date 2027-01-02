@@ -430,6 +430,7 @@ async fn repair_cap_survives_rehydration_and_never_restarts_the_allowance() {
         log.host_append(Event::ContentPolicyRepairRequested {
             step,
             feedback: "forbidden_terms[0] at response".into(),
+            draft: None,
         });
         ctx = log.rehydrate();
     }
@@ -1723,4 +1724,230 @@ async fn reflected_salvage_cannot_publish_after_policy_repairs_are_exhausted() {
         2
     );
     assert_withheld(&log);
+}
+
+const ADMINS: &str = "Okta has 4 admins, and 1 of them has no MFA.";
+const UNREAD: &str = "Disk encryption is passing.";
+const NEXT: &str = "Turn on MFA for that admin first, because the account can reset passwords.";
+
+/// A check that disputes one statement until it is gone, and keeps and marks
+/// it when the rewrite still makes it.
+struct DisputesOneStatement;
+
+impl dex_loop::FinalCheck for DisputesOneStatement {
+    fn defers_publication(&self) -> bool {
+        true
+    }
+
+    fn reflect_metered<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        _asked: &'a str,
+        reply: &'a str,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _failed: &'a [dex_loop::TurnFailure],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, dex_loop::Reflection> {
+        Box::pin(async move {
+            if !reply.contains(UNREAD) {
+                return dex_loop::Reflection::default();
+            }
+            dex_loop::Reflection {
+                facts: Some(format!("claims.mismatch: \"{UNREAD}\" was not read.")),
+                unsure: vec![UNREAD.to_owned()],
+                ..Default::default()
+            }
+        })
+    }
+
+    fn salvage_reflected<'a>(
+        &'a self,
+        _ctx: &'a Context,
+        reply: String,
+        _reflection: &'a dex_loop::Reflection,
+    ) -> futures_util::future::BoxFuture<'a, Option<String>> {
+        Box::pin(async move { Some(reply.replace(UNREAD, &format!("{UNREAD} (unconfirmed)"))) })
+    }
+
+    fn check<'a>(
+        &'a self,
+        _thread: &'a dex_loop::ThreadId,
+        _asked: &'a str,
+        reply: String,
+        _outputs: &'a [dex_loop::TurnOutput],
+        _held: &'a [dex_loop::ToolName],
+    ) -> futures_util::future::BoxFuture<'a, dex_loop::FinalReply> {
+        Box::pin(async move { reply.into() })
+    }
+}
+
+async fn rewritten(
+    steps: Vec<Vec<Result<dex_loop::ModelChunk, dex_loop::ModelError>>>,
+    policy: TurnContentPolicy,
+) -> (FakeLog, FakeModel, FakeTools, String) {
+    let log = FakeLog::default();
+    let model = FakeModel::new(steps);
+    let tools = FakeTools::new(vec![read_tool("read")]);
+    let mut ctx = start(&log, policy);
+    let exit = engine(&log, &model, &tools, budget())
+        .with_final_check(std::sync::Arc::new(DisputesOneStatement))
+        .run(&mut ctx, &CancellationToken::new())
+        .await;
+    assert_eq!(exit, Ok(Exit::Done));
+    assert_eq!(ctx, log.rehydrate());
+    let answer = log
+        .events()
+        .into_iter()
+        .find_map(|event| match event {
+            Event::Final { text, .. } => Some(text),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        log.text_writes().concat(),
+        answer,
+        "only the answer was shown"
+    );
+    (log, model, tools, answer)
+}
+
+/// The rewrite starts from its own draft and may look up what is missing. A
+/// paragraph nobody disputed is in the answer word for word, whether the
+/// model kept it or, having read nothing new, left it out.
+#[tokio::test]
+async fn a_good_paragraph_survives_a_rewrite_word_for_word() {
+    let draft = format!("{ADMINS}\n\n{UNREAD}\n\n{NEXT}");
+    let settled = "Disk encryption is failing on 1 laptop.";
+    for (last, looked_up) in [
+        (format!("{ADMINS}\n\n{settled}\n\n{NEXT}"), true),
+        (format!("{ADMINS}\n\n{settled}"), false),
+    ] {
+        let mut steps = vec![vec![text(&draft)]];
+        if looked_up {
+            steps.push(vec![call("read", json!({}))]);
+        }
+        steps.push(vec![text(&last)]);
+        let (log, model, tools, answer) = rewritten(steps, TurnContentPolicy::default()).await;
+        assert_eq!(answer, format!("{ADMINS}\n\n{settled}\n\n{NEXT}"));
+        assert_eq!(tools.runs().len(), usize::from(looked_up));
+        assert_eq!(model.calls(), 2 + usize::from(looked_up));
+        assert!(log.events().iter().any(|event| matches!(
+            event,
+            Event::ContentPolicyRepairRequested { draft: Some(kept), .. }
+                if kept.text == draft && kept.disputed == [UNREAD]
+        )));
+    }
+}
+
+/// Dex may correct a line nobody disputed. Its correction goes out alone: the
+/// old words neither replace it nor stand beside it, with or without a read.
+#[tokio::test]
+async fn a_line_dex_reworded_is_never_changed_back() {
+    let draft = format!("{ADMINS}\n\n{UNREAD}\n\nAll laptops are encrypted.");
+    let last = format!("{ADMINS}\n\nNot all laptops are encrypted.");
+    for looked_up in [false, true] {
+        let mut steps = vec![vec![text(&draft)]];
+        if looked_up {
+            steps.push(vec![call("read", json!({}))]);
+        }
+        steps.push(vec![text(&last)]);
+        let (_, _, _, answer) = rewritten(steps, TurnContentPolicy::default()).await;
+        assert_eq!(answer, last, "looked up: {looked_up}");
+    }
+}
+
+/// What Dex read while rewriting can be why a line went. Here the read shows
+/// encryption failing, so "Nothing needs fixing" must not come back.
+#[tokio::test]
+async fn a_line_dropped_after_a_new_read_stays_out() {
+    let draft = format!("{ADMINS}\n\n{UNREAD}\n\nNothing needs fixing.");
+    let last = format!("{ADMINS}\n\nDisk encryption is failing on 1 laptop.");
+    let steps = vec![
+        vec![text(&draft)],
+        vec![call("read", json!({}))],
+        vec![text(&last)],
+    ];
+    let (_, _, tools, answer) = rewritten(steps, TurnContentPolicy::default()).await;
+    assert_eq!(tools.runs().len(), 1);
+    assert_eq!(answer, last);
+}
+
+/// A second failed check never starts another rewrite: the answer goes out
+/// whole, with the statement that could not be confirmed marked.
+#[tokio::test]
+async fn a_second_failed_check_publishes_the_answer_instead_of_rewriting_again() {
+    let draft = format!("{ADMINS}\n\n{UNREAD}\n\n{NEXT}");
+    let steps = vec![
+        vec![text(&draft)],
+        vec![text(&format!("{ADMINS}\n\n{UNREAD}"))],
+        vec![text("A third version.")],
+    ];
+    let (log, model, _, answer) = rewritten(steps, TurnContentPolicy::default()).await;
+    assert_eq!(model.calls(), 2);
+    assert_eq!(
+        answer,
+        format!("{ADMINS}\n\n{UNREAD} (unconfirmed)\n\n{NEXT}")
+    );
+    assert_eq!(log.rehydrate().content_policy_repairs(), 1);
+}
+
+/// A message that joins the turn may change what was asked, so the rewrite
+/// stands as written.
+#[tokio::test]
+async fn a_message_during_the_rewrite_leaves_the_rewrite_as_written() {
+    let draft = format!("{ADMINS}\n\n{UNREAD}\n\n{NEXT}");
+    for steered in [false, true] {
+        let log = FakeLog::default();
+        start(&log, TurnContentPolicy::default());
+        log.host_append(Event::ContentPolicyRepairRequested {
+            step: 1,
+            feedback: "claims.mismatch: not read.".into(),
+            draft: Some(dex_loop::RejectedDraft {
+                text: draft.clone(),
+                disputed: vec![UNREAD.into()],
+            }),
+        });
+        if steered {
+            log.host_append(Event::Steer {
+                principal: dex_loop::PrincipalId::new("user-1"),
+                text: "Only the admins, please.".into(),
+                page: None,
+            });
+        }
+        let mut ctx = log.rehydrate();
+        let guidance = ctx.content_policy_repair_guidance().unwrap();
+        assert!(guidance.contains(&draft), "the rewrite had no draft");
+        let model = FakeModel::new(vec![vec![text(ADMINS)]]);
+        let tools = FakeTools::new(Vec::new());
+        let exit = engine(&log, &model, &tools, budget())
+            .with_final_check(std::sync::Arc::new(DisputesOneStatement))
+            .run(&mut ctx, &CancellationToken::new())
+            .await;
+        assert_eq!(exit, Ok(Exit::Done));
+        let want = if steered {
+            ADMINS.to_owned()
+        } else {
+            format!("{ADMINS}\n\n{NEXT}")
+        };
+        assert_eq!(log.text_writes().concat(), want, "steered: {steered}");
+    }
+}
+
+/// A line is put back only when the whole answer still meets the workspace's
+/// writing rules. Otherwise the rewrite, which met them, goes out.
+#[tokio::test]
+async fn a_line_that_would_break_a_writing_rule_is_not_put_back() {
+    let last =
+        format!("{ADMINS}\n\nDisk encryption is failing on 1 laptop since its last restart.");
+    let steps = vec![
+        vec![text(&format!("{ADMINS}\n\n{UNREAD}\n\n{NEXT}"))],
+        vec![text(&last)],
+    ];
+    let policy = TurnContentPolicy {
+        max_response_words: 30,
+        ..TurnContentPolicy::default()
+    };
+    let (_, model, _, answer) = rewritten(steps, policy).await;
+    assert_eq!(model.calls(), 2);
+    assert_eq!(answer, last);
 }

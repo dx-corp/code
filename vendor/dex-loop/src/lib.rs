@@ -70,6 +70,8 @@ mod ports;
 mod recap;
 #[path = "context/rehydrate.rs"]
 mod rehydrate;
+#[path = "contracts/rejected_draft.rs"]
+mod rejected_draft;
 #[path = "execution/review_spend.rs"]
 mod review_spend;
 #[path = "safety/sanitize.rs"]
@@ -139,6 +141,7 @@ pub use ports::{
 pub use posthog_read_contract::ReadFailure as PosthogReadFailure;
 pub use recap::{RECAP_HISTORY_BYTES, RECAP_REPLY_BYTES, recap_after_turn};
 pub use rehydrate::rehydrate;
+pub use rejected_draft::RejectedDraft;
 pub use review_spend::{ReviewHold, ReviewSpend};
 pub use sanitize::{DeltaFilter, Lexicon, LexiconFilter, Sanitizer};
 pub use summary::ModelSummarizer;

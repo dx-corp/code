@@ -1297,7 +1297,11 @@ where
             {
                 let mut events = pending_usage;
                 events.push(Event::ModelAttemptAbandoned { step });
-                events.push(Event::ContentPolicyRepairRequested { step, feedback });
+                events.push(Event::ContentPolicyRepairRequested {
+                    step,
+                    feedback,
+                    draft: None,
+                });
                 self.emit(ctx, events).await?;
                 return Ok(None);
             }
