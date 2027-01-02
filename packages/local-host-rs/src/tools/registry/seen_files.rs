@@ -636,6 +636,29 @@ mod tests {
         assert!(project.run("notebook_edit", cell).await.success);
     }
 
+    #[tokio::test]
+    async fn only_deleting_a_notebook_cell_needs_no_text() {
+        let cell = |text: &str| json!({"cell_type": "code", "source": [text]});
+        let before = json!({"cells": [cell("one"), cell("two")]}).to_string();
+        let project = Project::new("a.ipynb", &before);
+        assert!(project.read("a.ipynb").await.success);
+        for mode in ["replace", "insert"] {
+            let args = json!({"path": "a.ipynb", "cell_index": 0, "edit_mode": mode});
+            let refused = project.run("notebook_edit", args).await;
+            let error = refused.error.unwrap_or_default();
+            assert!(error.contains("new_source is missing"), "{error}");
+            assert_eq!(project.text("a.ipynb"), before);
+        }
+
+        let args = json!({"path": "a.ipynb", "cell_index": 0, "edit_mode": "delete"});
+        let missing = project.agent.missing_required("notebook_edit", &args);
+        assert!(missing.is_empty(), "{missing:?}");
+        let deleted = project.run("notebook_edit", args).await;
+        assert!(deleted.success, "{deleted:?}");
+        let after: Value = serde_json::from_str(&project.text("a.ipynb")).unwrap();
+        assert_eq!(after, json!({"cells": [cell("two")]}));
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_file_read_through_a_link_is_the_same_file() {

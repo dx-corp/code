@@ -133,9 +133,9 @@ pub trait FinalCheck: Send + Sync {
     }
 
     /// The reply to publish when [`reflect`](Self::reflect) still disagrees
-    /// with a deferred reply and no rewrite is left: the draft with the
-    /// statements the check disputed corrected or removed, saying plainly
-    /// what it could not confirm. The engine publishes it through
+    /// with a deferred reply and no rewrite is left: the draft with what
+    /// the record says beside each statement the check disputed, and a plain
+    /// mark on what it could not confirm. The engine publishes it through
     /// [`check`](Self::check), so its claims are verified like any reply's.
     /// `None`, or only whitespace, ends the turn with
     /// `ErrorCode::AnswerUnsupported`. The default is
@@ -207,8 +207,13 @@ pub struct Reflection {
     /// or record text.
     pub reasons: std::collections::BTreeMap<&'static str, u32>,
     /// The reply's statements, verbatim, that the records contradicted, for
-    /// [`FinalCheck::salvage_reflected`] to correct or remove.
+    /// [`FinalCheck::salvage_reflected`] to keep and answer.
     pub disputed: Vec<String>,
+    /// What the record says about a disputed statement, by that statement:
+    /// shown to the person right beside it.
+    pub record_says: std::collections::BTreeMap<String, String>,
+    /// The one question that closes an answer with disputed statements.
+    pub closing: Option<&'static str>,
     /// The reply's statements, verbatim, that nothing read confirms, for
     /// [`FinalCheck::salvage_reflected`] to keep and mark.
     pub unsure: Vec<String>,
