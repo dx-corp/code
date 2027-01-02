@@ -776,14 +776,6 @@ impl NativeTurnRuntime {
             .map(|turn| vec![turn.snapshot(&self.epoch, 0, self.queue(binding))])
             .unwrap_or_default()
     }
-    /// Whether a turn has yet to end. Saving one that ended does not count.
-    pub(super) fn working(&self) -> bool {
-        let entries = self.entries.lock().expect("native registry lock");
-        entries
-            .turns
-            .iter()
-            .any(|turn| !turn.data.lock().expect("native turn lock").state.terminal())
-    }
     pub(super) fn shutdown(&self) {
         self.shutdown.cancel();
     }

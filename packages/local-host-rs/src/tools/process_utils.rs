@@ -68,6 +68,11 @@ fn descendant_processes(root_pid: u32) -> Vec<u32> {
 /// groups for children forked after discovery.
 #[cfg(unix)]
 pub(crate) fn kill_process_tree_tracked(pid: u32) -> Vec<u32> {
+    signal_process_tree(pid, libc::SIGKILL)
+}
+
+#[cfg(unix)]
+fn signal_process_tree(pid: u32, signal: i32) -> Vec<u32> {
     if pid <= 1 || i32::try_from(pid).is_err() {
         return Vec::new();
     }
@@ -89,11 +94,13 @@ pub(crate) fn kill_process_tree_tracked(pid: u32) -> Vec<u32> {
         // SAFETY: `kill` takes integer identifiers. Each positive PID came
         // from the requested root or its descendant snapshot, parent first.
         unsafe {
-            let _ = libc::kill(pid, libc::SIGKILL);
+            let _ = libc::kill(pid, signal);
         }
     }
-    for &group in &process_groups {
-        kill_process_group(group);
+    if signal == libc::SIGKILL {
+        for &group in &process_groups {
+            kill_process_group(group);
+        }
     }
     process_groups
 }
@@ -102,6 +109,40 @@ pub(crate) fn kill_process_tree_tracked(pid: u32) -> Vec<u32> {
 pub(crate) fn kill_process_tree(pid: u32) {
     let _ = kill_process_tree_tracked(pid);
 }
+
+/// Asks a process tree to end and returns the groups it runs in, for
+/// [`kill_groups`] when it does not.
+#[cfg(unix)]
+pub(crate) fn ask_process_tree(pid: u32) -> Vec<u32> {
+    signal_process_tree(pid, libc::SIGTERM)
+}
+
+/// Whether anything in these groups still runs. Reaps what ended.
+#[cfg(unix)]
+pub(crate) fn groups_running(groups: &[u32], direct_child: u32) -> bool {
+    reap_owned_process_groups(groups, Some(direct_child));
+    groups.iter().any(|group| process_group_exists(*group))
+}
+
+#[cfg(unix)]
+pub(crate) fn kill_groups(groups: &[u32]) {
+    for group in groups {
+        kill_process_group(*group);
+    }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn ask_process_tree(pid: u32) -> Vec<u32> {
+    kill_process_tree_tracked(pid)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn groups_running(_groups: &[u32], _direct_child: u32) -> bool {
+    false
+}
+
+#[cfg(not(unix))]
+pub(crate) fn kill_groups(_groups: &[u32]) {}
 
 /// Establish a dedicated subprocess group and Linux orphan ownership before exec.
 /// Containment failures are returned by the command's spawn operation.

@@ -131,7 +131,8 @@ pub use inline::{
     get_config_paths as get_inline_tools_config_paths, load_inline_tools,
 };
 pub use process_registry::{
-    cleanup_all as cleanup_background_processes, count as background_process_count,
+    RunningCommand, cleanup_all as cleanup_background_processes, count as background_process_count,
+    running_commands, stop_all_commands, stop_command,
 };
 pub(crate) use registry::{
     MAX_READ_SIZE_BYTES, ToolExecutionOptions, emit_typed_tool_end, resolve_tool_path,

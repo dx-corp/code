@@ -1878,7 +1878,7 @@ impl BashTool {
         if args.run_in_background {
             // Register the background process for cleanup on exit
             if let Some(pid) = child_pid {
-                super::process_registry::register(pid);
+                super::process_registry::register_command(pid, &args.command);
             }
 
             let pid_for_wait = child_pid;

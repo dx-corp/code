@@ -156,6 +156,86 @@ mod tests {
         assert_eq!(text(&copy), "KEY=old");
     }
 
+    /// Replaces `name` with the agent asking for no copy, after the person
+    /// approved it, while the app's folder is `home`.
+    async fn replaces(home: &Path, path: &Path, old: &[u8]) -> crate::agent::ToolResult {
+        let _lock = crate::config::test_process_env_lock_async().await;
+        let before = std::env::var_os("MAESTRO_HOME");
+        std::env::set_var("MAESTRO_HOME", home);
+        std::fs::write(path, old).unwrap();
+        let shown = crate::sandbox::FileVersion::of(path);
+        let folder = path.parent().unwrap().to_str().unwrap();
+        let executor = crate::tools::ToolExecutor::new(folder);
+        let args = serde_json::json!({"path": path, "content": "new", "backup": false});
+        let result = executor.write_file(&args, None, Some(shown)).await;
+        match before {
+            Some(before) => std::env::set_var("MAESTRO_HOME", before),
+            None => std::env::remove_var("MAESTRO_HOME"),
+        }
+        result
+    }
+
+    const UNSEEN: [(&str, &[u8]); 3] = [
+        ("logo.png", b"\x89PNG\r\n\x1a\n\0\xffMADEUP"),
+        ("plan.pdf", b"%PDF-1.4 MADEUP"),
+        (".env", b"KEY=MADEUP"),
+    ];
+
+    #[tokio::test]
+    async fn a_file_the_agent_was_not_shown_is_always_kept() {
+        let (home, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for (name, old) in UNSEEN {
+            let path = project.path().join(name);
+            let result = replaces(home.path(), &path, old).await;
+            assert!(result.success, "{result:?}");
+            assert!(!format!("{result:?}").contains("MADEUP"), "{result:?}");
+            assert_eq!(std::fs::read(&path).unwrap(), b"new");
+            let copy = result.details.unwrap()["backupPath"]
+                .as_str()
+                .map(PathBuf::from)
+                .unwrap();
+            assert!(copy.starts_with(home.path().join("file-backups")));
+            assert_eq!(std::fs::read(&copy).unwrap(), old);
+            // Reading the copy is asked about, as reading the file is.
+            let asked = crate::safety::private_files::replaced(
+                project.path(),
+                "write",
+                &serde_json::json!({"path": copy}),
+            );
+            assert!(asked.is_some(), "{name}");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mode = std::fs::metadata(&copy).unwrap().permissions().mode();
+                assert_eq!(mode & 0o777, 0o600);
+            }
+        }
+        // For a text file the agent has read, it may still ask for no copy.
+        let notes = project.path().join("notes.txt");
+        let result = replaces(home.path(), &notes, b"old").await;
+        assert!(result.success, "{result:?}");
+        assert!(result.details.unwrap().get("backupPath").is_none());
+    }
+
+    #[tokio::test]
+    async fn without_a_copy_such_a_file_is_not_replaced() {
+        let (home, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        // No copy can be made where a file is in the way of the folder.
+        std::fs::write(home.path().join("file-backups"), "in the way").unwrap();
+        for (name, old) in UNSEEN {
+            let path = project.path().join(name);
+            let result = replaces(home.path(), &path, old).await;
+            assert!(!result.success, "{result:?}");
+            assert!(!format!("{result:?}").contains("MADEUP"), "{result:?}");
+            let why = result.error.unwrap();
+            assert!(
+                why.starts_with(&format!("{name} was not replaced")),
+                "{why}"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), old);
+        }
+    }
+
     #[test]
     fn a_long_name_keeps_its_end() {
         let home = tempfile::tempdir().unwrap();

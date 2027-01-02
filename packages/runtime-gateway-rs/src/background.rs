@@ -41,6 +41,56 @@ pub(super) async fn scope_for_session(
     scope_from_session(session)
 }
 
+/// A hosted engine works for several people, and these are the whole engine's.
+fn not_on_this_computer(state: &AppState) -> Option<Vec<u8>> {
+    state.config.native_code_hosted.then(|| {
+        json_response(
+            404,
+            &serde_json::json!({ "error": "Only an engine on your own computer shows these" }),
+        )
+    })
+}
+
+/// The commands still running in the background, whichever tool started them.
+pub(super) fn commands_response(state: &AppState) -> Vec<u8> {
+    not_on_this_computer(state).unwrap_or_else(|| {
+        let commands = maestro_local_host::tools::running_commands();
+        json_response(200, &serde_json::json!({ "commands": commands }))
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StopRequest {
+    id: String,
+}
+
+/// Stops one of them. It is gone once this answers.
+pub(super) async fn stop_command_response(
+    stream: &mut TcpStream,
+    initial: &mut Vec<u8>,
+    head: &RequestHead,
+    state: &AppState,
+) -> Vec<u8> {
+    if let Some(response) = not_on_this_computer(state) {
+        return response;
+    }
+    let request = match read_request_body(stream, initial, head).await {
+        Ok(body) => serde_json::from_slice::<StopRequest>(&body).map_err(|error| error.to_string()),
+        Err(error) => Err(error.to_string()),
+    };
+    let request = match request {
+        Ok(request) => request,
+        Err(error) => return json_response(400, &serde_json::json!({ "error": error })),
+    };
+    let stopped =
+        tokio::task::spawn_blocking(move || maestro_local_host::tools::stop_command(&request.id));
+    match stopped.await {
+        Ok(stopped) => json_response(200, &serde_json::json!({ "stopped": stopped })),
+        Err(error) => json_response(500, &serde_json::json!({ "error": error.to_string() })),
+    }
+}
+
 fn task_values(session: &SessionRecord) -> Result<Vec<Value>, String> {
     let scope = scope_from_session(session).ok_or("Session background scope unavailable")?;
     let tasks = background_tasks::list_scoped(&scope)?;

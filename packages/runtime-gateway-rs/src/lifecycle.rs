@@ -212,11 +212,16 @@ pub(crate) fn finish_time(watch: Option<super::OwnershipWatch>, hosted: bool) ->
     }
 }
 
-/// Ends the commands this engine left running in the background.
-async fn end_background_commands() {
-    let ended =
-        tokio::task::spawn_blocking(maestro_local_host::tools::cleanup_background_processes);
-    if let Err(error) = ended.await {
+/// Waits until the background commands this engine was asked to end are gone.
+async fn background_commands_ended(asked: tokio::task::JoinHandle<()>) {
+    let mut ended = asked.await;
+    if ended.is_ok() {
+        // A turn that was still stopping may have started one more.
+        let rest =
+            tokio::task::spawn_blocking(maestro_local_host::tools::cleanup_background_processes);
+        ended = rest.await.map(drop);
+    }
+    if let Err(error) = ended {
         tracing::warn!(%error, "background commands may still be running");
     }
 }
@@ -266,9 +271,13 @@ pub(crate) async fn serve_connections(
     };
     state.lifecycle().begin_shutdown();
     drop(listener);
-    // An engine the app releases because nobody used it for a while leaves its
-    // background commands alone: a server the person asked for should stay up.
-    let end_all = finish_time.is_zero() && state.native_turns.working();
+    // The app keeps an engine while one of its background commands runs, so a
+    // stop means that they end too. They are asked at once: the app may not wait
+    // long.
+    let asked = finish_time
+        .is_zero()
+        .then(|| tokio::task::spawn_blocking(maestro_local_host::tools::stop_all_commands));
+    let mut stopped = true;
     if tokio::time::timeout(finish_time, state.lifecycle().idle())
         .await
         .is_err()
@@ -278,21 +287,23 @@ pub(crate) async fn serve_connections(
         for sender in state.a2a_cancel_senders.lock().await.values() {
             let _ = sender.send(true);
         }
-        let stopped = tokio::time::timeout(Duration::from_secs(5), state.lifecycle().idle()).await;
-        if end_all {
-            end_background_commands().await;
-        }
-        if stopped.is_err() {
-            let incomplete = format!(
-                "shutdown_incomplete:{reason}:{}",
-                state.lifecycle().active()
-            );
-            write_daemon_exit_receipt(&incomplete, "incomplete").await?;
-            anyhow::bail!(
-                "Shutdown incomplete: {} accepted operation(s) still running after {reason}",
-                state.lifecycle().active()
-            );
-        }
+        stopped = tokio::time::timeout(Duration::from_secs(5), state.lifecycle().idle())
+            .await
+            .is_ok();
+    }
+    if let Some(asked) = asked {
+        background_commands_ended(asked).await;
+    }
+    if !stopped {
+        let incomplete = format!(
+            "shutdown_incomplete:{reason}:{}",
+            state.lifecycle().active()
+        );
+        write_daemon_exit_receipt(&incomplete, "incomplete").await?;
+        anyhow::bail!(
+            "Shutdown incomplete: {} accepted operation(s) still running after {reason}",
+            state.lifecycle().active()
+        );
     }
     requests.abort_all();
     while requests.join_next().await.is_some() {}

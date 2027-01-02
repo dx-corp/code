@@ -57,9 +57,12 @@ impl ToolExecutor {
             return ToolResult::failure(why).with_details(details.to_json());
         }
 
-        // The old text of a private file is not repeated anywhere.
-        let private = crate::safety::private_files::replaced(self.cwd.as_ref(), "write", args);
         let file_existed = target.exists();
+        // The agent was not shown what is in a private file or one that is not
+        // text: the old one is always kept, and its text is not repeated anywhere.
+        let must_keep = file_existed
+            && crate::safety::private_files::asks_to_replace(self.cwd.as_ref(), "write", args)
+                .is_some();
         let previous = tokio::fs::read(&path).await.ok();
         let previous_content = previous
             .as_deref()
@@ -72,9 +75,13 @@ impl ToolExecutor {
         // Nothing is made in the project before the write itself: the folder
         // could be swapped for a link in between.
         let mut backup_path: Option<String> = None;
-        if let Some(previous) = previous.as_ref().filter(|_| backup) {
+        if must_keep && previous.is_none() {
+            return self.not_kept_result(&path, start_time);
+        }
+        if let Some(previous) = previous.as_ref().filter(|_| backup || must_keep) {
             match file_backups::keep(target, previous) {
                 Ok(copy) => backup_path = Some(copy.to_string_lossy().into_owned()),
+                Err(_) if must_keep => return self.not_kept_result(&path, start_time),
                 Err(error) => report_diagnostic_nonblocking(format!(
                     "[write] no backup of {path} was kept: {error}"
                 )),
@@ -108,7 +115,7 @@ impl ToolExecutor {
         }
         let written = crate::sandbox::FileVersion::of(target);
 
-        let diff = if preview_diff && private.is_none() {
+        let diff = if preview_diff && !must_keep {
             previous_content.map(|old| {
                 let diff = similar::TextDiff::from_lines(old, &content);
                 diff.unified_diff().to_string()
@@ -185,6 +192,18 @@ impl ToolExecutor {
         }
 
         ToolResult::success(summary).with_details(details.to_json())
+    }
+
+    /// Nothing was written: there would be no way back to the old file.
+    fn not_kept_result(&self, path: &str, started: Instant) -> ToolResult {
+        let name = Path::new(path).file_name().unwrap_or_default();
+        let details =
+            WriteDetails::new(path.to_owned()).with_duration(started.elapsed().as_millis() as u64);
+        ToolResult::failure(format!(
+            "{} was not replaced, because a copy of the old one could not be saved. The disk may be full, or the app may not be allowed to write to its own folder. Tell the person this, and do not replace the file another way.",
+            name.to_string_lossy()
+        ))
+        .with_details(details.to_json())
     }
 
     /// Nothing was written: the file is not the one this write was made for.

@@ -1890,7 +1890,7 @@ async fn spawn_task(
 
     let pid = child.id();
     if let Some(pid) = pid {
-        process_registry::register(pid);
+        process_registry::register_command(pid, &command);
     }
 
     let task = BackgroundTask {
@@ -2016,9 +2016,32 @@ pub fn stop(id: &str) -> Result<BackgroundTask, String> {
     stop_with_end(id, Some(WatchEnd::Stopped))
 }
 
+/// Marks the task that runs as `pid` as stopped before its process is asked to
+/// end, so that is not reported to the agent as a failure.
+pub(super) fn mark_stopped(pid: u32) {
+    let id = TASKS.read().ok().and_then(|tasks| {
+        tasks
+            .values()
+            .find(|task| {
+                task.pid == Some(pid) && matches!(task.status, BackgroundTaskStatus::Running)
+            })
+            .map(|task| task.id.clone())
+    });
+    if let Some(id) = id {
+        if let Err(error) = end_task(&id, Some(WatchEnd::Stopped), false) {
+            tracing::warn!(%error, "a stopped background task was not marked as stopped");
+        }
+    }
+}
+
 /// Stop a task and end its line watches with `end` (`None` ends them silently).
 /// Lock order: TASKS, then MONITORS (inside `take_line_watches`); delivery runs after both are released.
 fn stop_with_end(id: &str, end: Option<WatchEnd>) -> Result<BackgroundTask, String> {
+    end_task(id, end, true)
+}
+
+/// Without `kill` the caller ends the process itself.
+fn end_task(id: &str, end: Option<WatchEnd>, kill: bool) -> Result<BackgroundTask, String> {
     let mut tasks = TASKS
         .write()
         .map_err(|_| "Task registry unavailable".to_string())?;
@@ -2043,7 +2066,7 @@ fn stop_with_end(id: &str, end: Option<WatchEnd>) -> Result<BackgroundTask, Stri
             .saturating_add(1);
     }
 
-    if let Some(pid) = task.pid {
+    if let Some(pid) = task.pid.filter(|_| kill) {
         super::process_utils::kill_process_tree(pid);
         process_registry::unregister(pid);
     }
