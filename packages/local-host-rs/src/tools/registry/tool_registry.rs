@@ -1127,11 +1127,11 @@ impl ToolRegistry {
                             "path": {"type": "string"},
                             "cell_id": {"type": "string"},
                             "cell_index": {"type": "number"},
-                            "new_source": {"type": "string"},
+                            "new_source": {"type": "string", "description": "The cell's text. Needed to replace or insert a cell, not to delete one."},
                             "cell_type": {"type": "string"},
-                            "edit_mode": {"type": "string"}
+                            "edit_mode": {"type": "string", "description": "replace (the default), insert or delete"}
                         },
-                        "required": ["path", "new_source"]
+                        "required": ["path"]
                     })),
                 requires_approval: true,
             },

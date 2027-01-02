@@ -30,6 +30,9 @@ pub struct ManagedInferenceProviderBinding {
     pub credential_name: String,
     #[serde(default)]
     pub team_id: String,
+    /// Optional per-turn generation setting. Never selects credentials or a payer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// Distinct signed coordinates keep managed enterprise traffic out of the
@@ -1016,6 +1019,7 @@ mod tests {
     fn enterprise_dispatch_requires_reviewed_alias_and_environment() {
         for name in [ENTERPRISE_AUTO, ENTERPRISE_PINNED] {
             let mut b = ManagedInferenceProviderBinding {
+                effort: None,
                 provider: "openai".into(),
                 model: "gpt-5.4-mini".into(),
                 provider_environment: ENTERPRISE_ENVIRONMENT.into(),
@@ -1036,6 +1040,7 @@ mod tests {
     fn prepaid_bindings_require_reviewed_model_and_exact_coordinates() {
         for price in PREPAID_MODEL_PRICING {
             let mut binding = ManagedInferenceProviderBinding {
+                effort: None,
                 provider: price.provider.into(),
                 model: price.model.into(),
                 provider_environment: DEFAULT_MANAGED_ENVIRONMENT.into(),

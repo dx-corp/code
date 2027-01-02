@@ -12,6 +12,7 @@ fn message(turn: &str, binding: Option<ManagedInferenceProviderBinding>) -> Even
 
 fn binding(provider: &str, model: &str) -> ManagedInferenceProviderBinding {
     ManagedInferenceProviderBinding {
+        effort: None,
         provider: provider.into(),
         model: model.into(),
         provider_environment: "production".into(),

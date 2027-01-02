@@ -46,7 +46,7 @@ struct NotebookEditArgs {
     #[serde(default, alias = "cellIndex", alias = "cell_index")]
     cell_index: Option<usize>,
     #[serde(default, alias = "newSource", alias = "new_source")]
-    new_source: String,
+    new_source: Option<String>,
     #[serde(default, alias = "cellType", alias = "cell_type")]
     cell_type: Option<String>,
     #[serde(default, alias = "editMode", alias = "edit_mode")]
@@ -128,6 +128,16 @@ pub async fn notebook_edit_with_cancellation(
     };
 
     let edit_mode = parsed.edit_mode.unwrap_or_else(|| "replace".to_string());
+    // Only a delete needs no text. Taking a missing one as empty would blank the cell.
+    let new_source = match parsed.new_source {
+        Some(source) => source,
+        None if edit_mode == "delete" => String::new(),
+        None => {
+            return ToolResult::failure(format!(
+                "Nothing was changed: new_source is missing. The {edit_mode} mode needs the cell's text; only delete does not."
+            ));
+        }
+    };
 
     let path = {
         let raw = parsed.path.trim();
@@ -158,7 +168,7 @@ pub async fn notebook_edit_with_cancellation(
     {
         let cell_type = parsed.cell_type.unwrap_or_else(|| "code".to_string());
         let notebook = json!({
-            "cells": [build_cell(&cell_type, &parsed.new_source)],
+            "cells": [build_cell(&cell_type, &new_source)],
             "metadata": {
                 "kernelspec": {
                     "display_name": "Python 3",
@@ -242,7 +252,7 @@ pub async fn notebook_edit_with_cancellation(
                 obj.insert("cell_type".to_string(), Value::String(cell_type));
                 obj.insert(
                     "source".to_string(),
-                    Value::Array(source_to_array(&parsed.new_source)),
+                    Value::Array(source_to_array(&new_source)),
                 );
             }
             let result_cell_id = new_cell
@@ -257,7 +267,7 @@ pub async fn notebook_edit_with_cancellation(
                 .cell_type
                 .clone()
                 .unwrap_or_else(|| "code".to_string());
-            let new_cell = build_cell(&cell_type, &parsed.new_source);
+            let new_cell = build_cell(&cell_type, &new_source);
             let insert_at = if target_index < 0 {
                 0
             } else {
@@ -344,7 +354,7 @@ mod tests {
         });
         let args: NotebookEditArgs = serde_json::from_value(json).unwrap();
         assert_eq!(args.path, "notebook.ipynb");
-        assert_eq!(args.new_source, "print('hello')");
+        assert_eq!(args.new_source.as_deref(), Some("print('hello')"));
         assert!(args.cell_id.is_none());
         assert!(args.cell_index.is_none());
         assert!(args.cell_type.is_none());
@@ -379,7 +389,7 @@ mod tests {
         let args: NotebookEditArgs = serde_json::from_value(json).unwrap();
         assert_eq!(args.cell_id, Some("xyz789".to_string()));
         assert_eq!(args.cell_index, Some(5));
-        assert_eq!(args.new_source, "y = 2");
+        assert_eq!(args.new_source.as_deref(), Some("y = 2"));
         assert_eq!(args.cell_type, Some("markdown".to_string()));
         assert_eq!(args.edit_mode, Some("insert".to_string()));
     }
